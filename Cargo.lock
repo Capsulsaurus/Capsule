@@ -937,6 +937,7 @@ dependencies = [
  "hex",
  "humansize",
  "jiff",
+ "kamadak-exif",
  "levenshtein_automata",
  "p256",
  "placewise",

@@ -14,34 +14,46 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{self, File};
+use std::io::Cursor;
+use std::ops::ControlFlow;
 use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, UNIX_EPOCH};
 
 use capsule_core::crypto::hash::hash_bytes;
 use capsule_core::crypto::primitives::Argon2Params;
-use capsule_core::crypto::provenance::DerivativeRole;
+use capsule_core::crypto::provenance::{Action, DerivativeRole};
 use capsule_core::crypto::verify_asset::VerifyOutcome;
-use capsule_core::domain::{EntryDatum, ImportMode};
+use capsule_core::domain::{EntryDatum, ImportMode, StackType};
+use capsule_core::exif::live_photo::fixtures::{iphone_heic, iphone_mov};
 use capsule_core::exif::raw_fixtures::cr3;
-use capsule_core::media::video::fixtures::mov;
-use capsule_core::sidecar::CullFlag;
+use capsule_core::media::video::fixtures::{mov, mov_recorded};
 use capsule_core::sidecar::library_version::{CURRENT_LIBRARY_VERSION, LibraryVersionCbor};
+use capsule_core::sidecar::{CullFlag, StackRole};
 use capsule_library::db::DatabaseDriver;
+use capsule_library::export::edit::Order;
+use capsule_library::export::{Event, OriginalsHere, Selection};
 use capsule_library::import::{
-    CancellationToken, ImportConfig, ImportOutcome, ImportRecords, RecordedOutcome, RunState,
-    execute, plan, scan_paths,
+    CancellationToken, Exclusions, ImportConfig, ImportExecutionSummary, ImportOutcome,
+    ImportProgressEvent, ImportRecords, ImportStage, ImportStop, RecordedOutcome, RunState,
+    StageEvent, StageObserver, execute, plan, scan_paths_excluding,
 };
 use capsule_library::library::{init_library, open_library, rebuild_index};
 use capsule_library::lifecycle::time_batch::TimeCorrection;
-use capsule_library::lifecycle::{Damage, FeedRecords, Workspace};
+use capsule_library::lifecycle::{Damage, FeedRecords, Places, Previews, Workspace};
+use capsule_library::places::Languages;
 use capsule_library::sidecar_io::{read_library_version, write_library_version};
+use exif::experimental::Writer;
+use exif::{Field, In, Rational, SRational, Tag, Value};
 use flate2::Compression;
 use flate2::read::GzDecoder;
 use flate2::write::GzEncoder;
 use gamut_core::{Dimensions, EncodeImage, ImageRef, Rgb8};
 use gamut_jpeg::JpegEncoder;
 use gamut_png::PngEncoder;
-use jiff::{SignedDuration, civil};
+use jiff::{SignedDuration, Timestamp, civil};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use tempfile::TempDir;
@@ -54,8 +66,8 @@ const NEWEST: &str = "alpha-2";
 /// it (design/versioning, rules L1 and L6). Entries are added and never changed.
 const PINNED: [(&str, &str, &str); 1] = [(
     "alpha-2",
-    "69f9ae3c40ac8b2f3395b93b8935b00bc1a0162e856a25488f6fe805aa836317",
-    "2f8574cd743667bb216724b90a4a4ea7efe10bdb706378d3cda0a8fc0ac7dde5",
+    "00f4956785d098b986ee02aaa113ee9949a640a7631a77f5c1c6d34d15770c3a",
+    "397f0129b188a6910c76a3df09bd311d2b01e86f8f5bd5d80382b7e7ac0b240e",
 )];
 
 /// It opens nothing but the golden libraries.
@@ -84,8 +96,7 @@ struct Contents {
     stack_labels: BTreeMap<Uuid, BTreeSet<String>>,
     /// The assets of each batch of time corrections.
     time_batches: BTreeMap<Uuid, Vec<Uuid>>,
-    /// Each import run: the files by name.
-    imports: BTreeMap<Uuid, BTreeMap<String, ImportedFile>>,
+    imports: BTreeMap<Uuid, ImportRun>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -95,8 +106,8 @@ struct Asset {
     album: Uuid,
     /// The epoch whose key its newest record is sealed under.
     epoch: u32,
-    /// How many signed records its chain has.
-    records: usize,
+    /// What each signed record of its chain says was done.
+    records: Vec<Action>,
     /// The folder of its files, below `media/`.
     folder: String,
     captured_as_imported: String,
@@ -111,6 +122,8 @@ struct Asset {
     hidden: bool,
     trashed: bool,
     stack: Option<Uuid>,
+    stack_type: Option<StackType>,
+    stack_role: Option<StackRole>,
     attached_to: Option<Uuid>,
     /// The digest of the thumbnail that is stored for it.
     thumbnail: Option<String>,
@@ -138,10 +151,21 @@ struct IndexRow {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+struct ImportRun {
+    mode: ImportMode,
+    state: RunState,
+    /// By the paths they had.
+    files: BTreeMap<String, ImportedFile>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 struct ImportedFile {
+    size: Option<u64>,
+    modified: Option<Timestamp>,
     outcome: RecordedOutcome,
     asset: Option<Uuid>,
     sha256: Option<String>,
+    reason: Option<String>,
 }
 
 fn index_of(db: &DatabaseDriver) -> BTreeMap<Uuid, IndexRow> {
@@ -174,6 +198,7 @@ fn index_of(db: &DatabaseDriver) -> BTreeMap<Uuid, IndexRow> {
 fn asset_of(ws: &Workspace, id: &Uuid) -> Asset {
     let state = ws.asset(id).unwrap();
     let sidecar = &state.sidecar;
+    let stack = sidecar.stack_membership.get().and_then(Option::as_ref);
     let original = ws.original_path(id).unwrap();
     let folder = original.parent().unwrap();
     let folder = folder.strip_prefix(ws.root().join("media")).unwrap();
@@ -194,7 +219,12 @@ fn asset_of(ws: &Workspace, id: &Uuid) -> Asset {
             .core
             .amk_version
             .0,
-        records: state.chain.records().len(),
+        records: state
+            .chain
+            .records()
+            .iter()
+            .map(|record| record.manifest.core.action)
+            .collect(),
         folder: folder.to_str().unwrap().replace('\\', "/"),
         captured_as_imported: sidecar.capture_timestamp.clone(),
         captured: sidecar.effective_capture_timestamp().to_owned(),
@@ -206,6 +236,9 @@ fn asset_of(ws: &Workspace, id: &Uuid) -> Asset {
             "video": sidecar.video,
             "source_times": sidecar.source_times,
             "capture_source": sidecar.capture_source,
+            "capture_tz": sidecar.capture_tz,
+            "gps_capture": sidecar.gps_capture,
+            "media_subtype": sidecar.media_subtype,
         }),
         location: sidecar.effective_gps().map(|gps| (gps.lat, gps.lon)),
         caption: sidecar.caption.get().cloned(),
@@ -214,7 +247,9 @@ fn asset_of(ws: &Workspace, id: &Uuid) -> Asset {
         cull: ws.cull_flag(id),
         hidden: ws.is_hidden(id),
         trashed: ws.is_trashed(id),
-        stack: stack_of(ws, id),
+        stack: stack.map(|stack| stack.stack_id),
+        stack_type: stack.map(|stack| stack.stack_type),
+        stack_role: stack.map(|stack| stack.role),
         attached_to: ws.photo_of(id),
         thumbnail: stored(DerivativeRole::Thumbnail),
         preview: stored(DerivativeRole::Preview),
@@ -236,19 +271,26 @@ fn contents_of(ws: &Workspace) -> Contents {
     let records = ImportRecords::of(ws.root());
     let runs = records.run_ids().unwrap().into_iter().map(|id| {
         let run = records.run(id).unwrap();
-        assert_eq!((run.state, run.damaged_lines), (RunState::Completed, 0));
+        assert_eq!(run.damaged_lines, 0);
         let files = run.files.into_iter().map(|file| {
-            // The end of the path: the libraries were recorded on some other machine.
-            let path = file.path.to_string_lossy().replace('\\', "/");
-            let name = path.rsplit('/').next().unwrap().to_owned();
+            // One is not Unicode, and only Unix gives its bytes back.
+            let path = file.path.to_string_lossy().into_owned();
             let file = ImportedFile {
+                size: file.size,
+                modified: file.modified,
                 outcome: file.outcome,
                 asset: file.asset_id,
                 sha256: file.sha256,
+                reason: file.reason,
             };
-            (name, file)
+            (path, file)
         });
-        (id, files.collect())
+        let run = ImportRun {
+            mode: run.mode,
+            state: run.state,
+            files: files.collect(),
+        };
+        (id, run)
     });
     Contents {
         albums: ws.albums().into_iter().collect(),
@@ -380,7 +422,7 @@ fn a_golden_library_takes_edits_and_imports() {
         asset.rating = Some(2);
         asset.tags.insert("later".to_owned());
         asset.cull = CullFlag::Reject;
-        asset.records += 4;
+        asset.records.extend([Action::MetadataUpdate; 4]);
         let (caption, tags) = (asset.caption.clone(), asset.tags.clone());
         let row = expected.index.get_mut(&edited).unwrap();
         (row.caption, row.rating, row.tags) = (caption, 2, tags);
@@ -588,6 +630,166 @@ fn the_newest_golden_library_has_the_library_version_of_this_build() {
     assert_eq!(version.version, CURRENT_LIBRARY_VERSION);
 }
 
+/// The assets that `runs` made of the files of one folder, by the names of those.
+fn made_from(runs: &[&ImportRun], assets: &BTreeMap<Uuid, Asset>) -> BTreeMap<String, Uuid> {
+    let files = runs.iter().flat_map(|run| &run.files);
+    let files = files.filter(|(_, file)| file.outcome == RecordedOutcome::Imported);
+    files
+        .filter_map(|(path, file)| {
+            let id = file.asset.unwrap();
+            // One was purged since.
+            let asset = assets.get(&id)?;
+            assert_eq!(file.sha256.as_ref(), Some(&asset.sha256));
+            Some((path.rsplit_once('/')?.1.to_owned(), id))
+        })
+        .collect()
+}
+
+/// What a person's own library has beside a plain import. The comparisons above hold what was
+/// recorded, and this that it was recorded at all.
+#[test]
+fn the_newest_golden_library_has_what_a_used_one_has() {
+    let mut libraries = golden_libraries().into_iter();
+    let golden = libraries.find(|golden| golden.name == NEWEST).unwrap();
+    let Contents {
+        assets, imports, ..
+    } = contents_of(&golden.open());
+    // The runs over one folder, in their order.
+    let runs_over = |folder: &str| -> Vec<&ImportRun> {
+        let part = format!("/{folder}/");
+        let over = |run: &&ImportRun| run.files.keys().any(|path| path.contains(&part));
+        imports.values().filter(over).collect()
+    };
+    let states = |folder: &str| -> Vec<_> {
+        let runs = runs_over(folder).into_iter();
+        runs.map(|run| (run.mode, run.state)).collect()
+    };
+    let outcomes = |run: &ImportRun| -> BTreeMap<String, RecordedOutcome> {
+        let name = |path: &str| path.rsplit_once('/').unwrap().1.to_owned();
+        let files = run.files.iter();
+        files
+            .map(|(path, file)| (name(path), file.outcome))
+            .collect()
+    };
+    let relocated = |state| (ImportMode::Relocate, state);
+    let one_stack = |ids: &[Uuid], kind| {
+        let stack = assets[&ids[0]].stack;
+        assert!(stack.is_some());
+        for id in ids {
+            assert_eq!(assets[id].stack, stack);
+            assert_eq!(assets[id].stack_type, Some(kind));
+        }
+    };
+
+    // A relocating run, with a file it left because the library had it and one it could not take.
+    assert_eq!(states("moved"), [relocated(RunState::Completed)]);
+    let moved = made_from(&runs_over("moved"), &assets);
+    one_stack(
+        &[moved["cliff.cr3"], moved["cliff.jpg"]],
+        StackType::RawJpeg,
+    );
+    let settings = &assets[&moved["cliff.cr3.dop"]];
+    assert_eq!(settings.attached_to, Some(moved["cliff.cr3"]));
+    assert!(assets[&moved["ridge.jpg"]].preview.is_some());
+    let left = outcomes(runs_over("moved")[0]);
+    assert_eq!(left["harbour again.jpg"], RecordedOutcome::Duplicate);
+    assert_eq!(left["linked.jpg"], RecordedOutcome::LeftInPlace);
+
+    // One that was stopped and one that was cut off, each gone on with.
+    assert_eq!(
+        states("stopped"),
+        [RunState::Stopped, RunState::Completed].map(relocated)
+    );
+    assert_eq!(made_from(&runs_over("stopped"), &assets).len(), 3);
+    assert_eq!(
+        states("cut"),
+        [RunState::Interrupted, RunState::Completed].map(relocated)
+    );
+    let of_the_cut = outcomes(runs_over("cut")[0]);
+    assert_eq!(of_the_cut["glacier.jpg"], RecordedOutcome::Imported);
+    assert_eq!(of_the_cut["glacier.cr3"], RecordedOutcome::Interrupted);
+    // The two halves of the photo found each other again. One is in the trash since.
+    let cut = made_from(&runs_over("cut"), &assets);
+    let halves = [cut["glacier.cr3"], cut["glacier.jpg"]];
+    one_stack(&halves, StackType::RawJpeg);
+    assert_eq!(halves.map(|id| assets[&id].trashed), [false, true]);
+
+    // What a program made of two photos, and both versions of the settings of one.
+    let sent = made_from(&runs_over("photos"), &assets);
+    let made = made_from(&runs_over("edit"), &assets);
+    assert_eq!(made.len(), 4, "{made:?}");
+    let stack = |id: Uuid| assets[&id].stack.expect("a stack");
+    assert_eq!(stack(made["lake_edited.jpg"]), stack(sent["lake.cr3"]));
+    assert_eq!(stack(made["coast_edited.png"]), stack(sent["coast.jpg"]));
+    let settings = |id: Uuid| (assets[&id].attached_to, &assets[&id].sha256);
+    let (old, new) = (
+        settings(sent["lake.cr3.dop"]),
+        settings(made["lake.cr3.dop"]),
+    );
+    assert_eq!((old.0, new.0), (Some(sent["lake.cr3"]), old.0));
+    assert_ne!(old.1, new.1);
+    let (of_the_result, _) = settings(made["coast_edited.png.dop"]);
+    assert_eq!(of_the_result, Some(made["coast_edited.png"]));
+
+    // A photo that came back from the trash.
+    let restored = &assets[&sent["restored.jpg"]];
+    assert!(!restored.trashed);
+    assert_eq!(
+        restored.records,
+        [Action::Create, Action::Delete, Action::TrashRestore]
+    );
+
+    // What a phone writes, and files that an import cannot or may not take.
+    let run = runs_over("phone")[0];
+    let phone = made_from(&[run], &assets);
+    one_stack(
+        &[phone["live.HEIC"], phone["live.MOV"]],
+        StackType::LivePhoto,
+    );
+    let trio = ["trio.HEIC", "trio.cr3", "trio.jpg"].map(|name| stack(phone[name]));
+    assert_eq!(trio, [trio[0]; 3]);
+    let facts = |name: &str| &assets[&phone[name]].facts;
+    let tagged = facts("tagged.jpg");
+    for (record, keys) in [
+        (
+            "capture_settings",
+            &[
+                "camera_make",
+                "lens_make",
+                "lens_model",
+                "focal_length",
+                "focal_length_35mm",
+                "f_number",
+                "exposure_time",
+                "iso",
+                "exposure_bias",
+                "flash_fired",
+            ][..],
+        ),
+        (
+            "gps_capture",
+            &["alt", "accuracy", "gps_time", "direction"][..],
+        ),
+        ("capture_tz", &["source", "zone", "zone_db"][..]),
+    ] {
+        for key in keys {
+            assert!(!tagged[record][key].is_null(), "{record}.{key}: {tagged}");
+        }
+    }
+    assert_eq!(facts("screenshot.jpg")["media_subtype"], "screenshot");
+    assert_eq!(facts("dated.mov")["capture_source"], "container");
+    let outcomes = outcomes(run);
+    assert_eq!(outcomes["draft.tmp"], RecordedOutcome::Excluded);
+    assert_eq!(outcomes["elsewhere"], RecordedOutcome::LinkNotFollowed);
+    assert_eq!(outcomes["locked.jpg"], RecordedOutcome::Failed);
+    let locked = run
+        .files
+        .iter()
+        .find(|(path, _)| path.ends_with("locked.jpg"));
+    assert!(locked.unwrap().1.reason.is_some());
+    assert!(phone.contains_key("caf\u{FFFD}.jpg"), "{phone:?}");
+}
+
 /// A library that somebody keeps may have a pinned format, so nobody records it again.
 #[test]
 fn a_pinned_golden_library_is_as_it_was_recorded() {
@@ -667,22 +869,120 @@ fn source(dir: &Path, name: &str, bytes: &[u8]) {
 
 /// Import all of `dir` in one recorded run, as `capsule import` does.
 fn import(ws: &mut Workspace, dir: &Path, import_mode: ImportMode) {
-    let scan = scan_paths(&[dir.to_path_buf()]).unwrap();
     let config = ImportConfig {
         import_mode,
         ..ImportConfig::default()
     };
-    let plan = plan(&scan, ws.db(), &config).unwrap();
-    let done = execute(&plan, ws, &config, |_| {}, &CancellationToken::new()).unwrap();
-    for (path, outcome) in &done.outcomes {
-        let fine = matches!(
+    let done = import_as(ws, dir, &config, &CancellationToken::new(), |_| {});
+    assert_eq!(done.stopped, None);
+    assert_eq!(not_taken(&done), [] as [String; 0]);
+}
+
+/// The names of the files that `done` neither imported nor had.
+fn not_taken(done: &ImportExecutionSummary) -> Vec<String> {
+    let outcomes = done.outcomes.iter().filter(|(_, outcome)| {
+        !matches!(
             outcome,
-            ImportOutcome::Imported { .. }
-                | ImportOutcome::DuplicateSkipped { .. }
-                | ImportOutcome::CopySkipped { .. }
-        );
-        assert!(fine, "{}: {outcome:?}", path.display());
+            ImportOutcome::Imported { .. } | ImportOutcome::DuplicateSkipped { .. }
+        )
+    });
+    let name = |path: &PathBuf| path.file_name().unwrap().to_string_lossy().into_owned();
+    let mut names: Vec<_> = outcomes.map(|(path, _)| name(path)).collect();
+    names.sort();
+    names
+}
+
+fn import_as(
+    ws: &mut Workspace,
+    dir: &Path,
+    config: &ImportConfig,
+    cancel: &CancellationToken,
+    on_event: impl Fn(ImportProgressEvent),
+) -> ImportExecutionSummary {
+    let left_out = Exclusions::new(&["draft.tmp"]).unwrap();
+    let scan = scan_paths_excluding(&[dir.to_path_buf()], &left_out).unwrap();
+    let plan = plan(&scan, ws.db(), config).unwrap();
+    execute(&plan, ws, config, on_event, cancel).unwrap()
+}
+
+fn files_in(dir: &Path) -> usize {
+    fs::read_dir(dir).unwrap().count()
+}
+
+/// Relocate all of `dir` in two runs: one that is stopped after its first file, as by Ctrl-C, and one
+/// that goes on to the end.
+fn import_with_a_stop(ws: &mut Workspace, dir: &Path) {
+    let config = ImportConfig {
+        import_mode: ImportMode::Relocate,
+        ..ImportConfig::default()
+    };
+    let cancel = CancellationToken::new();
+    let before = files_in(dir);
+    let done = import_as(ws, dir, &config, &cancel, |event| {
+        if matches!(event, ImportProgressEvent::CandidateCompleted { .. }) {
+            cancel.cancel();
+        }
+    });
+    assert_eq!(done.stopped, Some(ImportStop::Cancelled));
+    assert_eq!(files_in(dir), before - 1);
+    import(ws, dir, ImportMode::Relocate);
+    assert_eq!(files_in(dir), 0);
+}
+
+const CHILD: &str = "CAPSULE_GOLDEN_CHILD";
+
+/// Ends the process, with nothing closed or cleaned up, while it signs its second file.
+struct EndAtTheSecond(AtomicUsize);
+
+impl StageObserver for EndAtTheSecond {
+    fn now(&self) -> Duration {
+        Duration::ZERO
     }
+
+    fn stage(&self, event: StageEvent) {
+        if event.stage == ImportStage::Signing && self.0.fetch_add(1, Ordering::SeqCst) == 1 {
+            std::process::exit(CUT_OFF);
+        }
+    }
+}
+
+/// The exit code of a process that [`EndAtTheSecond`] ended.
+const CUT_OFF: i32 = 86;
+
+/// The half of [`import_with_a_cut`] that is cut off: it does something only there, in a process of
+/// its own.
+#[test]
+fn a_child_whose_import_is_cut_off() {
+    let Ok(told) = std::env::var(CHILD) else {
+        return;
+    };
+    let (root, dir) = told.split_once('\n').unwrap();
+    let mut ws = Workspace::open(Path::new(root), PASSPHRASE, KDF).unwrap();
+    ws.observe_import(Some(Arc::new(EndAtTheSecond(AtomicUsize::new(0)))));
+    import(&mut ws, Path::new(dir), ImportMode::Relocate);
+}
+
+/// Relocate the two files in `dir`, which are one photo, in two runs: one whose process ends between
+/// them, so that its record has no end, and one after the next open.
+fn import_with_a_cut(ws: Workspace, dir: &Path) -> Workspace {
+    let root = ws.root().to_path_buf();
+    drop(ws);
+    let child = Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", "a_child_whose_import_is_cut_off"])
+        .env(
+            CHILD,
+            format!("{}\n{}", root.to_str().unwrap(), dir.to_str().unwrap()),
+        )
+        .output()
+        .unwrap();
+    assert_eq!(child.status.code(), Some(CUT_OFF), "{child:?}");
+
+    let mut ws = Workspace::open(&root, PASSPHRASE, KDF).unwrap();
+    // The first is in the library, and the open put the second back.
+    assert_eq!(files_in(dir), 1);
+    import(&mut ws, dir, ImportMode::Relocate);
+    assert_eq!(files_in(dir), 0);
+    ws
 }
 
 fn asset_named(ws: &Workspace, name: &str) -> Uuid {
@@ -719,6 +1019,11 @@ fn write_library(root: &Path, photos: &Path) {
         &jpeg_taken(400, 300, "2022:02:03 04:05:06"),
     );
     source(photos, "undated.png", &png(300, 280));
+    source(
+        photos,
+        "restored.jpg",
+        &jpeg_taken(70, 60, "2022:02:07 04:05:06"),
+    );
     // Larger than a preview, so that it has a picture for each tier.
     source(
         photos,
@@ -754,15 +1059,52 @@ fn write_library(root: &Path, photos: &Path) {
     source(&moved, "cliff.cr3", &cr3(taken));
     let cliff = jpeg_taken(200, 100, "2020:05:04 09:00:00");
     source(&moved, "cliff.jpg", &cliff);
-    import(&mut ws, &moved, ImportMode::Relocate);
-    assert_eq!(fs::read_dir(&moved).unwrap().count(), 0);
+    source(&moved, "cliff.cr3.dop", b"Sidecar = { cliff }\n");
+    let harbour = jpeg_taken(400, 300, "2022:02:03 04:05:06");
+    source(&moved, "harbour again.jpg", &harbour);
+    // Larger than a preview, which this run leaves for later.
+    let ridge = jpeg_taken(3100, 64, "2020:05:06 09:00:00");
+    source(&moved, "ridge.jpg", &ridge);
+    let config = ImportConfig {
+        import_mode: ImportMode::Relocate,
+        previews: Previews::Later,
+        ..ImportConfig::default()
+    };
+    // A file with a second name elsewhere cannot be renamed in.
+    let linked = jpeg_taken(120, 60, "2020:05:07 09:00:00");
+    source(&moved, "linked.jpg", &linked);
+    fs::hard_link(
+        moved.join("linked.jpg"),
+        photos.with_file_name("second name.jpg"),
+    )
+    .unwrap();
+    let done = import_as(&mut ws, &moved, &config, &CancellationToken::new(), |_| {});
+    assert_eq!(not_taken(&done), ["linked.jpg"]);
+    // It stays, and so does one that the library had.
+    assert_eq!(files_in(&moved), 2);
 
-    // The previews, which an import leaves for later.
+    let stopped = photos.with_file_name("stopped");
+    fs::create_dir(&stopped).unwrap();
+    for (name, width) in [("one.jpg", 90), ("two.jpg", 91), ("three.jpg", 92)] {
+        let bytes = jpeg_taken(width, 60, "2020:06:01 09:00:00");
+        source(&stopped, name, &bytes);
+    }
+    import_with_a_stop(&mut ws, &stopped);
+
+    let cut = photos.with_file_name("cut");
+    fs::create_dir(&cut).unwrap();
+    let taken = civil::date(2020, 7, 4).at(9, 0, 0, 0);
+    source(&cut, "glacier.cr3", &cr3(taken));
+    let glacier = jpeg_taken(210, 100, "2020:07:04 09:00:00");
+    source(&cut, "glacier.jpg", &glacier);
+    let mut ws = import_with_a_cut(ws, &cut);
+    import_from_a_phone(&mut ws, &photos.with_file_name("phone"));
+
+    // The preview that was left for later.
     let previews = ws
         .make_missing_derivatives(&CancellationToken::new(), |_| ())
         .unwrap();
-    // The two raws have no picture inside that decodes.
-    assert_eq!((previews.previews, previews.failed.len()), (1, 2));
+    assert_eq!(previews.previews, 1);
 
     let harbour = asset_named(&ws, "harbour.jpg");
     ws.set_caption(&harbour, "Boats").unwrap();
@@ -784,9 +1126,15 @@ fn write_library(root: &Path, photos: &Path) {
     let shift = TimeCorrection::Shift(SignedDuration::from_hours(1));
     let changes = ws.plan_time_correction(&[lake, harbour], &shift).unwrap();
     ws.apply_time_changes(changes).unwrap().unwrap();
+    edit_elsewhere(&mut ws, &photos.with_file_name("edit"));
 
     ws.soft_delete(&asset_named(&ws, "trashed.jpg"), None)
         .unwrap();
+    ws.soft_delete(&asset_named(&ws, "glacier.jpg"), None)
+        .unwrap();
+    let restored = asset_named(&ws, "restored.jpg");
+    ws.soft_delete(&restored, None).unwrap();
+    ws.restore(&restored).unwrap();
     let purged = asset_named(&ws, "purged.jpg");
     ws.soft_delete(&purged, None).unwrap();
     ws.purge(&purged).unwrap();
@@ -800,6 +1148,144 @@ fn write_library(root: &Path, photos: &Path) {
     ws.rotate_epoch(trip, &FeedRecords::default()).unwrap();
     ws.import_asset(trip, &photos.join("second epoch.png"))
         .unwrap();
+}
+
+fn ratios(values: &[(u32, u32)]) -> Value {
+    let ratio = |&(num, denom)| Rational { num, denom };
+    Value::Rational(values.iter().map(ratio).collect())
+}
+
+/// A JPEG with these EXIF fields.
+fn jpeg_with(width: u32, height: u32, fields: Vec<(Tag, Value)>) -> Vec<u8> {
+    let field = |(tag, value)| Field {
+        tag,
+        ifd_num: In::PRIMARY,
+        value,
+    };
+    let fields: Vec<Field> = fields.into_iter().map(field).collect();
+    let mut writer = Writer::new();
+    for field in &fields {
+        writer.push_field(field);
+    }
+    let mut exif = Cursor::new(Vec::new());
+    writer.write(&mut exif, true).unwrap();
+    let encoder = JpegEncoder::new().with_exif(exif.get_ref());
+    encoded(&encoder, width, height)
+}
+
+/// Import a folder of what a phone writes, with some files that are not taken.
+fn import_from_a_phone(ws: &mut Workspace, dir: &Path) {
+    let ascii = |text: &str| Value::Ascii(vec![text.as_bytes().to_vec()]);
+    fs::create_dir(dir).unwrap();
+    // No offset, so that the zone is looked up by the position, in Paris.
+    let tagged = vec![
+        (Tag::Make, ascii("Phone Maker")),
+        (Tag::Model, ascii("Phone 1")),
+        (Tag::LensMake, ascii("Lens Maker")),
+        (Tag::LensModel, ascii("Main camera")),
+        (Tag::DateTimeOriginal, ascii("2023:07:14 21:30:15")),
+        (Tag::FocalLength, ratios(&[(57, 10)])),
+        (Tag::FocalLengthIn35mmFilm, Value::Short(vec![26])),
+        (Tag::FNumber, ratios(&[(16, 10)])),
+        (Tag::ExposureTime, ratios(&[(1, 120)])),
+        (Tag::PhotographicSensitivity, Value::Short(vec![64])),
+        (
+            Tag::ExposureBiasValue,
+            Value::SRational(vec![SRational { num: -1, denom: 3 }]),
+        ),
+        (Tag::Flash, Value::Short(vec![1])),
+        (Tag::GPSLatitudeRef, ascii("N")),
+        (Tag::GPSLatitude, ratios(&[(48, 1), (51, 1), (30, 1)])),
+        (Tag::GPSLongitudeRef, ascii("E")),
+        (Tag::GPSLongitude, ratios(&[(2, 1), (17, 1), (40, 1)])),
+        (Tag::GPSAltitudeRef, Value::Byte(vec![0])),
+        (Tag::GPSAltitude, ratios(&[(355, 10)])),
+        (Tag::GPSHPositioningError, ratios(&[(47, 10)])),
+        (Tag::GPSDateStamp, ascii("2023:07:14")),
+        (Tag::GPSTimeStamp, ratios(&[(19, 1), (30, 1), (14, 1)])),
+        (Tag::GPSImgDirectionRef, ascii("T")),
+        (Tag::GPSImgDirection, ratios(&[(1234, 10)])),
+    ];
+    source(dir, "tagged.jpg", &jpeg_with(300, 200, tagged));
+    let comment = b"ASCII\0\0\0Screenshot".to_vec();
+    let screenshot = vec![
+        (Tag::DateTimeOriginal, ascii("2023:07:15 08:00:00")),
+        (Tag::UserComment, Value::Undefined(comment, 0)),
+    ];
+    source(dir, "screenshot.jpg", &jpeg_with(200, 300, screenshot));
+    // 1 August 2022, 10:00 UTC, in seconds since 1904.
+    source(dir, "dated.mov", &mov_recorded(3_742_192_800, None));
+    let pair = "0F1E2D3C-4B5A-6978-8796-A5B4C3D2E1F0";
+    source(dir, "live.HEIC", &iphone_heic(pair));
+    source(dir, "live.MOV", &iphone_mov(pair));
+    let taken = civil::date(2023, 7, 16).at(12, 0, 0, 0);
+    source(dir, "trio.HEIC", &iphone_heic("not of a pair"));
+    source(dir, "trio.cr3", &cr3(taken));
+    let trio = jpeg_taken(130, 90, "2023:07:16 12:00:00");
+    source(dir, "trio.jpg", &trio);
+
+    source(dir, "draft.tmp", b"left out");
+    source(dir, "locked.jpg", b"not to be read");
+    let cafe = jpeg_taken(110, 70, "2023:07:17 12:00:00");
+    source(dir, "cafe.jpg", &cafe);
+    make_awkward(dir);
+
+    let config = ImportConfig::default();
+    let done = import_as(ws, dir, &config, &CancellationToken::new(), |_| {});
+    assert_eq!(
+        not_taken(&done),
+        ["draft.tmp", "elsewhere", "locked.jpg"],
+        "root can read everything, so record as another user"
+    );
+}
+
+/// Give a file in `dir` a name that is not Unicode, lock another, and add a link to a folder.
+#[cfg(unix)]
+fn make_awkward(dir: &Path) {
+    use std::ffi::OsStr;
+    use std::os::unix::ffi::OsStrExt as _;
+    use std::os::unix::fs::{PermissionsExt as _, symlink};
+
+    let name = OsStr::from_bytes(b"caf\xE9.jpg");
+    fs::rename(dir.join("cafe.jpg"), dir.join(name)).unwrap();
+    symlink(dir.parent().unwrap(), dir.join("elsewhere")).unwrap();
+    let nobody = fs::Permissions::from_mode(0o000);
+    fs::set_permissions(dir.join("locked.jpg"), nobody).unwrap();
+}
+
+#[cfg(not(unix))]
+fn make_awkward(_: &Path) {
+    panic!("record the library on Unix, where a name need not be Unicode");
+}
+
+/// Send a photo with a stack and one without to the edit folder `folder`, and collect what a program
+/// makes there.
+fn edit_elsewhere(ws: &mut Workspace, folder: &Path) {
+    let photos = ["lake.cr3", "coast.jpg"].map(|name| asset_named(ws, name));
+    let order = Order {
+        selection: Selection::Assets(photos.to_vec()),
+        include_hidden: false,
+        dry_run: false,
+    };
+    let languages = Languages::new(["en"]).unwrap();
+    let places = Places {
+        finder: &(),
+        languages: &languages,
+    };
+    let on_event = &mut |_: Event<'_>| ControlFlow::Continue(());
+    let sent = ws.send_to_edit(order, folder, places, &mut OriginalsHere, on_event);
+    assert!(sent.unwrap().is_complete());
+
+    // A picture of each photo, the settings of one, and other settings of the raw than it had.
+    let lake = jpeg_taken(310, 230, "2021:06:01 12:00:00");
+    source(folder, "lake_edited.jpg", &lake);
+    source(folder, "lake.cr3.dop", b"Sidecar = { edited }\n");
+    source(folder, "coast_edited.png", &png(310, 64));
+    source(folder, "coast_edited.png.dop", b"Sidecar = { coast }\n");
+    let collected = ws.collect_edits(folder, false, &|| {}).unwrap();
+    assert!(collected.is_complete(), "{collected:?}");
+    assert_eq!(collected.collected.len(), 4, "{collected:?}");
+    assert!(collected.collected.iter().all(|file| file.stacked));
 }
 
 /// Write the golden library [`NEWEST`]: a library of this build, and what this build reads in it.

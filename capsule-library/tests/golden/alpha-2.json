@@ -1,15 +1,17 @@
 {
   "albums": {
-    "01a2c894-c5f6-73f1-8709-da95745b9681": "Trip",
-    "a469b4d3-9c60-8392-bd08-1c30a7ce11be": "Imports"
+    "01a2c96c-8207-718c-9f49-c48c9f825eb9": "Trip",
+    "1523377a-a4fa-836f-9f1a-c665c0dbd8af": "Imports"
   },
   "assets": {
-    "01a2c894-c23e-774c-86b1-8d49f1638cd4": {
+    "01a2c96c-7847-7675-99e0-a8ef8544fbf2": {
       "file_name": "notes.bin",
       "sha256": "6caed7c38de53fbca84bd5f8dac459bf0bc2de2876ab79ed9f8f5e8a756b4e0e",
-      "album": "a469b4d3-9c60-8392-bd08-1c30a7ce11be",
+      "album": "1523377a-a4fa-836f-9f1a-c665c0dbd8af",
       "epoch": 1,
-      "records": 1,
+      "records": [
+        "create"
+      ],
       "folder": "2019/2019-08",
       "captured_as_imported": "2019-08-20T10:00:00Z",
       "captured": "2019-08-20T10:00:00Z",
@@ -17,10 +19,13 @@
         "camera": null,
         "capture_settings": null,
         "capture_source": "filesystem",
+        "capture_tz": null,
         "content_type": "application/octet-stream",
         "dimensions": null,
+        "gps_capture": null,
+        "media_subtype": null,
         "source_times": {
-          "created": "2026-12-30T20:12:01.934334556Z",
+          "created": "2026-12-31T00:07:38.716295258Z",
           "modified": "2019-08-20T10:00:00Z"
         },
         "video": null
@@ -33,16 +38,20 @@
       "hidden": false,
       "trashed": false,
       "stack": null,
+      "stack_type": null,
+      "stack_role": null,
       "attached_to": null,
       "thumbnail": null,
       "preview": null
     },
-    "01a2c894-c256-73f1-b4bb-ede900dc2a0e": {
+    "01a2c96c-7864-7235-87a0-8415e89e60d1": {
       "file_name": "notes.tmp",
       "sha256": "813531099043b37c51275a371f83b21ca0f65273a7b852226df5285fb34438e3",
-      "album": "a469b4d3-9c60-8392-bd08-1c30a7ce11be",
+      "album": "1523377a-a4fa-836f-9f1a-c665c0dbd8af",
       "epoch": 1,
-      "records": 1,
+      "records": [
+        "create"
+      ],
       "folder": "2019/2019-08",
       "captured_as_imported": "2019-08-20T10:00:00Z",
       "captured": "2019-08-20T10:00:00Z",
@@ -50,10 +59,13 @@
         "camera": null,
         "capture_settings": null,
         "capture_source": "filesystem",
+        "capture_tz": null,
         "content_type": "application/octet-stream",
         "dimensions": null,
+        "gps_capture": null,
+        "media_subtype": null,
         "source_times": {
-          "created": "2026-12-30T20:12:01.934334556Z",
+          "created": "2026-12-31T00:07:38.716295258Z",
           "modified": "2019-08-20T10:00:00Z"
         },
         "video": null
@@ -66,16 +78,20 @@
       "hidden": false,
       "trashed": false,
       "stack": null,
+      "stack_type": null,
+      "stack_role": null,
       "attached_to": null,
       "thumbnail": null,
       "preview": null
     },
-    "01a2c894-c27f-7099-a0fa-b1014872036a": {
+    "01a2c96c-787e-701b-beb9-f594e0550bd7": {
       "file_name": "notes.cbor",
       "sha256": "f83f42107bd16dd025f8535ce33ff1b54526fb0f7dbad90473775c04e53531c3",
-      "album": "a469b4d3-9c60-8392-bd08-1c30a7ce11be",
+      "album": "1523377a-a4fa-836f-9f1a-c665c0dbd8af",
       "epoch": 1,
-      "records": 1,
+      "records": [
+        "create"
+      ],
       "folder": "2019/2019-08",
       "captured_as_imported": "2019-08-20T10:00:00Z",
       "captured": "2019-08-20T10:00:00Z",
@@ -83,10 +99,13 @@
         "camera": null,
         "capture_settings": null,
         "capture_source": "filesystem",
+        "capture_tz": null,
         "content_type": "application/octet-stream",
         "dimensions": null,
+        "gps_capture": null,
+        "media_subtype": null,
         "source_times": {
-          "created": "2026-12-30T20:12:01.934334556Z",
+          "created": "2026-12-31T00:07:38.716295258Z",
           "modified": "2019-08-20T10:00:00Z"
         },
         "video": null
@@ -99,16 +118,20 @@
       "hidden": false,
       "trashed": false,
       "stack": null,
+      "stack_type": null,
+      "stack_role": null,
       "attached_to": null,
       "thumbnail": null,
       "preview": null
     },
-    "01a2c894-c29b-7031-9fbc-2162812f5bbb": {
+    "01a2c96c-7894-731b-8d74-4bf66f7e5dd3": {
       "file_name": "clip.mov",
       "sha256": "cbef192ea672d5021b3ad962017d957487b3524807c93de4e14dba84e2e6a66f",
-      "album": "a469b4d3-9c60-8392-bd08-1c30a7ce11be",
+      "album": "1523377a-a4fa-836f-9f1a-c665c0dbd8af",
       "epoch": 1,
-      "records": 1,
+      "records": [
+        "create"
+      ],
       "folder": "2019/2019-08",
       "captured_as_imported": "2019-08-20T10:00:00Z",
       "captured": "2019-08-20T10:00:00Z",
@@ -116,10 +139,13 @@
         "camera": null,
         "capture_settings": null,
         "capture_source": "filesystem",
+        "capture_tz": null,
         "content_type": "video/quicktime",
         "dimensions": null,
+        "gps_capture": null,
+        "media_subtype": null,
         "source_times": {
-          "created": "2026-12-30T20:12:01.934334556Z",
+          "created": "2026-12-31T00:07:38.716295258Z",
           "modified": "2019-08-20T10:00:00Z"
         },
         "video": {
@@ -139,16 +165,68 @@
       "hidden": false,
       "trashed": false,
       "stack": null,
+      "stack_type": null,
+      "stack_role": null,
       "attached_to": null,
       "thumbnail": null,
       "preview": null
     },
-    "01a2c894-c2e4-75d6-aa86-7f1d45f8929f": {
+    "01a2c96c-78a6-710e-86a4-6203f463123e": {
+      "file_name": "restored.jpg",
+      "sha256": "82b7ba75c8ae2caf41f1bd5fbe6f580fa2bcd1169e5d1d53f9eb159f44dd863e",
+      "album": "1523377a-a4fa-836f-9f1a-c665c0dbd8af",
+      "epoch": 1,
+      "records": [
+        "create",
+        "delete",
+        "trash-restore"
+      ],
+      "folder": "2022/2022-02",
+      "captured_as_imported": "2022-02-07T04:05:06",
+      "captured": "2022-02-07T04:05:06",
+      "facts": {
+        "camera": null,
+        "capture_settings": null,
+        "capture_source": "embedded",
+        "capture_tz": {
+          "source": "floating"
+        },
+        "content_type": "image/jpeg",
+        "dimensions": {
+          "height": 60,
+          "width": 70
+        },
+        "gps_capture": null,
+        "media_subtype": null,
+        "source_times": {
+          "created": "2026-12-31T00:07:38.682295324Z",
+          "modified": "2019-08-20T10:00:00Z"
+        },
+        "video": null
+      },
+      "location": null,
+      "caption": null,
+      "rating": null,
+      "tags": [],
+      "cull": "neutral",
+      "hidden": false,
+      "trashed": false,
+      "stack": null,
+      "stack_type": null,
+      "stack_role": null,
+      "attached_to": null,
+      "thumbnail": null,
+      "preview": null
+    },
+    "01a2c96c-78f4-750c-8d22-a6877205c084": {
       "file_name": "trashed.jpg",
       "sha256": "5d27030aa59004914a57c3cb7ae5b8297aedef7525fe950c861fa2f3e2fbd743",
-      "album": "a469b4d3-9c60-8392-bd08-1c30a7ce11be",
+      "album": "1523377a-a4fa-836f-9f1a-c665c0dbd8af",
       "epoch": 1,
-      "records": 2,
+      "records": [
+        "create",
+        "delete"
+      ],
       "folder": "2022/2022-02",
       "captured_as_imported": "2022-02-04T04:05:06",
       "captured": "2022-02-04T04:05:06",
@@ -156,13 +234,18 @@
         "camera": null,
         "capture_settings": null,
         "capture_source": "embedded",
+        "capture_tz": {
+          "source": "floating"
+        },
         "content_type": "image/jpeg",
         "dimensions": {
           "height": 60,
           "width": 80
         },
+        "gps_capture": null,
+        "media_subtype": null,
         "source_times": {
-          "created": "2026-12-30T20:12:01.935334554Z",
+          "created": "2026-12-31T00:07:38.717295256Z",
           "modified": "2019-08-20T10:00:00Z"
         },
         "video": null
@@ -175,16 +258,21 @@
       "hidden": false,
       "trashed": true,
       "stack": null,
+      "stack_type": null,
+      "stack_role": null,
       "attached_to": null,
       "thumbnail": null,
       "preview": null
     },
-    "01a2c894-c309-7151-9d2b-2a56b92e3b9c": {
+    "01a2c96c-7914-7694-85c4-aba0ba06baa8": {
       "file_name": "undated.png",
       "sha256": "042f7bfa180e7b03dc0e37cdcb21d4cae721bf390961c99689fc74b96b6e33ef",
-      "album": "a469b4d3-9c60-8392-bd08-1c30a7ce11be",
+      "album": "1523377a-a4fa-836f-9f1a-c665c0dbd8af",
       "epoch": 1,
-      "records": 2,
+      "records": [
+        "create",
+        "metadata-update"
+      ],
       "folder": "2019/2019-08",
       "captured_as_imported": "2019-08-20T10:00:00Z",
       "captured": "2019-08-20T10:00:00Z",
@@ -192,13 +280,16 @@
         "camera": null,
         "capture_settings": null,
         "capture_source": "filesystem",
+        "capture_tz": null,
         "content_type": "image/png",
         "dimensions": {
           "height": 280,
           "width": 300
         },
+        "gps_capture": null,
+        "media_subtype": null,
         "source_times": {
-          "created": "2026-12-30T20:12:01.894334627Z",
+          "created": "2026-12-31T00:07:38.681295325Z",
           "modified": "2019-08-20T10:00:00Z"
         },
         "video": null
@@ -211,16 +302,22 @@
       "hidden": true,
       "trashed": false,
       "stack": null,
+      "stack_type": null,
+      "stack_role": null,
       "attached_to": null,
       "thumbnail": "3b8616450a348a7e3c1e43c3a560f67593a05b52fe40a4d33d6d4059b6971dd7",
       "preview": null
     },
-    "01a2c894-c33c-707c-bb87-614dd9e026a1": {
+    "01a2c96c-7940-767c-8187-6e981d7605ae": {
       "file_name": "lake.jpg",
       "sha256": "99e8fcc3159269272e3d8289fcf0deda56b29af1e9ddac74a3c77ddc4fbdc8fb",
-      "album": "a469b4d3-9c60-8392-bd08-1c30a7ce11be",
+      "album": "1523377a-a4fa-836f-9f1a-c665c0dbd8af",
       "epoch": 1,
-      "records": 3,
+      "records": [
+        "create",
+        "metadata-update",
+        "metadata-update"
+      ],
       "folder": "2021/2021-06",
       "captured_as_imported": "2021-06-01T12:00:00",
       "captured": "2021-06-01T13:00:00",
@@ -228,13 +325,18 @@
         "camera": null,
         "capture_settings": null,
         "capture_source": "embedded",
+        "capture_tz": {
+          "source": "floating"
+        },
         "content_type": "image/jpeg",
         "dimensions": {
           "height": 240,
           "width": 320
         },
+        "gps_capture": null,
+        "media_subtype": null,
         "source_times": {
-          "created": "2026-12-30T20:12:01.788334815Z",
+          "created": "2026-12-31T00:07:38.602295477Z",
           "modified": "2019-08-20T10:00:00Z"
         },
         "video": null
@@ -246,17 +348,22 @@
       "cull": "reject",
       "hidden": false,
       "trashed": false,
-      "stack": "01a2c894-c33c-707c-bb87-614c82100198",
+      "stack": "01a2c96c-7940-767c-8187-6e971b91bea3",
+      "stack_type": "raw_jpeg",
+      "stack_role": "primary",
       "attached_to": null,
       "thumbnail": "e49fc0009e436cb3925c490a6fb3a9411cd4ae16d2b7f44852d689b005b4b28e",
       "preview": null
     },
-    "01a2c894-c371-7538-94f7-0a97a0844933": {
+    "01a2c96c-7961-703b-93c6-6912f67355b7": {
       "file_name": "lake.cr3",
       "sha256": "71b638bc1d11c5ffae30b711fe3f8ef6a7fb50e3f8a66be5eec06a231b8b400f",
-      "album": "a469b4d3-9c60-8392-bd08-1c30a7ce11be",
+      "album": "1523377a-a4fa-836f-9f1a-c665c0dbd8af",
       "epoch": 1,
-      "records": 2,
+      "records": [
+        "create",
+        "metadata-update"
+      ],
       "folder": "2021/2021-06",
       "captured_as_imported": "2021-06-01T12:00:00+02:00",
       "captured": "2021-06-01T12:00:00+02:00",
@@ -275,13 +382,18 @@
           "lens_model": "35mm F2"
         },
         "capture_source": "embedded",
+        "capture_tz": {
+          "source": "offset_exif"
+        },
         "content_type": "image/x-canon-cr3",
         "dimensions": {
           "height": 1280,
           "width": 1920
         },
+        "gps_capture": null,
+        "media_subtype": null,
         "source_times": {
-          "created": "2026-12-30T20:12:01.772334843Z",
+          "created": "2026-12-31T00:07:38.589295502Z",
           "modified": "2019-08-20T10:00:00Z"
         },
         "video": null
@@ -296,17 +408,21 @@
       "cull": "reject",
       "hidden": false,
       "trashed": false,
-      "stack": "01a2c894-c33c-707c-bb87-614c82100198",
+      "stack": "01a2c96c-7940-767c-8187-6e971b91bea3",
+      "stack_type": "raw_jpeg",
+      "stack_role": "member",
       "attached_to": null,
       "thumbnail": null,
       "preview": null
     },
-    "01a2c894-c380-744e-96de-ae397f7e281b": {
+    "01a2c96c-7976-7605-9146-eee53d946662": {
       "file_name": "lake.cr3.dop",
       "sha256": "7c288570820d1b1fdc7e33ccfde981a57b1939b2d6cdda578e176cb78119f588",
-      "album": "a469b4d3-9c60-8392-bd08-1c30a7ce11be",
+      "album": "1523377a-a4fa-836f-9f1a-c665c0dbd8af",
       "epoch": 1,
-      "records": 1,
+      "records": [
+        "create"
+      ],
       "folder": "2019/2019-08",
       "captured_as_imported": "2019-08-20T10:00:00Z",
       "captured": "2019-08-20T10:00:00Z",
@@ -314,10 +430,13 @@
         "camera": null,
         "capture_settings": null,
         "capture_source": "filesystem",
+        "capture_tz": null,
         "content_type": "application/octet-stream",
         "dimensions": null,
+        "gps_capture": null,
+        "media_subtype": null,
         "source_times": {
-          "created": "2026-12-30T20:12:01.788334815Z",
+          "created": "2026-12-31T00:07:38.602295477Z",
           "modified": "2019-08-20T10:00:00Z"
         },
         "video": null
@@ -330,16 +449,29 @@
       "hidden": false,
       "trashed": false,
       "stack": null,
-      "attached_to": "01a2c894-c371-7538-94f7-0a97a0844933",
+      "stack_type": null,
+      "stack_role": null,
+      "attached_to": "01a2c96c-7961-703b-93c6-6912f67355b7",
       "thumbnail": null,
       "preview": null
     },
-    "01a2c894-c396-709e-a672-1afac511f26d": {
+    "01a2c96c-7985-77f3-ac51-50c7381dd8e0": {
       "file_name": "harbour.jpg",
       "sha256": "dfabfd0f0d2511fc1ebaff7a803500920a76982fc8312d72df54469c2d90b9b1",
-      "album": "a469b4d3-9c60-8392-bd08-1c30a7ce11be",
+      "album": "1523377a-a4fa-836f-9f1a-c665c0dbd8af",
       "epoch": 1,
-      "records": 10,
+      "records": [
+        "create",
+        "metadata-update",
+        "metadata-update",
+        "metadata-update",
+        "metadata-update",
+        "metadata-update",
+        "metadata-update",
+        "metadata-update",
+        "metadata-update",
+        "metadata-update"
+      ],
       "folder": "2022/2022-02",
       "captured_as_imported": "2022-02-03T04:05:06",
       "captured": "2022-02-03T05:05:06",
@@ -347,13 +479,18 @@
         "camera": null,
         "capture_settings": null,
         "capture_source": "embedded",
+        "capture_tz": {
+          "source": "floating"
+        },
         "content_type": "image/jpeg",
         "dimensions": {
           "height": 300,
           "width": 400
         },
+        "gps_capture": null,
+        "media_subtype": null,
         "source_times": {
-          "created": "2026-12-30T20:12:01.812334772Z",
+          "created": "2026-12-31T00:07:38.623295437Z",
           "modified": "2019-08-20T10:00:00Z"
         },
         "video": null
@@ -371,16 +508,21 @@
       "hidden": false,
       "trashed": false,
       "stack": null,
+      "stack_type": null,
+      "stack_role": null,
       "attached_to": null,
       "thumbnail": "3e0578500d436aafc251d0df82fc05cce165dcf4b533206d2f7a51c5cccf7646",
       "preview": null
     },
-    "01a2c894-c3d1-72d9-87d3-f8e68e31b44b": {
+    "01a2c96c-79a2-764c-8c59-0deb3464d310": {
       "file_name": "coast.jpg",
       "sha256": "79795b36cb293af50c14fc393a9c4dc87921c62521ace5319bfe3f6bfddda969",
-      "album": "a469b4d3-9c60-8392-bd08-1c30a7ce11be",
+      "album": "1523377a-a4fa-836f-9f1a-c665c0dbd8af",
       "epoch": 1,
-      "records": 1,
+      "records": [
+        "create",
+        "metadata-update"
+      ],
       "folder": "2022/2022-02",
       "captured_as_imported": "2022-02-06T04:05:06",
       "captured": "2022-02-06T04:05:06",
@@ -388,13 +530,18 @@
         "camera": null,
         "capture_settings": null,
         "capture_source": "embedded",
+        "capture_tz": {
+          "source": "floating"
+        },
         "content_type": "image/jpeg",
         "dimensions": {
           "height": 64,
           "width": 3200
         },
+        "gps_capture": null,
+        "media_subtype": null,
         "source_times": {
-          "created": "2026-12-30T20:12:01.934334556Z",
+          "created": "2026-12-31T00:07:38.716295258Z",
           "modified": "2019-08-20T10:00:00Z"
         },
         "video": null
@@ -406,17 +553,21 @@
       "cull": "neutral",
       "hidden": false,
       "trashed": false,
-      "stack": null,
+      "stack": "01a2c96c-8041-7208-99d4-96d6ff9ed150",
+      "stack_type": "custom",
+      "stack_role": "primary",
       "attached_to": null,
       "thumbnail": "408e9e6f9676ad3c6c4def631ac157fb9bdaefd0be9d19d170f2a1faefd2d65f",
       "preview": "69e6152a2f1d8ea3ec54e24da3798fc78e9ac10b71f73b523338c50f2fe6b14d"
     },
-    "01a2c894-c415-7360-9fa8-2d3148db78d0": {
+    "01a2c96c-7a2c-742e-be72-df5550e83b67": {
       "file_name": "cliff.jpg",
       "sha256": "3deb90412cf1a78d53ce1c6fa10ce437f5b1bf277aa971e76808e177917fe6da",
-      "album": "a469b4d3-9c60-8392-bd08-1c30a7ce11be",
+      "album": "1523377a-a4fa-836f-9f1a-c665c0dbd8af",
       "epoch": 1,
-      "records": 1,
+      "records": [
+        "create"
+      ],
       "folder": "2020/2020-05",
       "captured_as_imported": "2020-05-04T09:00:00",
       "captured": "2020-05-04T09:00:00",
@@ -424,13 +575,18 @@
         "camera": null,
         "capture_settings": null,
         "capture_source": "embedded",
+        "capture_tz": {
+          "source": "floating"
+        },
         "content_type": "image/jpeg",
         "dimensions": {
           "height": 100,
           "width": 200
         },
+        "gps_capture": null,
+        "media_subtype": null,
         "source_times": {
-          "created": "2026-12-30T20:12:02.434333668Z",
+          "created": "2026-12-31T00:07:39.234294263Z",
           "modified": "2019-08-20T10:00:00Z"
         },
         "video": null
@@ -442,17 +598,21 @@
       "cull": "neutral",
       "hidden": false,
       "trashed": false,
-      "stack": "01a2c894-c415-7360-9fa8-2d3037966536",
+      "stack": "01a2c96c-7a2c-742e-be72-df544e449493",
+      "stack_type": "raw_jpeg",
+      "stack_role": "primary",
       "attached_to": null,
       "thumbnail": null,
       "preview": null
     },
-    "01a2c894-c43e-76ab-96f0-ef553532343c": {
+    "01a2c96c-7a4d-7347-af42-2e1211dd7ed9": {
       "file_name": "cliff.cr3",
       "sha256": "f7ac18adfb29863a27d825ccfed297265d5663c3de3b99ac969a73a89fa47ea1",
-      "album": "a469b4d3-9c60-8392-bd08-1c30a7ce11be",
+      "album": "1523377a-a4fa-836f-9f1a-c665c0dbd8af",
       "epoch": 1,
-      "records": 1,
+      "records": [
+        "create"
+      ],
       "folder": "2020/2020-05",
       "captured_as_imported": "2020-05-04T09:00:00+02:00",
       "captured": "2020-05-04T09:00:00+02:00",
@@ -471,13 +631,18 @@
           "lens_model": "35mm F2"
         },
         "capture_source": "embedded",
+        "capture_tz": {
+          "source": "offset_exif"
+        },
         "content_type": "image/x-canon-cr3",
         "dimensions": {
           "height": 1280,
           "width": 1920
         },
+        "gps_capture": null,
+        "media_subtype": null,
         "source_times": {
-          "created": "2026-12-30T20:12:02.430333675Z",
+          "created": "2026-12-31T00:07:39.230294271Z",
           "modified": "2019-08-20T10:00:00Z"
         },
         "video": null
@@ -492,17 +657,21 @@
       "cull": "neutral",
       "hidden": false,
       "trashed": false,
-      "stack": "01a2c894-c415-7360-9fa8-2d3037966536",
+      "stack": "01a2c96c-7a2c-742e-be72-df544e449493",
+      "stack_type": "raw_jpeg",
+      "stack_role": "member",
       "attached_to": null,
       "thumbnail": null,
       "preview": null
     },
-    "01a2c894-c630-7501-b6cd-6fec6072cb4e": {
-      "file_name": "first epoch.png",
-      "sha256": "e9509348026ddc37189f14b59ff40e06e10c00d0f571275230b22908105c4e51",
-      "album": "01a2c894-c5f6-73f1-8709-da95745b9681",
+    "01a2c96c-7a6e-7402-83b1-73429a2de4be": {
+      "file_name": "cliff.cr3.dop",
+      "sha256": "f006ed0e5a8778d603bd38d6645d3f7c684f731ef9b40511707e3e582ef58b86",
+      "album": "1523377a-a4fa-836f-9f1a-c665c0dbd8af",
       "epoch": 1,
-      "records": 1,
+      "records": [
+        "create"
+      ],
       "folder": "2019/2019-08",
       "captured_as_imported": "2019-08-20T10:00:00Z",
       "captured": "2019-08-20T10:00:00Z",
@@ -510,13 +679,965 @@
         "camera": null,
         "capture_settings": null,
         "capture_source": "filesystem",
+        "capture_tz": null,
+        "content_type": "application/octet-stream",
+        "dimensions": null,
+        "gps_capture": null,
+        "media_subtype": null,
+        "source_times": {
+          "created": "2026-12-31T00:07:39.234294263Z",
+          "modified": "2019-08-20T10:00:00Z"
+        },
+        "video": null
+      },
+      "location": null,
+      "caption": null,
+      "rating": null,
+      "tags": [],
+      "cull": "neutral",
+      "hidden": false,
+      "trashed": false,
+      "stack": null,
+      "stack_type": null,
+      "stack_role": null,
+      "attached_to": "01a2c96c-7a4d-7347-af42-2e1211dd7ed9",
+      "thumbnail": null,
+      "preview": null
+    },
+    "01a2c96c-7a80-77cb-b6d1-4359697ed6b8": {
+      "file_name": "ridge.jpg",
+      "sha256": "446a8b8fad3952fe632b6536ac2d760e29c56bfd8c39f14627944f660f5ec88f",
+      "album": "1523377a-a4fa-836f-9f1a-c665c0dbd8af",
+      "epoch": 1,
+      "records": [
+        "create"
+      ],
+      "folder": "2020/2020-05",
+      "captured_as_imported": "2020-05-06T09:00:00",
+      "captured": "2020-05-06T09:00:00",
+      "facts": {
+        "camera": null,
+        "capture_settings": null,
+        "capture_source": "embedded",
+        "capture_tz": {
+          "source": "floating"
+        },
+        "content_type": "image/jpeg",
+        "dimensions": {
+          "height": 64,
+          "width": 3100
+        },
+        "gps_capture": null,
+        "media_subtype": null,
+        "source_times": {
+          "created": "2026-12-31T00:07:39.289294158Z",
+          "modified": "2019-08-20T10:00:00Z"
+        },
+        "video": null
+      },
+      "location": null,
+      "caption": null,
+      "rating": null,
+      "tags": [],
+      "cull": "neutral",
+      "hidden": false,
+      "trashed": false,
+      "stack": null,
+      "stack_type": null,
+      "stack_role": null,
+      "attached_to": null,
+      "thumbnail": "3f5c9cb9375532aaea92a03b0c84ca9e1f6a40b908d2cef1fad17cd0b2040a6a",
+      "preview": "fe54382af802abd95538d07573fe0a293495e1668b5da3b26f56c1f10b26f2be"
+    },
+    "01a2c96c-7aab-7120-9a38-1b4f158d462f": {
+      "file_name": "one.jpg",
+      "sha256": "e8caf5c20efe7d4409b7e5b23cdcea387587049646a03589255090f81ce37ced",
+      "album": "1523377a-a4fa-836f-9f1a-c665c0dbd8af",
+      "epoch": 1,
+      "records": [
+        "create"
+      ],
+      "folder": "2020/2020-06",
+      "captured_as_imported": "2020-06-01T09:00:00",
+      "captured": "2020-06-01T09:00:00",
+      "facts": {
+        "camera": null,
+        "capture_settings": null,
+        "capture_source": "embedded",
+        "capture_tz": {
+          "source": "floating"
+        },
+        "content_type": "image/jpeg",
+        "dimensions": {
+          "height": 60,
+          "width": 90
+        },
+        "gps_capture": null,
+        "media_subtype": null,
+        "source_times": {
+          "created": "2026-12-31T00:07:39.41829391Z",
+          "modified": "2019-08-20T10:00:00Z"
+        },
+        "video": null
+      },
+      "location": null,
+      "caption": null,
+      "rating": null,
+      "tags": [],
+      "cull": "neutral",
+      "hidden": false,
+      "trashed": false,
+      "stack": null,
+      "stack_type": null,
+      "stack_role": null,
+      "attached_to": null,
+      "thumbnail": null,
+      "preview": null
+    },
+    "01a2c96c-7ae6-7686-8836-39165e0a2e67": {
+      "file_name": "two.jpg",
+      "sha256": "b0efef5e29ad7f028560524117473310c5c005b6b72c605ee4aee9e8be697443",
+      "album": "1523377a-a4fa-836f-9f1a-c665c0dbd8af",
+      "epoch": 1,
+      "records": [
+        "create"
+      ],
+      "folder": "2020/2020-06",
+      "captured_as_imported": "2020-06-01T09:00:00",
+      "captured": "2020-06-01T09:00:00",
+      "facts": {
+        "camera": null,
+        "capture_settings": null,
+        "capture_source": "embedded",
+        "capture_tz": {
+          "source": "floating"
+        },
+        "content_type": "image/jpeg",
+        "dimensions": {
+          "height": 60,
+          "width": 91
+        },
+        "gps_capture": null,
+        "media_subtype": null,
+        "source_times": {
+          "created": "2026-12-31T00:07:39.419293908Z",
+          "modified": "2019-08-20T10:00:00Z"
+        },
+        "video": null
+      },
+      "location": null,
+      "caption": null,
+      "rating": null,
+      "tags": [],
+      "cull": "neutral",
+      "hidden": false,
+      "trashed": false,
+      "stack": null,
+      "stack_type": null,
+      "stack_role": null,
+      "attached_to": null,
+      "thumbnail": null,
+      "preview": null
+    },
+    "01a2c96c-7b0c-7365-a2f7-3236c2b04b7d": {
+      "file_name": "three.jpg",
+      "sha256": "8e87c4ebd72175c6e2b132f716446a3e367107f031f5cf807ce06d1063b915b3",
+      "album": "1523377a-a4fa-836f-9f1a-c665c0dbd8af",
+      "epoch": 1,
+      "records": [
+        "create"
+      ],
+      "folder": "2020/2020-06",
+      "captured_as_imported": "2020-06-01T09:00:00",
+      "captured": "2020-06-01T09:00:00",
+      "facts": {
+        "camera": null,
+        "capture_settings": null,
+        "capture_source": "embedded",
+        "capture_tz": {
+          "source": "floating"
+        },
+        "content_type": "image/jpeg",
+        "dimensions": {
+          "height": 60,
+          "width": 92
+        },
+        "gps_capture": null,
+        "media_subtype": null,
+        "source_times": {
+          "created": "2026-12-31T00:07:39.420293906Z",
+          "modified": "2019-08-20T10:00:00Z"
+        },
+        "video": null
+      },
+      "location": null,
+      "caption": null,
+      "rating": null,
+      "tags": [],
+      "cull": "neutral",
+      "hidden": false,
+      "trashed": false,
+      "stack": null,
+      "stack_type": null,
+      "stack_role": null,
+      "attached_to": null,
+      "thumbnail": null,
+      "preview": null
+    },
+    "01a2c96c-7b80-7311-810c-aaa496313380": {
+      "file_name": "glacier.jpg",
+      "sha256": "a2741e7f059deafb0cc68487ee7ebeb1034fb318f810f8df5fd8bd6f39abf67c",
+      "album": "1523377a-a4fa-836f-9f1a-c665c0dbd8af",
+      "epoch": 1,
+      "records": [
+        "create",
+        "delete"
+      ],
+      "folder": "2020/2020-07",
+      "captured_as_imported": "2020-07-04T09:00:00",
+      "captured": "2020-07-04T09:00:00",
+      "facts": {
+        "camera": null,
+        "capture_settings": null,
+        "capture_source": "embedded",
+        "capture_tz": {
+          "source": "floating"
+        },
+        "content_type": "image/jpeg",
+        "dimensions": {
+          "height": 100,
+          "width": 210
+        },
+        "gps_capture": null,
+        "media_subtype": null,
+        "source_times": {
+          "created": "2026-12-31T00:07:39.592293576Z",
+          "modified": "2019-08-20T10:00:00Z"
+        },
+        "video": null
+      },
+      "location": null,
+      "caption": null,
+      "rating": null,
+      "tags": [],
+      "cull": "neutral",
+      "hidden": false,
+      "trashed": true,
+      "stack": "01a2c96c-7b80-7311-810c-aaa3d22d78fd",
+      "stack_type": "raw_jpeg",
+      "stack_role": "primary",
+      "attached_to": null,
+      "thumbnail": null,
+      "preview": null
+    },
+    "01a2c96c-7bcf-73e5-a99b-ba4575b72beb": {
+      "file_name": "glacier.cr3",
+      "sha256": "7c72bd1155c641f503e5bf6e3c5c61c37e9a5b163a6baecc77369cffd81c5d97",
+      "album": "1523377a-a4fa-836f-9f1a-c665c0dbd8af",
+      "epoch": 1,
+      "records": [
+        "create",
+        "metadata-update"
+      ],
+      "folder": "2020/2020-07",
+      "captured_as_imported": "2020-07-04T09:00:00+02:00",
+      "captured": "2020-07-04T09:00:00+02:00",
+      "facts": {
+        "camera": {
+          "model": "Canon EOS R6",
+          "serial": ""
+        },
+        "capture_settings": {
+          "camera_make": "Canon",
+          "f_number": [
+            28,
+            10
+          ],
+          "iso": 400,
+          "lens_model": "35mm F2"
+        },
+        "capture_source": "embedded",
+        "capture_tz": {
+          "source": "offset_exif"
+        },
+        "content_type": "image/x-canon-cr3",
+        "dimensions": {
+          "height": 1280,
+          "width": 1920
+        },
+        "gps_capture": null,
+        "media_subtype": null,
+        "source_times": {
+          "created": "2026-12-31T00:07:39.588293584Z",
+          "modified": "2019-08-20T10:00:00Z"
+        },
+        "video": null
+      },
+      "location": [
+        48.5,
+        2.25
+      ],
+      "caption": "A lake",
+      "rating": null,
+      "tags": [],
+      "cull": "neutral",
+      "hidden": false,
+      "trashed": false,
+      "stack": "01a2c96c-7b80-7311-810c-aaa3d22d78fd",
+      "stack_type": "raw_jpeg",
+      "stack_role": "member",
+      "attached_to": null,
+      "thumbnail": null,
+      "preview": null
+    },
+    "01a2c96c-7c15-7498-8cf8-419f8032071b": {
+      "file_name": "live.HEIC",
+      "sha256": "f9785c1bdced6dab816182435415e62a93169931a889a0d4ef218a5d4cbd8b21",
+      "album": "1523377a-a4fa-836f-9f1a-c665c0dbd8af",
+      "epoch": 1,
+      "records": [
+        "create"
+      ],
+      "folder": "2019/2019-08",
+      "captured_as_imported": "2019-08-20T10:00:00Z",
+      "captured": "2019-08-20T10:00:00Z",
+      "facts": {
+        "camera": null,
+        "capture_settings": null,
+        "capture_source": "filesystem",
+        "capture_tz": null,
+        "content_type": "image/heic",
+        "dimensions": null,
+        "gps_capture": null,
+        "media_subtype": null,
+        "source_times": {
+          "created": "2026-12-31T00:07:39.7882932Z",
+          "modified": "2019-08-20T10:00:00Z"
+        },
+        "video": null
+      },
+      "location": null,
+      "caption": null,
+      "rating": null,
+      "tags": [],
+      "cull": "neutral",
+      "hidden": false,
+      "trashed": false,
+      "stack": "01a2c96c-7c15-7498-8cf8-419e5d0f8569",
+      "stack_type": "live_photo",
+      "stack_role": "primary",
+      "attached_to": null,
+      "thumbnail": null,
+      "preview": null
+    },
+    "01a2c96c-7c2a-724f-b39f-9f0878485e23": {
+      "file_name": "live.MOV",
+      "sha256": "c67b4e5bed08f7711116cea0bfc8113e10ad170a41e32eb0ea99923d29ac9e67",
+      "album": "1523377a-a4fa-836f-9f1a-c665c0dbd8af",
+      "epoch": 1,
+      "records": [
+        "create"
+      ],
+      "folder": "2023/2023-07",
+      "captured_as_imported": "2023-07-14T21:03:11+02:00",
+      "captured": "2023-07-14T21:03:11+02:00",
+      "facts": {
+        "camera": null,
+        "capture_settings": null,
+        "capture_source": "embedded",
+        "capture_tz": {
+          "source": "offset_exif"
+        },
+        "content_type": "video/quicktime",
+        "dimensions": null,
+        "gps_capture": null,
+        "media_subtype": null,
+        "source_times": {
+          "created": "2026-12-31T00:07:39.7882932Z",
+          "modified": "2019-08-20T10:00:00Z"
+        },
+        "video": null
+      },
+      "location": null,
+      "caption": null,
+      "rating": null,
+      "tags": [],
+      "cull": "neutral",
+      "hidden": false,
+      "trashed": false,
+      "stack": "01a2c96c-7c15-7498-8cf8-419e5d0f8569",
+      "stack_type": "live_photo",
+      "stack_role": "member",
+      "attached_to": null,
+      "thumbnail": null,
+      "preview": null
+    },
+    "01a2c96c-7c42-7440-b238-17bbd83e8094": {
+      "file_name": "dated.mov",
+      "sha256": "ee8cee4553f9597a81d207aba9f69ed62b0208033a4fb0d21e2019c0486d6497",
+      "album": "1523377a-a4fa-836f-9f1a-c665c0dbd8af",
+      "epoch": 1,
+      "records": [
+        "create"
+      ],
+      "folder": "2022/2022-08",
+      "captured_as_imported": "2022-08-01T10:00:00Z",
+      "captured": "2022-08-01T10:00:00Z",
+      "facts": {
+        "camera": null,
+        "capture_settings": null,
+        "capture_source": "container",
+        "capture_tz": null,
+        "content_type": "video/quicktime",
+        "dimensions": null,
+        "gps_capture": null,
+        "media_subtype": null,
+        "source_times": {
+          "created": "2026-12-31T00:07:39.7882932Z",
+          "modified": "2019-08-20T10:00:00Z"
+        },
+        "video": {
+          "codec": "hvc1",
+          "duration_ms": 3003,
+          "frame_rate": [
+            30000,
+            1001
+          ]
+        }
+      },
+      "location": null,
+      "caption": null,
+      "rating": null,
+      "tags": [],
+      "cull": "neutral",
+      "hidden": false,
+      "trashed": false,
+      "stack": null,
+      "stack_type": null,
+      "stack_role": null,
+      "attached_to": null,
+      "thumbnail": null,
+      "preview": null
+    },
+    "01a2c96c-7c55-77fb-93f9-f2debabd979e": {
+      "file_name": "caf�.jpg",
+      "sha256": "80e8dd13cf6b1224f5f0dce9cdfc47b8fc14730ad37242e49edf187ebc2a58b4",
+      "album": "1523377a-a4fa-836f-9f1a-c665c0dbd8af",
+      "epoch": 1,
+      "records": [
+        "create"
+      ],
+      "folder": "2023/2023-07",
+      "captured_as_imported": "2023-07-17T12:00:00",
+      "captured": "2023-07-17T12:00:00",
+      "facts": {
+        "camera": null,
+        "capture_settings": null,
+        "capture_source": "embedded",
+        "capture_tz": {
+          "source": "floating"
+        },
+        "content_type": "image/jpeg",
+        "dimensions": {
+          "height": 70,
+          "width": 110
+        },
+        "gps_capture": null,
+        "media_subtype": null,
+        "source_times": {
+          "created": "2026-12-31T00:07:39.791293194Z",
+          "modified": "2019-08-20T10:00:00Z"
+        },
+        "video": null
+      },
+      "location": null,
+      "caption": null,
+      "rating": null,
+      "tags": [],
+      "cull": "neutral",
+      "hidden": false,
+      "trashed": false,
+      "stack": null,
+      "stack_type": null,
+      "stack_role": null,
+      "attached_to": null,
+      "thumbnail": null,
+      "preview": null
+    },
+    "01a2c96c-7c79-77e2-8acb-6997e98f6073": {
+      "file_name": "trio.jpg",
+      "sha256": "a7bc5f0e56f4eb3e27a8388e29d34d196cdef5d84d360a82cbee73bf6cdbc082",
+      "album": "1523377a-a4fa-836f-9f1a-c665c0dbd8af",
+      "epoch": 1,
+      "records": [
+        "create"
+      ],
+      "folder": "2023/2023-07",
+      "captured_as_imported": "2023-07-16T12:00:00",
+      "captured": "2023-07-16T12:00:00",
+      "facts": {
+        "camera": null,
+        "capture_settings": null,
+        "capture_source": "embedded",
+        "capture_tz": {
+          "source": "floating"
+        },
+        "content_type": "image/jpeg",
+        "dimensions": {
+          "height": 90,
+          "width": 130
+        },
+        "gps_capture": null,
+        "media_subtype": null,
+        "source_times": {
+          "created": "2026-12-31T00:07:39.790293196Z",
+          "modified": "2019-08-20T10:00:00Z"
+        },
+        "video": null
+      },
+      "location": null,
+      "caption": null,
+      "rating": null,
+      "tags": [],
+      "cull": "neutral",
+      "hidden": false,
+      "trashed": false,
+      "stack": "01a2c96c-7c79-77e2-8acb-69961dee0e24",
+      "stack_type": "raw_jpeg",
+      "stack_role": "primary",
+      "attached_to": null,
+      "thumbnail": null,
+      "preview": null
+    },
+    "01a2c96c-7c9c-740f-af02-8265a2218b0d": {
+      "file_name": "trio.HEIC",
+      "sha256": "5942a9b79eaff4a1e668087db0ec0efbfe9a7945760adde966cbf7fb392ca35b",
+      "album": "1523377a-a4fa-836f-9f1a-c665c0dbd8af",
+      "epoch": 1,
+      "records": [
+        "create"
+      ],
+      "folder": "2019/2019-08",
+      "captured_as_imported": "2019-08-20T10:00:00Z",
+      "captured": "2019-08-20T10:00:00Z",
+      "facts": {
+        "camera": null,
+        "capture_settings": null,
+        "capture_source": "filesystem",
+        "capture_tz": null,
+        "content_type": "image/heic",
+        "dimensions": null,
+        "gps_capture": null,
+        "media_subtype": null,
+        "source_times": {
+          "created": "2026-12-31T00:07:39.7882932Z",
+          "modified": "2019-08-20T10:00:00Z"
+        },
+        "video": null
+      },
+      "location": null,
+      "caption": null,
+      "rating": null,
+      "tags": [],
+      "cull": "neutral",
+      "hidden": false,
+      "trashed": false,
+      "stack": "01a2c96c-7c79-77e2-8acb-69961dee0e24",
+      "stack_type": "raw_jpeg",
+      "stack_role": "member",
+      "attached_to": null,
+      "thumbnail": null,
+      "preview": null
+    },
+    "01a2c96c-7cac-7772-bb5e-4883138ff2a3": {
+      "file_name": "trio.cr3",
+      "sha256": "79f41595e7e8abfe5d4c722977346390ba905cd937d97a38da9cd31dcd766aac",
+      "album": "1523377a-a4fa-836f-9f1a-c665c0dbd8af",
+      "epoch": 1,
+      "records": [
+        "create"
+      ],
+      "folder": "2023/2023-07",
+      "captured_as_imported": "2023-07-16T12:00:00+02:00",
+      "captured": "2023-07-16T12:00:00+02:00",
+      "facts": {
+        "camera": {
+          "model": "Canon EOS R6",
+          "serial": ""
+        },
+        "capture_settings": {
+          "camera_make": "Canon",
+          "f_number": [
+            28,
+            10
+          ],
+          "iso": 400,
+          "lens_model": "35mm F2"
+        },
+        "capture_source": "embedded",
+        "capture_tz": {
+          "source": "offset_exif"
+        },
+        "content_type": "image/x-canon-cr3",
+        "dimensions": {
+          "height": 1280,
+          "width": 1920
+        },
+        "gps_capture": null,
+        "media_subtype": null,
+        "source_times": {
+          "created": "2026-12-31T00:07:39.7882932Z",
+          "modified": "2019-08-20T10:00:00Z"
+        },
+        "video": null
+      },
+      "location": [
+        48.5,
+        2.25
+      ],
+      "caption": "A lake",
+      "rating": null,
+      "tags": [],
+      "cull": "neutral",
+      "hidden": false,
+      "trashed": false,
+      "stack": "01a2c96c-7c79-77e2-8acb-69961dee0e24",
+      "stack_type": "raw_jpeg",
+      "stack_role": "member",
+      "attached_to": null,
+      "thumbnail": null,
+      "preview": null
+    },
+    "01a2c96c-7cc1-70cd-9dbd-cbbbcf71ca42": {
+      "file_name": "screenshot.jpg",
+      "sha256": "5592e9afdce4cc416de68203f35c27910a58ba6c85251427c4e7e35721b7170a",
+      "album": "1523377a-a4fa-836f-9f1a-c665c0dbd8af",
+      "epoch": 1,
+      "records": [
+        "create"
+      ],
+      "folder": "2023/2023-07",
+      "captured_as_imported": "2023-07-15T08:00:00",
+      "captured": "2023-07-15T08:00:00",
+      "facts": {
+        "camera": null,
+        "capture_settings": null,
+        "capture_source": "embedded",
+        "capture_tz": {
+          "source": "floating"
+        },
+        "content_type": "image/jpeg",
+        "dimensions": {
+          "height": 300,
+          "width": 200
+        },
+        "gps_capture": null,
+        "media_subtype": "screenshot",
+        "source_times": {
+          "created": "2026-12-31T00:07:39.7882932Z",
+          "modified": "2019-08-20T10:00:00Z"
+        },
+        "video": null
+      },
+      "location": null,
+      "caption": null,
+      "rating": null,
+      "tags": [],
+      "cull": "neutral",
+      "hidden": false,
+      "trashed": false,
+      "stack": null,
+      "stack_type": null,
+      "stack_role": null,
+      "attached_to": null,
+      "thumbnail": "10808953046dc223e78a5813605938f9ed008a2828cd9db58176d769b3afc1e7",
+      "preview": null
+    },
+    "01a2c96c-7ce1-70b5-910c-26e114c9cfad": {
+      "file_name": "tagged.jpg",
+      "sha256": "1a2679d0ad6ab15e04b7738663630bc1ce7d0a7fc3343aabe94609d416418f49",
+      "album": "1523377a-a4fa-836f-9f1a-c665c0dbd8af",
+      "epoch": 1,
+      "records": [
+        "create"
+      ],
+      "folder": "2023/2023-07",
+      "captured_as_imported": "2023-07-14T21:30:15+02:00",
+      "captured": "2023-07-14T21:30:15+02:00",
+      "facts": {
+        "camera": {
+          "model": "Phone 1",
+          "serial": ""
+        },
+        "capture_settings": {
+          "camera_make": "Phone Maker",
+          "exposure_bias": [
+            -1,
+            3
+          ],
+          "exposure_time": [
+            1,
+            120
+          ],
+          "f_number": [
+            16,
+            10
+          ],
+          "flash_fired": true,
+          "focal_length": [
+            57,
+            10
+          ],
+          "focal_length_35mm": 26,
+          "iso": 64,
+          "lens_make": "Lens Maker",
+          "lens_model": "Main camera"
+        },
+        "capture_source": "embedded",
+        "capture_tz": {
+          "source": "gps_lookup",
+          "zone": "Europe/Paris",
+          "zone_db": "2026f"
+        },
+        "content_type": "image/jpeg",
+        "dimensions": {
+          "height": 200,
+          "width": 300
+        },
+        "gps_capture": {
+          "accuracy": {
+            "kind": "bound",
+            "m": 4.7
+          },
+          "alt": {
+            "m": 35.5,
+            "reference": "msl"
+          },
+          "direction": {
+            "deg": 123.4,
+            "reference": "true"
+          },
+          "gps_time": "2023-07-14T19:30:14Z"
+        },
+        "media_subtype": null,
+        "source_times": {
+          "created": "2026-12-31T00:07:39.777293221Z",
+          "modified": "2019-08-20T10:00:00Z"
+        },
+        "video": null
+      },
+      "location": [
+        48.858333333333334,
+        2.2944444444444443
+      ],
+      "caption": null,
+      "rating": null,
+      "tags": [],
+      "cull": "neutral",
+      "hidden": false,
+      "trashed": false,
+      "stack": null,
+      "stack_type": null,
+      "stack_role": null,
+      "attached_to": null,
+      "thumbnail": "8238f868d7e0fab9e03ddda155001bfa640d3d674eb0befcaf66daf805c1407b",
+      "preview": null
+    },
+    "01a2c96c-7fd3-7413-8622-1a988ec5c8d9": {
+      "file_name": "coast_edited.png",
+      "sha256": "73ffa873722b33b3dd4ce5bcfd0759b2d27efa5dd06ff7193e68a161ad64be69",
+      "album": "1523377a-a4fa-836f-9f1a-c665c0dbd8af",
+      "epoch": 1,
+      "records": [
+        "create",
+        "metadata-update"
+      ],
+      "folder": "2022/2022-02",
+      "captured_as_imported": "2022-02-06T04:05:06",
+      "captured": "2022-02-06T04:05:06",
+      "facts": {
+        "camera": null,
+        "capture_settings": null,
+        "capture_source": "exporter",
+        "capture_tz": null,
+        "content_type": "image/png",
+        "dimensions": {
+          "height": 64,
+          "width": 310
+        },
+        "gps_capture": null,
+        "media_subtype": null,
+        "source_times": {
+          "created": "2026-12-31T00:07:40.753291346Z",
+          "modified": "2019-08-20T10:00:00Z"
+        },
+        "video": null
+      },
+      "location": null,
+      "caption": null,
+      "rating": null,
+      "tags": [],
+      "cull": "neutral",
+      "hidden": false,
+      "trashed": false,
+      "stack": "01a2c96c-8041-7208-99d4-96d6ff9ed150",
+      "stack_type": "custom",
+      "stack_role": "member",
+      "attached_to": null,
+      "thumbnail": "aa01984b6b731aef78e65ea80f7cd4563fcbe0280093ec521ed6ccf8c1fed380",
+      "preview": null
+    },
+    "01a2c96c-810c-71e0-b510-fd30760ee5fc": {
+      "file_name": "lake_edited.jpg",
+      "sha256": "f30558f4edfbbf0b19e8b49bb4a4fa04f4a90c883d482c474a710b51df3ea896",
+      "album": "1523377a-a4fa-836f-9f1a-c665c0dbd8af",
+      "epoch": 1,
+      "records": [
+        "create",
+        "metadata-update"
+      ],
+      "folder": "2021/2021-06",
+      "captured_as_imported": "2021-06-01T12:00:00",
+      "captured": "2021-06-01T12:00:00",
+      "facts": {
+        "camera": null,
+        "capture_settings": null,
+        "capture_source": "embedded",
+        "capture_tz": {
+          "source": "floating"
+        },
+        "content_type": "image/jpeg",
+        "dimensions": {
+          "height": 230,
+          "width": 310
+        },
+        "gps_capture": null,
+        "media_subtype": null,
+        "source_times": {
+          "created": "2026-12-31T00:07:40.744291364Z",
+          "modified": "2019-08-20T10:00:00Z"
+        },
+        "video": null
+      },
+      "location": null,
+      "caption": null,
+      "rating": null,
+      "tags": [],
+      "cull": "neutral",
+      "hidden": false,
+      "trashed": false,
+      "stack": "01a2c96c-7940-767c-8187-6e971b91bea3",
+      "stack_type": "custom",
+      "stack_role": "member",
+      "attached_to": null,
+      "thumbnail": "de3b568247e17ae931ad6bfa5122a561111bc612075c7b723d689e1ead8e4ea2",
+      "preview": null
+    },
+    "01a2c96c-817e-7288-a17a-c66abbc55689": {
+      "file_name": "coast_edited.png.dop",
+      "sha256": "5d976648eaefd7a3c9ff478d06823cbba15cb655ed8dc5c0fbd48e93fe5f96a9",
+      "album": "1523377a-a4fa-836f-9f1a-c665c0dbd8af",
+      "epoch": 1,
+      "records": [
+        "create"
+      ],
+      "folder": "2019/2019-08",
+      "captured_as_imported": "2019-08-20T10:00:00Z",
+      "captured": "2019-08-20T10:00:00Z",
+      "facts": {
+        "camera": null,
+        "capture_settings": null,
+        "capture_source": "filesystem",
+        "capture_tz": null,
+        "content_type": "application/octet-stream",
+        "dimensions": null,
+        "gps_capture": null,
+        "media_subtype": null,
+        "source_times": {
+          "created": "2026-12-31T00:07:40.753291346Z",
+          "modified": "2019-08-20T10:00:00Z"
+        },
+        "video": null
+      },
+      "location": null,
+      "caption": null,
+      "rating": null,
+      "tags": [],
+      "cull": "neutral",
+      "hidden": false,
+      "trashed": false,
+      "stack": null,
+      "stack_type": null,
+      "stack_role": null,
+      "attached_to": "01a2c96c-7fd3-7413-8622-1a988ec5c8d9",
+      "thumbnail": null,
+      "preview": null
+    },
+    "01a2c96c-8192-7284-8523-e88ff1e7ec63": {
+      "file_name": "lake.cr3.dop",
+      "sha256": "aa1c899fd5140a2fc14d512e1e50aecf8dbb9cb19616fdcbc035f14268c4cedf",
+      "album": "1523377a-a4fa-836f-9f1a-c665c0dbd8af",
+      "epoch": 1,
+      "records": [
+        "create"
+      ],
+      "folder": "2019/2019-08",
+      "captured_as_imported": "2019-08-20T10:00:00Z",
+      "captured": "2019-08-20T10:00:00Z",
+      "facts": {
+        "camera": null,
+        "capture_settings": null,
+        "capture_source": "filesystem",
+        "capture_tz": null,
+        "content_type": "application/octet-stream",
+        "dimensions": null,
+        "gps_capture": null,
+        "media_subtype": null,
+        "source_times": {
+          "created": "2026-12-31T00:07:40.729291392Z",
+          "modified": "2019-08-20T10:00:00Z"
+        },
+        "video": null
+      },
+      "location": null,
+      "caption": null,
+      "rating": null,
+      "tags": [],
+      "cull": "neutral",
+      "hidden": false,
+      "trashed": false,
+      "stack": null,
+      "stack_type": null,
+      "stack_role": null,
+      "attached_to": "01a2c96c-7961-703b-93c6-6912f67355b7",
+      "thumbnail": null,
+      "preview": null
+    },
+    "01a2c96c-8242-74a6-8722-d5844f090f82": {
+      "file_name": "first epoch.png",
+      "sha256": "e9509348026ddc37189f14b59ff40e06e10c00d0f571275230b22908105c4e51",
+      "album": "01a2c96c-8207-718c-9f49-c48c9f825eb9",
+      "epoch": 1,
+      "records": [
+        "create"
+      ],
+      "folder": "2019/2019-08",
+      "captured_as_imported": "2019-08-20T10:00:00Z",
+      "captured": "2019-08-20T10:00:00Z",
+      "facts": {
+        "camera": null,
+        "capture_settings": null,
+        "capture_source": "filesystem",
+        "capture_tz": null,
         "content_type": "image/png",
         "dimensions": {
           "height": 40,
           "width": 50
         },
+        "gps_capture": null,
+        "media_subtype": null,
         "source_times": {
-          "created": "2026-12-30T20:12:02.989332683Z",
+          "created": "2026-12-31T00:07:41.37629015Z",
           "modified": "2019-08-20T10:00:00Z"
         },
         "video": null
@@ -529,16 +1650,20 @@
       "hidden": false,
       "trashed": false,
       "stack": null,
+      "stack_type": null,
+      "stack_role": null,
       "attached_to": null,
       "thumbnail": null,
       "preview": null
     },
-    "01a2c894-c68f-728f-afee-c61aa493c86f": {
+    "01a2c96c-829f-711a-a647-82580acfe772": {
       "file_name": "second epoch.png",
       "sha256": "93677f441490913524e70e682e04e6db45fdb478d885a5a6815d7cbdf0f9ed30",
-      "album": "01a2c894-c5f6-73f1-8709-da95745b9681",
+      "album": "01a2c96c-8207-718c-9f49-c48c9f825eb9",
       "epoch": 2,
-      "records": 1,
+      "records": [
+        "create"
+      ],
       "folder": "2019/2019-08",
       "captured_as_imported": "2019-08-20T10:00:00Z",
       "captured": "2019-08-20T10:00:00Z",
@@ -546,13 +1671,16 @@
         "camera": null,
         "capture_settings": null,
         "capture_source": "filesystem",
+        "capture_tz": null,
         "content_type": "image/png",
         "dimensions": {
           "height": 50,
           "width": 40
         },
+        "gps_capture": null,
+        "media_subtype": null,
         "source_times": {
-          "created": "2026-12-30T20:12:02.991332679Z",
+          "created": "2026-12-31T00:07:41.377290148Z",
           "modified": "2019-08-20T10:00:00Z"
         },
         "video": null
@@ -565,16 +1693,18 @@
       "hidden": false,
       "trashed": false,
       "stack": null,
+      "stack_type": null,
+      "stack_role": null,
       "attached_to": null,
       "thumbnail": null,
       "preview": null
     }
   },
   "index": {
-    "01a2c894-c23e-774c-86b1-8d49f1638cd4": {
+    "01a2c96c-7847-7675-99e0-a8ef8544fbf2": {
       "captured_local": 1566295200,
       "captured_utc": 1566295200,
-      "album": "a469b4d3-9c60-8392-bd08-1c30a7ce11be",
+      "album": "1523377a-a4fa-836f-9f1a-c665c0dbd8af",
       "width": null,
       "height": null,
       "duration_ms": null,
@@ -588,10 +1718,10 @@
       "hidden_by_stack": false,
       "attached_to": null
     },
-    "01a2c894-c256-73f1-b4bb-ede900dc2a0e": {
+    "01a2c96c-7864-7235-87a0-8415e89e60d1": {
       "captured_local": 1566295200,
       "captured_utc": 1566295200,
-      "album": "a469b4d3-9c60-8392-bd08-1c30a7ce11be",
+      "album": "1523377a-a4fa-836f-9f1a-c665c0dbd8af",
       "width": null,
       "height": null,
       "duration_ms": null,
@@ -605,10 +1735,10 @@
       "hidden_by_stack": false,
       "attached_to": null
     },
-    "01a2c894-c27f-7099-a0fa-b1014872036a": {
+    "01a2c96c-787e-701b-beb9-f594e0550bd7": {
       "captured_local": 1566295200,
       "captured_utc": 1566295200,
-      "album": "a469b4d3-9c60-8392-bd08-1c30a7ce11be",
+      "album": "1523377a-a4fa-836f-9f1a-c665c0dbd8af",
       "width": null,
       "height": null,
       "duration_ms": null,
@@ -622,10 +1752,10 @@
       "hidden_by_stack": false,
       "attached_to": null
     },
-    "01a2c894-c29b-7031-9fbc-2162812f5bbb": {
+    "01a2c96c-7894-731b-8d74-4bf66f7e5dd3": {
       "captured_local": 1566295200,
       "captured_utc": 1566295200,
-      "album": "a469b4d3-9c60-8392-bd08-1c30a7ce11be",
+      "album": "1523377a-a4fa-836f-9f1a-c665c0dbd8af",
       "width": null,
       "height": null,
       "duration_ms": null,
@@ -639,10 +1769,27 @@
       "hidden_by_stack": false,
       "attached_to": null
     },
-    "01a2c894-c2e4-75d6-aa86-7f1d45f8929f": {
+    "01a2c96c-78a6-710e-86a4-6203f463123e": {
+      "captured_local": 1644206706,
+      "captured_utc": null,
+      "album": "1523377a-a4fa-836f-9f1a-c665c0dbd8af",
+      "width": 70,
+      "height": 60,
+      "duration_ms": null,
+      "location": null,
+      "caption": null,
+      "rating": 0,
+      "tags": [],
+      "hidden": false,
+      "trashed": false,
+      "stack": null,
+      "hidden_by_stack": false,
+      "attached_to": null
+    },
+    "01a2c96c-78f4-750c-8d22-a6877205c084": {
       "captured_local": 1643947506,
       "captured_utc": null,
-      "album": "a469b4d3-9c60-8392-bd08-1c30a7ce11be",
+      "album": "1523377a-a4fa-836f-9f1a-c665c0dbd8af",
       "width": 80,
       "height": 60,
       "duration_ms": null,
@@ -656,10 +1803,10 @@
       "hidden_by_stack": false,
       "attached_to": null
     },
-    "01a2c894-c309-7151-9d2b-2a56b92e3b9c": {
+    "01a2c96c-7914-7694-85c4-aba0ba06baa8": {
       "captured_local": 1566295200,
       "captured_utc": 1566295200,
-      "album": "a469b4d3-9c60-8392-bd08-1c30a7ce11be",
+      "album": "1523377a-a4fa-836f-9f1a-c665c0dbd8af",
       "width": 300,
       "height": 280,
       "duration_ms": null,
@@ -673,10 +1820,10 @@
       "hidden_by_stack": false,
       "attached_to": null
     },
-    "01a2c894-c33c-707c-bb87-614dd9e026a1": {
+    "01a2c96c-7940-767c-8187-6e981d7605ae": {
       "captured_local": 1622552400,
       "captured_utc": null,
-      "album": "a469b4d3-9c60-8392-bd08-1c30a7ce11be",
+      "album": "1523377a-a4fa-836f-9f1a-c665c0dbd8af",
       "width": 320,
       "height": 240,
       "duration_ms": null,
@@ -686,14 +1833,14 @@
       "tags": [],
       "hidden": false,
       "trashed": false,
-      "stack": "01a2c894-c33c-707c-bb87-614c82100198",
+      "stack": "01a2c96c-7940-767c-8187-6e971b91bea3",
       "hidden_by_stack": false,
       "attached_to": null
     },
-    "01a2c894-c371-7538-94f7-0a97a0844933": {
+    "01a2c96c-7961-703b-93c6-6912f67355b7": {
       "captured_local": 1622548800,
       "captured_utc": 1622541600,
-      "album": "a469b4d3-9c60-8392-bd08-1c30a7ce11be",
+      "album": "1523377a-a4fa-836f-9f1a-c665c0dbd8af",
       "width": 1920,
       "height": 1280,
       "duration_ms": null,
@@ -706,14 +1853,14 @@
       "tags": [],
       "hidden": false,
       "trashed": false,
-      "stack": "01a2c894-c33c-707c-bb87-614c82100198",
+      "stack": "01a2c96c-7940-767c-8187-6e971b91bea3",
       "hidden_by_stack": true,
       "attached_to": null
     },
-    "01a2c894-c380-744e-96de-ae397f7e281b": {
+    "01a2c96c-7976-7605-9146-eee53d946662": {
       "captured_local": 1566295200,
       "captured_utc": 1566295200,
-      "album": "a469b4d3-9c60-8392-bd08-1c30a7ce11be",
+      "album": "1523377a-a4fa-836f-9f1a-c665c0dbd8af",
       "width": null,
       "height": null,
       "duration_ms": null,
@@ -725,12 +1872,12 @@
       "trashed": false,
       "stack": null,
       "hidden_by_stack": false,
-      "attached_to": "01a2c894-c371-7538-94f7-0a97a0844933"
+      "attached_to": "01a2c96c-7961-703b-93c6-6912f67355b7"
     },
-    "01a2c894-c396-709e-a672-1afac511f26d": {
+    "01a2c96c-7985-77f3-ac51-50c7381dd8e0": {
       "captured_local": 1643864706,
       "captured_utc": null,
-      "album": "a469b4d3-9c60-8392-bd08-1c30a7ce11be",
+      "album": "1523377a-a4fa-836f-9f1a-c665c0dbd8af",
       "width": 400,
       "height": 300,
       "duration_ms": null,
@@ -749,10 +1896,10 @@
       "hidden_by_stack": false,
       "attached_to": null
     },
-    "01a2c894-c3d1-72d9-87d3-f8e68e31b44b": {
+    "01a2c96c-79a2-764c-8c59-0deb3464d310": {
       "captured_local": 1644120306,
       "captured_utc": null,
-      "album": "a469b4d3-9c60-8392-bd08-1c30a7ce11be",
+      "album": "1523377a-a4fa-836f-9f1a-c665c0dbd8af",
       "width": 3200,
       "height": 64,
       "duration_ms": null,
@@ -762,14 +1909,14 @@
       "tags": [],
       "hidden": false,
       "trashed": false,
-      "stack": null,
+      "stack": "01a2c96c-8041-7208-99d4-96d6ff9ed150",
       "hidden_by_stack": false,
       "attached_to": null
     },
-    "01a2c894-c415-7360-9fa8-2d3148db78d0": {
+    "01a2c96c-7a2c-742e-be72-df5550e83b67": {
       "captured_local": 1588582800,
       "captured_utc": null,
-      "album": "a469b4d3-9c60-8392-bd08-1c30a7ce11be",
+      "album": "1523377a-a4fa-836f-9f1a-c665c0dbd8af",
       "width": 200,
       "height": 100,
       "duration_ms": null,
@@ -779,14 +1926,14 @@
       "tags": [],
       "hidden": false,
       "trashed": false,
-      "stack": "01a2c894-c415-7360-9fa8-2d3037966536",
+      "stack": "01a2c96c-7a2c-742e-be72-df544e449493",
       "hidden_by_stack": false,
       "attached_to": null
     },
-    "01a2c894-c43e-76ab-96f0-ef553532343c": {
+    "01a2c96c-7a4d-7347-af42-2e1211dd7ed9": {
       "captured_local": 1588582800,
       "captured_utc": 1588575600,
-      "album": "a469b4d3-9c60-8392-bd08-1c30a7ce11be",
+      "album": "1523377a-a4fa-836f-9f1a-c665c0dbd8af",
       "width": 1920,
       "height": 1280,
       "duration_ms": null,
@@ -799,14 +1946,363 @@
       "tags": [],
       "hidden": false,
       "trashed": false,
-      "stack": "01a2c894-c415-7360-9fa8-2d3037966536",
+      "stack": "01a2c96c-7a2c-742e-be72-df544e449493",
       "hidden_by_stack": true,
       "attached_to": null
     },
-    "01a2c894-c630-7501-b6cd-6fec6072cb4e": {
+    "01a2c96c-7a6e-7402-83b1-73429a2de4be": {
       "captured_local": 1566295200,
       "captured_utc": 1566295200,
-      "album": "01a2c894-c5f6-73f1-8709-da95745b9681",
+      "album": "1523377a-a4fa-836f-9f1a-c665c0dbd8af",
+      "width": null,
+      "height": null,
+      "duration_ms": null,
+      "location": null,
+      "caption": null,
+      "rating": 0,
+      "tags": [],
+      "hidden": false,
+      "trashed": false,
+      "stack": null,
+      "hidden_by_stack": false,
+      "attached_to": "01a2c96c-7a4d-7347-af42-2e1211dd7ed9"
+    },
+    "01a2c96c-7a80-77cb-b6d1-4359697ed6b8": {
+      "captured_local": 1588755600,
+      "captured_utc": null,
+      "album": "1523377a-a4fa-836f-9f1a-c665c0dbd8af",
+      "width": 3100,
+      "height": 64,
+      "duration_ms": null,
+      "location": null,
+      "caption": null,
+      "rating": 0,
+      "tags": [],
+      "hidden": false,
+      "trashed": false,
+      "stack": null,
+      "hidden_by_stack": false,
+      "attached_to": null
+    },
+    "01a2c96c-7aab-7120-9a38-1b4f158d462f": {
+      "captured_local": 1591002000,
+      "captured_utc": null,
+      "album": "1523377a-a4fa-836f-9f1a-c665c0dbd8af",
+      "width": 90,
+      "height": 60,
+      "duration_ms": null,
+      "location": null,
+      "caption": null,
+      "rating": 0,
+      "tags": [],
+      "hidden": false,
+      "trashed": false,
+      "stack": null,
+      "hidden_by_stack": false,
+      "attached_to": null
+    },
+    "01a2c96c-7ae6-7686-8836-39165e0a2e67": {
+      "captured_local": 1591002000,
+      "captured_utc": null,
+      "album": "1523377a-a4fa-836f-9f1a-c665c0dbd8af",
+      "width": 91,
+      "height": 60,
+      "duration_ms": null,
+      "location": null,
+      "caption": null,
+      "rating": 0,
+      "tags": [],
+      "hidden": false,
+      "trashed": false,
+      "stack": null,
+      "hidden_by_stack": false,
+      "attached_to": null
+    },
+    "01a2c96c-7b0c-7365-a2f7-3236c2b04b7d": {
+      "captured_local": 1591002000,
+      "captured_utc": null,
+      "album": "1523377a-a4fa-836f-9f1a-c665c0dbd8af",
+      "width": 92,
+      "height": 60,
+      "duration_ms": null,
+      "location": null,
+      "caption": null,
+      "rating": 0,
+      "tags": [],
+      "hidden": false,
+      "trashed": false,
+      "stack": null,
+      "hidden_by_stack": false,
+      "attached_to": null
+    },
+    "01a2c96c-7b80-7311-810c-aaa496313380": {
+      "captured_local": 1593853200,
+      "captured_utc": null,
+      "album": "1523377a-a4fa-836f-9f1a-c665c0dbd8af",
+      "width": 210,
+      "height": 100,
+      "duration_ms": null,
+      "location": null,
+      "caption": null,
+      "rating": 0,
+      "tags": [],
+      "hidden": false,
+      "trashed": true,
+      "stack": "01a2c96c-7b80-7311-810c-aaa3d22d78fd",
+      "hidden_by_stack": true,
+      "attached_to": null
+    },
+    "01a2c96c-7bcf-73e5-a99b-ba4575b72beb": {
+      "captured_local": 1593853200,
+      "captured_utc": 1593846000,
+      "album": "1523377a-a4fa-836f-9f1a-c665c0dbd8af",
+      "width": 1920,
+      "height": 1280,
+      "duration_ms": null,
+      "location": [
+        48.5,
+        2.25
+      ],
+      "caption": "A lake",
+      "rating": 0,
+      "tags": [],
+      "hidden": false,
+      "trashed": false,
+      "stack": "01a2c96c-7b80-7311-810c-aaa3d22d78fd",
+      "hidden_by_stack": false,
+      "attached_to": null
+    },
+    "01a2c96c-7c15-7498-8cf8-419f8032071b": {
+      "captured_local": 1566295200,
+      "captured_utc": 1566295200,
+      "album": "1523377a-a4fa-836f-9f1a-c665c0dbd8af",
+      "width": null,
+      "height": null,
+      "duration_ms": null,
+      "location": null,
+      "caption": null,
+      "rating": 0,
+      "tags": [],
+      "hidden": false,
+      "trashed": false,
+      "stack": "01a2c96c-7c15-7498-8cf8-419e5d0f8569",
+      "hidden_by_stack": false,
+      "attached_to": null
+    },
+    "01a2c96c-7c2a-724f-b39f-9f0878485e23": {
+      "captured_local": 1689368591,
+      "captured_utc": 1689361391,
+      "album": "1523377a-a4fa-836f-9f1a-c665c0dbd8af",
+      "width": null,
+      "height": null,
+      "duration_ms": null,
+      "location": null,
+      "caption": null,
+      "rating": 0,
+      "tags": [],
+      "hidden": false,
+      "trashed": false,
+      "stack": "01a2c96c-7c15-7498-8cf8-419e5d0f8569",
+      "hidden_by_stack": true,
+      "attached_to": null
+    },
+    "01a2c96c-7c42-7440-b238-17bbd83e8094": {
+      "captured_local": 1659348000,
+      "captured_utc": 1659348000,
+      "album": "1523377a-a4fa-836f-9f1a-c665c0dbd8af",
+      "width": null,
+      "height": null,
+      "duration_ms": null,
+      "location": null,
+      "caption": null,
+      "rating": 0,
+      "tags": [],
+      "hidden": false,
+      "trashed": false,
+      "stack": null,
+      "hidden_by_stack": false,
+      "attached_to": null
+    },
+    "01a2c96c-7c55-77fb-93f9-f2debabd979e": {
+      "captured_local": 1689595200,
+      "captured_utc": null,
+      "album": "1523377a-a4fa-836f-9f1a-c665c0dbd8af",
+      "width": 110,
+      "height": 70,
+      "duration_ms": null,
+      "location": null,
+      "caption": null,
+      "rating": 0,
+      "tags": [],
+      "hidden": false,
+      "trashed": false,
+      "stack": null,
+      "hidden_by_stack": false,
+      "attached_to": null
+    },
+    "01a2c96c-7c79-77e2-8acb-6997e98f6073": {
+      "captured_local": 1689508800,
+      "captured_utc": null,
+      "album": "1523377a-a4fa-836f-9f1a-c665c0dbd8af",
+      "width": 130,
+      "height": 90,
+      "duration_ms": null,
+      "location": null,
+      "caption": null,
+      "rating": 0,
+      "tags": [],
+      "hidden": false,
+      "trashed": false,
+      "stack": "01a2c96c-7c79-77e2-8acb-69961dee0e24",
+      "hidden_by_stack": false,
+      "attached_to": null
+    },
+    "01a2c96c-7c9c-740f-af02-8265a2218b0d": {
+      "captured_local": 1566295200,
+      "captured_utc": 1566295200,
+      "album": "1523377a-a4fa-836f-9f1a-c665c0dbd8af",
+      "width": null,
+      "height": null,
+      "duration_ms": null,
+      "location": null,
+      "caption": null,
+      "rating": 0,
+      "tags": [],
+      "hidden": false,
+      "trashed": false,
+      "stack": "01a2c96c-7c79-77e2-8acb-69961dee0e24",
+      "hidden_by_stack": true,
+      "attached_to": null
+    },
+    "01a2c96c-7cac-7772-bb5e-4883138ff2a3": {
+      "captured_local": 1689508800,
+      "captured_utc": 1689501600,
+      "album": "1523377a-a4fa-836f-9f1a-c665c0dbd8af",
+      "width": 1920,
+      "height": 1280,
+      "duration_ms": null,
+      "location": [
+        48.5,
+        2.25
+      ],
+      "caption": "A lake",
+      "rating": 0,
+      "tags": [],
+      "hidden": false,
+      "trashed": false,
+      "stack": "01a2c96c-7c79-77e2-8acb-69961dee0e24",
+      "hidden_by_stack": true,
+      "attached_to": null
+    },
+    "01a2c96c-7cc1-70cd-9dbd-cbbbcf71ca42": {
+      "captured_local": 1689408000,
+      "captured_utc": null,
+      "album": "1523377a-a4fa-836f-9f1a-c665c0dbd8af",
+      "width": 200,
+      "height": 300,
+      "duration_ms": null,
+      "location": null,
+      "caption": null,
+      "rating": 0,
+      "tags": [],
+      "hidden": false,
+      "trashed": false,
+      "stack": null,
+      "hidden_by_stack": false,
+      "attached_to": null
+    },
+    "01a2c96c-7ce1-70b5-910c-26e114c9cfad": {
+      "captured_local": 1689370215,
+      "captured_utc": 1689363015,
+      "album": "1523377a-a4fa-836f-9f1a-c665c0dbd8af",
+      "width": 300,
+      "height": 200,
+      "duration_ms": null,
+      "location": [
+        48.858333333333334,
+        2.2944444444444443
+      ],
+      "caption": null,
+      "rating": 0,
+      "tags": [],
+      "hidden": false,
+      "trashed": false,
+      "stack": null,
+      "hidden_by_stack": false,
+      "attached_to": null
+    },
+    "01a2c96c-7fd3-7413-8622-1a988ec5c8d9": {
+      "captured_local": 1644120306,
+      "captured_utc": null,
+      "album": "1523377a-a4fa-836f-9f1a-c665c0dbd8af",
+      "width": 310,
+      "height": 64,
+      "duration_ms": null,
+      "location": null,
+      "caption": null,
+      "rating": 0,
+      "tags": [],
+      "hidden": false,
+      "trashed": false,
+      "stack": "01a2c96c-8041-7208-99d4-96d6ff9ed150",
+      "hidden_by_stack": true,
+      "attached_to": null
+    },
+    "01a2c96c-810c-71e0-b510-fd30760ee5fc": {
+      "captured_local": 1622548800,
+      "captured_utc": null,
+      "album": "1523377a-a4fa-836f-9f1a-c665c0dbd8af",
+      "width": 310,
+      "height": 230,
+      "duration_ms": null,
+      "location": null,
+      "caption": null,
+      "rating": 0,
+      "tags": [],
+      "hidden": false,
+      "trashed": false,
+      "stack": "01a2c96c-7940-767c-8187-6e971b91bea3",
+      "hidden_by_stack": true,
+      "attached_to": null
+    },
+    "01a2c96c-817e-7288-a17a-c66abbc55689": {
+      "captured_local": 1566295200,
+      "captured_utc": 1566295200,
+      "album": "1523377a-a4fa-836f-9f1a-c665c0dbd8af",
+      "width": null,
+      "height": null,
+      "duration_ms": null,
+      "location": null,
+      "caption": null,
+      "rating": 0,
+      "tags": [],
+      "hidden": false,
+      "trashed": false,
+      "stack": null,
+      "hidden_by_stack": false,
+      "attached_to": "01a2c96c-7fd3-7413-8622-1a988ec5c8d9"
+    },
+    "01a2c96c-8192-7284-8523-e88ff1e7ec63": {
+      "captured_local": 1566295200,
+      "captured_utc": 1566295200,
+      "album": "1523377a-a4fa-836f-9f1a-c665c0dbd8af",
+      "width": null,
+      "height": null,
+      "duration_ms": null,
+      "location": null,
+      "caption": null,
+      "rating": 0,
+      "tags": [],
+      "hidden": false,
+      "trashed": false,
+      "stack": null,
+      "hidden_by_stack": false,
+      "attached_to": "01a2c96c-7961-703b-93c6-6912f67355b7"
+    },
+    "01a2c96c-8242-74a6-8722-d5844f090f82": {
+      "captured_local": 1566295200,
+      "captured_utc": 1566295200,
+      "album": "01a2c96c-8207-718c-9f49-c48c9f825eb9",
       "width": 50,
       "height": 40,
       "duration_ms": null,
@@ -820,10 +2316,10 @@
       "hidden_by_stack": false,
       "attached_to": null
     },
-    "01a2c894-c68f-728f-afee-c61aa493c86f": {
+    "01a2c96c-829f-711a-a647-82580acfe772": {
       "captured_local": 1566295200,
       "captured_utc": 1566295200,
-      "album": "01a2c894-c5f6-73f1-8709-da95745b9681",
+      "album": "01a2c96c-8207-718c-9f49-c48c9f825eb9",
       "width": 40,
       "height": 50,
       "duration_ms": null,
@@ -839,165 +2335,525 @@
     }
   },
   "purged": [
-    "01a2c894-c2b3-737a-8610-2bd4ad0c1c29"
+    "01a2c96c-78c8-722c-bcf3-7d6466248f60"
   ],
   "stack_labels": {
-    "01a2c894-c33c-707c-bb87-614c82100198": [
+    "01a2c96c-7940-767c-8187-6e971b91bea3": [
       "panorama"
     ],
-    "01a2c894-c415-7360-9fa8-2d3037966536": []
+    "01a2c96c-7a2c-742e-be72-df544e449493": [],
+    "01a2c96c-7b80-7311-810c-aaa3d22d78fd": [],
+    "01a2c96c-7c15-7498-8cf8-419e5d0f8569": [],
+    "01a2c96c-7c79-77e2-8acb-69961dee0e24": [],
+    "01a2c96c-8041-7208-99d4-96d6ff9ed150": []
   },
   "time_batches": {
-    "01a2c894-c5bc-7626-9383-7d5dcc5a7450": [
-      "01a2c894-c33c-707c-bb87-614dd9e026a1",
-      "01a2c894-c396-709e-a672-1afac511f26d"
+    "01a2c96c-7fa5-7618-8ff4-c28d0d4bc089": [
+      "01a2c96c-7940-767c-8187-6e981d7605ae",
+      "01a2c96c-7985-77f3-ac51-50c7381dd8e0"
     ]
   },
   "imports": {
-    "01a2c894-c23c-73ec-b91b-2485f6a0baa8": {
-      "clip.mov": {
-        "outcome": "imported",
-        "asset": "01a2c894-c29b-7031-9fbc-2162812f5bbb",
-        "sha256": "cbef192ea672d5021b3ad962017d957487b3524807c93de4e14dba84e2e6a66f"
-      },
-      "coast.jpg": {
-        "outcome": "imported",
-        "asset": "01a2c894-c3d1-72d9-87d3-f8e68e31b44b",
-        "sha256": "79795b36cb293af50c14fc393a9c4dc87921c62521ace5319bfe3f6bfddda969"
-      },
-      "harbour.jpg": {
-        "outcome": "imported",
-        "asset": "01a2c894-c396-709e-a672-1afac511f26d",
-        "sha256": "dfabfd0f0d2511fc1ebaff7a803500920a76982fc8312d72df54469c2d90b9b1"
-      },
-      "lake.cr3": {
-        "outcome": "imported",
-        "asset": "01a2c894-c371-7538-94f7-0a97a0844933",
-        "sha256": "71b638bc1d11c5ffae30b711fe3f8ef6a7fb50e3f8a66be5eec06a231b8b400f"
-      },
-      "lake.cr3.dop": {
-        "outcome": "imported",
-        "asset": "01a2c894-c380-744e-96de-ae397f7e281b",
-        "sha256": "7c288570820d1b1fdc7e33ccfde981a57b1939b2d6cdda578e176cb78119f588"
-      },
-      "lake.jpg": {
-        "outcome": "imported",
-        "asset": "01a2c894-c33c-707c-bb87-614dd9e026a1",
-        "sha256": "99e8fcc3159269272e3d8289fcf0deda56b29af1e9ddac74a3c77ddc4fbdc8fb"
-      },
-      "notes.bin": {
-        "outcome": "imported",
-        "asset": "01a2c894-c23e-774c-86b1-8d49f1638cd4",
-        "sha256": "6caed7c38de53fbca84bd5f8dac459bf0bc2de2876ab79ed9f8f5e8a756b4e0e"
-      },
-      "notes.cbor": {
-        "outcome": "imported",
-        "asset": "01a2c894-c27f-7099-a0fa-b1014872036a",
-        "sha256": "f83f42107bd16dd025f8535ce33ff1b54526fb0f7dbad90473775c04e53531c3"
-      },
-      "notes.tmp": {
-        "outcome": "imported",
-        "asset": "01a2c894-c256-73f1-b4bb-ede900dc2a0e",
-        "sha256": "813531099043b37c51275a371f83b21ca0f65273a7b852226df5285fb34438e3"
-      },
-      "purged.jpg": {
-        "outcome": "imported",
-        "asset": "01a2c894-c2b3-737a-8610-2bd4ad0c1c29",
-        "sha256": "68d58236b836ce121338b2bec860e294821c2d4248b4036726b365efba08ae57"
-      },
-      "second copy of harbour.jpg": {
-        "outcome": "duplicate",
-        "asset": "01a2c894-c396-709e-a672-1afac511f26d",
-        "sha256": "dfabfd0f0d2511fc1ebaff7a803500920a76982fc8312d72df54469c2d90b9b1"
-      },
-      "trashed.jpg": {
-        "outcome": "imported",
-        "asset": "01a2c894-c2e4-75d6-aa86-7f1d45f8929f",
-        "sha256": "5d27030aa59004914a57c3cb7ae5b8297aedef7525fe950c861fa2f3e2fbd743"
-      },
-      "undated.png": {
-        "outcome": "imported",
-        "asset": "01a2c894-c309-7151-9d2b-2a56b92e3b9c",
-        "sha256": "042f7bfa180e7b03dc0e37cdcb21d4cae721bf390961c99689fc74b96b6e33ef"
+    "01a2c96c-7845-7505-90dd-89da4055af62": {
+      "mode": "copy",
+      "state": "completed",
+      "files": {
+        "/var/tmp/.tmpdXKdaU/photos/clip.mov": {
+          "size": 704,
+          "modified": "2019-08-20T10:00:00Z",
+          "outcome": "imported",
+          "asset": "01a2c96c-7894-731b-8d74-4bf66f7e5dd3",
+          "sha256": "cbef192ea672d5021b3ad962017d957487b3524807c93de4e14dba84e2e6a66f",
+          "reason": null
+        },
+        "/var/tmp/.tmpdXKdaU/photos/coast.jpg": {
+          "size": 11106,
+          "modified": "2019-08-20T10:00:00Z",
+          "outcome": "imported",
+          "asset": "01a2c96c-79a2-764c-8c59-0deb3464d310",
+          "sha256": "79795b36cb293af50c14fc393a9c4dc87921c62521ace5319bfe3f6bfddda969",
+          "reason": null
+        },
+        "/var/tmp/.tmpdXKdaU/photos/harbour.jpg": {
+          "size": 6904,
+          "modified": "2019-08-20T10:00:00Z",
+          "outcome": "imported",
+          "asset": "01a2c96c-7985-77f3-ac51-50c7381dd8e0",
+          "sha256": "dfabfd0f0d2511fc1ebaff7a803500920a76982fc8312d72df54469c2d90b9b1",
+          "reason": null
+        },
+        "/var/tmp/.tmpdXKdaU/photos/lake.cr3": {
+          "size": 529,
+          "modified": "2019-08-20T10:00:00Z",
+          "outcome": "imported",
+          "asset": "01a2c96c-7961-703b-93c6-6912f67355b7",
+          "sha256": "71b638bc1d11c5ffae30b711fe3f8ef6a7fb50e3f8a66be5eec06a231b8b400f",
+          "reason": null
+        },
+        "/var/tmp/.tmpdXKdaU/photos/lake.cr3.dop": {
+          "size": 13,
+          "modified": "2019-08-20T10:00:00Z",
+          "outcome": "imported",
+          "asset": "01a2c96c-7976-7605-9146-eee53d946662",
+          "sha256": "7c288570820d1b1fdc7e33ccfde981a57b1939b2d6cdda578e176cb78119f588",
+          "reason": null
+        },
+        "/var/tmp/.tmpdXKdaU/photos/lake.jpg": {
+          "size": 4609,
+          "modified": "2019-08-20T10:00:00Z",
+          "outcome": "imported",
+          "asset": "01a2c96c-7940-767c-8187-6e981d7605ae",
+          "sha256": "99e8fcc3159269272e3d8289fcf0deda56b29af1e9ddac74a3c77ddc4fbdc8fb",
+          "reason": null
+        },
+        "/var/tmp/.tmpdXKdaU/photos/notes.bin": {
+          "size": 22,
+          "modified": "2019-08-20T10:00:00Z",
+          "outcome": "imported",
+          "asset": "01a2c96c-7847-7675-99e0-a8ef8544fbf2",
+          "sha256": "6caed7c38de53fbca84bd5f8dac459bf0bc2de2876ab79ed9f8f5e8a756b4e0e",
+          "reason": null
+        },
+        "/var/tmp/.tmpdXKdaU/photos/notes.cbor": {
+          "size": 23,
+          "modified": "2019-08-20T10:00:00Z",
+          "outcome": "imported",
+          "asset": "01a2c96c-787e-701b-beb9-f594e0550bd7",
+          "sha256": "f83f42107bd16dd025f8535ce33ff1b54526fb0f7dbad90473775c04e53531c3",
+          "reason": null
+        },
+        "/var/tmp/.tmpdXKdaU/photos/notes.tmp": {
+          "size": 22,
+          "modified": "2019-08-20T10:00:00Z",
+          "outcome": "imported",
+          "asset": "01a2c96c-7864-7235-87a0-8415e89e60d1",
+          "sha256": "813531099043b37c51275a371f83b21ca0f65273a7b852226df5285fb34438e3",
+          "reason": null
+        },
+        "/var/tmp/.tmpdXKdaU/photos/purged.jpg": {
+          "size": 942,
+          "modified": "2019-08-20T10:00:00Z",
+          "outcome": "imported",
+          "asset": "01a2c96c-78c8-722c-bcf3-7d6466248f60",
+          "sha256": "68d58236b836ce121338b2bec860e294821c2d4248b4036726b365efba08ae57",
+          "reason": null
+        },
+        "/var/tmp/.tmpdXKdaU/photos/restored.jpg": {
+          "size": 935,
+          "modified": "2019-08-20T10:00:00Z",
+          "outcome": "imported",
+          "asset": "01a2c96c-78a6-710e-86a4-6203f463123e",
+          "sha256": "82b7ba75c8ae2caf41f1bd5fbe6f580fa2bcd1169e5d1d53f9eb159f44dd863e",
+          "reason": null
+        },
+        "/var/tmp/.tmpdXKdaU/photos/second copy of harbour.jpg": {
+          "size": 6904,
+          "modified": "2019-08-20T10:00:00Z",
+          "outcome": "duplicate",
+          "asset": "01a2c96c-7985-77f3-ac51-50c7381dd8e0",
+          "sha256": "dfabfd0f0d2511fc1ebaff7a803500920a76982fc8312d72df54469c2d90b9b1",
+          "reason": null
+        },
+        "/var/tmp/.tmpdXKdaU/photos/trashed.jpg": {
+          "size": 942,
+          "modified": "2019-08-20T10:00:00Z",
+          "outcome": "imported",
+          "asset": "01a2c96c-78f4-750c-8d22-a6877205c084",
+          "sha256": "5d27030aa59004914a57c3cb7ae5b8297aedef7525fe950c861fa2f3e2fbd743",
+          "reason": null
+        },
+        "/var/tmp/.tmpdXKdaU/photos/undated.png": {
+          "size": 1576,
+          "modified": "2019-08-20T10:00:00Z",
+          "outcome": "imported",
+          "asset": "01a2c96c-7914-7694-85c4-aba0ba06baa8",
+          "sha256": "042f7bfa180e7b03dc0e37cdcb21d4cae721bf390961c99689fc74b96b6e33ef",
+          "reason": null
+        }
       }
     },
-    "01a2c894-c3fd-70b3-a04b-b2cde6442b43": {
-      "clip.mov": {
-        "outcome": "duplicate",
-        "asset": "01a2c894-c29b-7031-9fbc-2162812f5bbb",
-        "sha256": "cbef192ea672d5021b3ad962017d957487b3524807c93de4e14dba84e2e6a66f"
-      },
-      "coast.jpg": {
-        "outcome": "duplicate",
-        "asset": "01a2c894-c3d1-72d9-87d3-f8e68e31b44b",
-        "sha256": "79795b36cb293af50c14fc393a9c4dc87921c62521ace5319bfe3f6bfddda969"
-      },
-      "harbour.jpg": {
-        "outcome": "duplicate",
-        "asset": "01a2c894-c396-709e-a672-1afac511f26d",
-        "sha256": "dfabfd0f0d2511fc1ebaff7a803500920a76982fc8312d72df54469c2d90b9b1"
-      },
-      "lake.cr3": {
-        "outcome": "duplicate",
-        "asset": "01a2c894-c371-7538-94f7-0a97a0844933",
-        "sha256": "71b638bc1d11c5ffae30b711fe3f8ef6a7fb50e3f8a66be5eec06a231b8b400f"
-      },
-      "lake.cr3.dop": {
-        "outcome": "duplicate",
-        "asset": "01a2c894-c380-744e-96de-ae397f7e281b",
-        "sha256": "7c288570820d1b1fdc7e33ccfde981a57b1939b2d6cdda578e176cb78119f588"
-      },
-      "lake.jpg": {
-        "outcome": "duplicate",
-        "asset": "01a2c894-c33c-707c-bb87-614dd9e026a1",
-        "sha256": "99e8fcc3159269272e3d8289fcf0deda56b29af1e9ddac74a3c77ddc4fbdc8fb"
-      },
-      "notes.bin": {
-        "outcome": "duplicate",
-        "asset": "01a2c894-c23e-774c-86b1-8d49f1638cd4",
-        "sha256": "6caed7c38de53fbca84bd5f8dac459bf0bc2de2876ab79ed9f8f5e8a756b4e0e"
-      },
-      "notes.cbor": {
-        "outcome": "duplicate",
-        "asset": "01a2c894-c27f-7099-a0fa-b1014872036a",
-        "sha256": "f83f42107bd16dd025f8535ce33ff1b54526fb0f7dbad90473775c04e53531c3"
-      },
-      "notes.tmp": {
-        "outcome": "duplicate",
-        "asset": "01a2c894-c256-73f1-b4bb-ede900dc2a0e",
-        "sha256": "813531099043b37c51275a371f83b21ca0f65273a7b852226df5285fb34438e3"
-      },
-      "purged.jpg": {
-        "outcome": "duplicate",
-        "asset": "01a2c894-c2b3-737a-8610-2bd4ad0c1c29",
-        "sha256": "68d58236b836ce121338b2bec860e294821c2d4248b4036726b365efba08ae57"
-      },
-      "second copy of harbour.jpg": {
-        "outcome": "duplicate",
-        "asset": "01a2c894-c396-709e-a672-1afac511f26d",
-        "sha256": "dfabfd0f0d2511fc1ebaff7a803500920a76982fc8312d72df54469c2d90b9b1"
-      },
-      "trashed.jpg": {
-        "outcome": "duplicate",
-        "asset": "01a2c894-c2e4-75d6-aa86-7f1d45f8929f",
-        "sha256": "5d27030aa59004914a57c3cb7ae5b8297aedef7525fe950c861fa2f3e2fbd743"
-      },
-      "undated.png": {
-        "outcome": "duplicate",
-        "asset": "01a2c894-c309-7151-9d2b-2a56b92e3b9c",
-        "sha256": "042f7bfa180e7b03dc0e37cdcb21d4cae721bf390961c99689fc74b96b6e33ef"
+    "01a2c96c-79db-77f3-8b46-1ce55a94c0a7": {
+      "mode": "copy",
+      "state": "completed",
+      "files": {
+        "/var/tmp/.tmpdXKdaU/photos/clip.mov": {
+          "size": 704,
+          "modified": "2019-08-20T10:00:00Z",
+          "outcome": "duplicate",
+          "asset": "01a2c96c-7894-731b-8d74-4bf66f7e5dd3",
+          "sha256": "cbef192ea672d5021b3ad962017d957487b3524807c93de4e14dba84e2e6a66f",
+          "reason": null
+        },
+        "/var/tmp/.tmpdXKdaU/photos/coast.jpg": {
+          "size": 11106,
+          "modified": "2019-08-20T10:00:00Z",
+          "outcome": "duplicate",
+          "asset": "01a2c96c-79a2-764c-8c59-0deb3464d310",
+          "sha256": "79795b36cb293af50c14fc393a9c4dc87921c62521ace5319bfe3f6bfddda969",
+          "reason": null
+        },
+        "/var/tmp/.tmpdXKdaU/photos/harbour.jpg": {
+          "size": 6904,
+          "modified": "2019-08-20T10:00:00Z",
+          "outcome": "duplicate",
+          "asset": "01a2c96c-7985-77f3-ac51-50c7381dd8e0",
+          "sha256": "dfabfd0f0d2511fc1ebaff7a803500920a76982fc8312d72df54469c2d90b9b1",
+          "reason": null
+        },
+        "/var/tmp/.tmpdXKdaU/photos/lake.cr3": {
+          "size": 529,
+          "modified": "2019-08-20T10:00:00Z",
+          "outcome": "duplicate",
+          "asset": "01a2c96c-7961-703b-93c6-6912f67355b7",
+          "sha256": "71b638bc1d11c5ffae30b711fe3f8ef6a7fb50e3f8a66be5eec06a231b8b400f",
+          "reason": null
+        },
+        "/var/tmp/.tmpdXKdaU/photos/lake.cr3.dop": {
+          "size": 13,
+          "modified": "2019-08-20T10:00:00Z",
+          "outcome": "duplicate",
+          "asset": "01a2c96c-7976-7605-9146-eee53d946662",
+          "sha256": "7c288570820d1b1fdc7e33ccfde981a57b1939b2d6cdda578e176cb78119f588",
+          "reason": null
+        },
+        "/var/tmp/.tmpdXKdaU/photos/lake.jpg": {
+          "size": 4609,
+          "modified": "2019-08-20T10:00:00Z",
+          "outcome": "duplicate",
+          "asset": "01a2c96c-7940-767c-8187-6e981d7605ae",
+          "sha256": "99e8fcc3159269272e3d8289fcf0deda56b29af1e9ddac74a3c77ddc4fbdc8fb",
+          "reason": null
+        },
+        "/var/tmp/.tmpdXKdaU/photos/notes.bin": {
+          "size": 22,
+          "modified": "2019-08-20T10:00:00Z",
+          "outcome": "duplicate",
+          "asset": "01a2c96c-7847-7675-99e0-a8ef8544fbf2",
+          "sha256": "6caed7c38de53fbca84bd5f8dac459bf0bc2de2876ab79ed9f8f5e8a756b4e0e",
+          "reason": null
+        },
+        "/var/tmp/.tmpdXKdaU/photos/notes.cbor": {
+          "size": 23,
+          "modified": "2019-08-20T10:00:00Z",
+          "outcome": "duplicate",
+          "asset": "01a2c96c-787e-701b-beb9-f594e0550bd7",
+          "sha256": "f83f42107bd16dd025f8535ce33ff1b54526fb0f7dbad90473775c04e53531c3",
+          "reason": null
+        },
+        "/var/tmp/.tmpdXKdaU/photos/notes.tmp": {
+          "size": 22,
+          "modified": "2019-08-20T10:00:00Z",
+          "outcome": "duplicate",
+          "asset": "01a2c96c-7864-7235-87a0-8415e89e60d1",
+          "sha256": "813531099043b37c51275a371f83b21ca0f65273a7b852226df5285fb34438e3",
+          "reason": null
+        },
+        "/var/tmp/.tmpdXKdaU/photos/purged.jpg": {
+          "size": 942,
+          "modified": "2019-08-20T10:00:00Z",
+          "outcome": "duplicate",
+          "asset": "01a2c96c-78c8-722c-bcf3-7d6466248f60",
+          "sha256": "68d58236b836ce121338b2bec860e294821c2d4248b4036726b365efba08ae57",
+          "reason": null
+        },
+        "/var/tmp/.tmpdXKdaU/photos/restored.jpg": {
+          "size": 935,
+          "modified": "2019-08-20T10:00:00Z",
+          "outcome": "duplicate",
+          "asset": "01a2c96c-78a6-710e-86a4-6203f463123e",
+          "sha256": "82b7ba75c8ae2caf41f1bd5fbe6f580fa2bcd1169e5d1d53f9eb159f44dd863e",
+          "reason": null
+        },
+        "/var/tmp/.tmpdXKdaU/photos/second copy of harbour.jpg": {
+          "size": 6904,
+          "modified": "2019-08-20T10:00:00Z",
+          "outcome": "duplicate",
+          "asset": "01a2c96c-7985-77f3-ac51-50c7381dd8e0",
+          "sha256": "dfabfd0f0d2511fc1ebaff7a803500920a76982fc8312d72df54469c2d90b9b1",
+          "reason": null
+        },
+        "/var/tmp/.tmpdXKdaU/photos/trashed.jpg": {
+          "size": 942,
+          "modified": "2019-08-20T10:00:00Z",
+          "outcome": "duplicate",
+          "asset": "01a2c96c-78f4-750c-8d22-a6877205c084",
+          "sha256": "5d27030aa59004914a57c3cb7ae5b8297aedef7525fe950c861fa2f3e2fbd743",
+          "reason": null
+        },
+        "/var/tmp/.tmpdXKdaU/photos/undated.png": {
+          "size": 1576,
+          "modified": "2019-08-20T10:00:00Z",
+          "outcome": "duplicate",
+          "asset": "01a2c96c-7914-7694-85c4-aba0ba06baa8",
+          "sha256": "042f7bfa180e7b03dc0e37cdcb21d4cae721bf390961c99689fc74b96b6e33ef",
+          "reason": null
+        }
       }
     },
-    "01a2c894-c404-7715-bcaa-560686d1ccf6": {
-      "cliff.cr3": {
-        "outcome": "imported",
-        "asset": "01a2c894-c43e-76ab-96f0-ef553532343c",
-        "sha256": "f7ac18adfb29863a27d825ccfed297265d5663c3de3b99ac969a73a89fa47ea1"
-      },
-      "cliff.jpg": {
-        "outcome": "imported",
-        "asset": "01a2c894-c415-7360-9fa8-2d3148db78d0",
-        "sha256": "3deb90412cf1a78d53ce1c6fa10ce437f5b1bf277aa971e76808e177917fe6da"
+    "01a2c96c-7a1d-72ac-bce6-5107c2047448": {
+      "mode": "relocate",
+      "state": "completed",
+      "files": {
+        "/var/tmp/.tmpdXKdaU/moved/cliff.cr3": {
+          "size": 529,
+          "modified": "2019-08-20T10:00:00Z",
+          "outcome": "imported",
+          "asset": "01a2c96c-7a4d-7347-af42-2e1211dd7ed9",
+          "sha256": "f7ac18adfb29863a27d825ccfed297265d5663c3de3b99ac969a73a89fa47ea1",
+          "reason": null
+        },
+        "/var/tmp/.tmpdXKdaU/moved/cliff.cr3.dop": {
+          "size": 20,
+          "modified": "2019-08-20T10:00:00Z",
+          "outcome": "imported",
+          "asset": "01a2c96c-7a6e-7402-83b1-73429a2de4be",
+          "sha256": "f006ed0e5a8778d603bd38d6645d3f7c684f731ef9b40511707e3e582ef58b86",
+          "reason": null
+        },
+        "/var/tmp/.tmpdXKdaU/moved/cliff.jpg": {
+          "size": 1825,
+          "modified": "2019-08-20T10:00:00Z",
+          "outcome": "imported",
+          "asset": "01a2c96c-7a2c-742e-be72-df5550e83b67",
+          "sha256": "3deb90412cf1a78d53ce1c6fa10ce437f5b1bf277aa971e76808e177917fe6da",
+          "reason": null
+        },
+        "/var/tmp/.tmpdXKdaU/moved/harbour again.jpg": {
+          "size": 6904,
+          "modified": "2019-08-20T10:00:00Z",
+          "outcome": "duplicate",
+          "asset": "01a2c96c-7985-77f3-ac51-50c7381dd8e0",
+          "sha256": "dfabfd0f0d2511fc1ebaff7a803500920a76982fc8312d72df54469c2d90b9b1",
+          "reason": null
+        },
+        "/var/tmp/.tmpdXKdaU/moved/linked.jpg": {
+          "size": 1089,
+          "modified": "2019-08-20T10:00:00Z",
+          "outcome": "left_in_place",
+          "asset": null,
+          "sha256": null,
+          "reason": "it has more than one hard link, so another name leads to the same file"
+        },
+        "/var/tmp/.tmpdXKdaU/moved/ridge.jpg": {
+          "size": 10792,
+          "modified": "2019-08-20T10:00:00Z",
+          "outcome": "imported",
+          "asset": "01a2c96c-7a80-77cb-b6d1-4359697ed6b8",
+          "sha256": "446a8b8fad3952fe632b6536ac2d760e29c56bfd8c39f14627944f660f5ec88f",
+          "reason": null
+        }
+      }
+    },
+    "01a2c96c-7a9e-7045-9da9-fdc31c347a2d": {
+      "mode": "relocate",
+      "state": "stopped",
+      "files": {
+        "/var/tmp/.tmpdXKdaU/stopped/one.jpg": {
+          "size": 990,
+          "modified": "2019-08-20T10:00:00Z",
+          "outcome": "imported",
+          "asset": "01a2c96c-7aab-7120-9a38-1b4f158d462f",
+          "sha256": "e8caf5c20efe7d4409b7e5b23cdcea387587049646a03589255090f81ce37ced",
+          "reason": null
+        }
+      }
+    },
+    "01a2c96c-7ada-7484-a0e7-e6b6ba4c5597": {
+      "mode": "relocate",
+      "state": "completed",
+      "files": {
+        "/var/tmp/.tmpdXKdaU/stopped/three.jpg": {
+          "size": 992,
+          "modified": "2019-08-20T10:00:00Z",
+          "outcome": "imported",
+          "asset": "01a2c96c-7b0c-7365-a2f7-3236c2b04b7d",
+          "sha256": "8e87c4ebd72175c6e2b132f716446a3e367107f031f5cf807ce06d1063b915b3",
+          "reason": null
+        },
+        "/var/tmp/.tmpdXKdaU/stopped/two.jpg": {
+          "size": 991,
+          "modified": "2019-08-20T10:00:00Z",
+          "outcome": "imported",
+          "asset": "01a2c96c-7ae6-7686-8836-39165e0a2e67",
+          "sha256": "b0efef5e29ad7f028560524117473310c5c005b6b72c605ee4aee9e8be697443",
+          "reason": null
+        }
+      }
+    },
+    "01a2c96c-7b6e-71b4-9959-13845bfe66d4": {
+      "mode": "relocate",
+      "state": "interrupted",
+      "files": {
+        "/var/tmp/.tmpdXKdaU/cut/glacier.cr3": {
+          "size": 529,
+          "modified": "2019-08-20T10:00:00Z",
+          "outcome": "interrupted",
+          "asset": null,
+          "sha256": null,
+          "reason": null
+        },
+        "/var/tmp/.tmpdXKdaU/cut/glacier.jpg": {
+          "size": 1911,
+          "modified": "2019-08-20T10:00:00Z",
+          "outcome": "imported",
+          "asset": "01a2c96c-7b80-7311-810c-aaa496313380",
+          "sha256": "a2741e7f059deafb0cc68487ee7ebeb1034fb318f810f8df5fd8bd6f39abf67c",
+          "reason": null
+        }
+      }
+    },
+    "01a2c96c-7bcd-7009-8f63-46da7937bf81": {
+      "mode": "relocate",
+      "state": "completed",
+      "files": {
+        "/var/tmp/.tmpdXKdaU/cut/glacier.cr3": {
+          "size": 529,
+          "modified": "2019-08-20T10:00:00Z",
+          "outcome": "imported",
+          "asset": "01a2c96c-7bcf-73e5-a99b-ba4575b72beb",
+          "sha256": "7c72bd1155c641f503e5bf6e3c5c61c37e9a5b163a6baecc77369cffd81c5d97",
+          "reason": null
+        }
+      }
+    },
+    "01a2c96c-7c12-75e9-a7c2-9b483fda755e": {
+      "mode": "copy",
+      "state": "completed",
+      "files": {
+        "/var/tmp/.tmpdXKdaU/phone/caf�.jpg": {
+          "size": 1119,
+          "modified": "2019-08-20T10:00:00Z",
+          "outcome": "imported",
+          "asset": "01a2c96c-7c55-77fb-93f9-f2debabd979e",
+          "sha256": "80e8dd13cf6b1224f5f0dce9cdfc47b8fc14730ad37242e49edf187ebc2a58b4",
+          "reason": null
+        },
+        "/var/tmp/.tmpdXKdaU/phone/dated.mov": {
+          "size": 704,
+          "modified": "2019-08-20T10:00:00Z",
+          "outcome": "imported",
+          "asset": "01a2c96c-7c42-7440-b238-17bbd83e8094",
+          "sha256": "ee8cee4553f9597a81d207aba9f69ed62b0208033a4fb0d21e2019c0486d6497",
+          "reason": null
+        },
+        "/var/tmp/.tmpdXKdaU/phone/draft.tmp": {
+          "size": 8,
+          "modified": "2019-08-20T10:00:00Z",
+          "outcome": "excluded",
+          "asset": null,
+          "sha256": null,
+          "reason": null
+        },
+        "/var/tmp/.tmpdXKdaU/phone/elsewhere": {
+          "size": 96,
+          "modified": "2026-12-31T00:07:39.76729324Z",
+          "outcome": "link_not_followed",
+          "asset": null,
+          "sha256": null,
+          "reason": null
+        },
+        "/var/tmp/.tmpdXKdaU/phone/live.HEIC": {
+          "size": 267,
+          "modified": "2019-08-20T10:00:00Z",
+          "outcome": "imported",
+          "asset": "01a2c96c-7c15-7498-8cf8-419f8032071b",
+          "sha256": "f9785c1bdced6dab816182435415e62a93169931a889a0d4ef218a5d4cbd8b21",
+          "reason": null
+        },
+        "/var/tmp/.tmpdXKdaU/phone/live.MOV": {
+          "size": 528,
+          "modified": "2019-08-20T10:00:00Z",
+          "outcome": "imported",
+          "asset": "01a2c96c-7c2a-724f-b39f-9f0878485e23",
+          "sha256": "c67b4e5bed08f7711116cea0bfc8113e10ad170a41e32eb0ea99923d29ac9e67",
+          "reason": null
+        },
+        "/var/tmp/.tmpdXKdaU/phone/locked.jpg": {
+          "size": 14,
+          "modified": "2019-08-20T10:00:00Z",
+          "outcome": "failed",
+          "asset": null,
+          "sha256": null,
+          "reason": "failed to read /var/tmp/.tmpdXKdaU/phone/locked.jpg: whether it is part of a Live Photo could not be read: Permission denied (os error 13)"
+        },
+        "/var/tmp/.tmpdXKdaU/phone/screenshot.jpg": {
+          "size": 3910,
+          "modified": "2019-08-20T10:00:00Z",
+          "outcome": "imported",
+          "asset": "01a2c96c-7cc1-70cd-9dbd-cbbbcf71ca42",
+          "sha256": "5592e9afdce4cc416de68203f35c27910a58ba6c85251427c4e7e35721b7170a",
+          "reason": null
+        },
+        "/var/tmp/.tmpdXKdaU/phone/tagged.jpg": {
+          "size": 4342,
+          "modified": "2019-08-20T10:00:00Z",
+          "outcome": "imported",
+          "asset": "01a2c96c-7ce1-70b5-910c-26e114c9cfad",
+          "sha256": "1a2679d0ad6ab15e04b7738663630bc1ce7d0a7fc3343aabe94609d416418f49",
+          "reason": null
+        },
+        "/var/tmp/.tmpdXKdaU/phone/trio.HEIC": {
+          "size": 244,
+          "modified": "2019-08-20T10:00:00Z",
+          "outcome": "imported",
+          "asset": "01a2c96c-7c9c-740f-af02-8265a2218b0d",
+          "sha256": "5942a9b79eaff4a1e668087db0ec0efbfe9a7945760adde966cbf7fb392ca35b",
+          "reason": null
+        },
+        "/var/tmp/.tmpdXKdaU/phone/trio.cr3": {
+          "size": 529,
+          "modified": "2019-08-20T10:00:00Z",
+          "outcome": "imported",
+          "asset": "01a2c96c-7cac-7772-bb5e-4883138ff2a3",
+          "sha256": "79f41595e7e8abfe5d4c722977346390ba905cd937d97a38da9cd31dcd766aac",
+          "reason": null
+        },
+        "/var/tmp/.tmpdXKdaU/phone/trio.jpg": {
+          "size": 1365,
+          "modified": "2019-08-20T10:00:00Z",
+          "outcome": "imported",
+          "asset": "01a2c96c-7c79-77e2-8acb-6997e98f6073",
+          "sha256": "a7bc5f0e56f4eb3e27a8388e29d34d196cdef5d84d360a82cbee73bf6cdbc082",
+          "reason": null
+        }
+      }
+    },
+    "01a2c96c-7fd3-7413-8622-1a998e1d739d": {
+      "mode": "copy",
+      "state": "completed",
+      "files": {
+        "/var/tmp/.tmpdXKdaU/edit/coast_edited.png": {
+          "size": 477,
+          "modified": "2019-08-20T10:00:00Z",
+          "outcome": "imported",
+          "asset": "01a2c96c-7fd3-7413-8622-1a988ec5c8d9",
+          "sha256": "73ffa873722b33b3dd4ce5bcfd0759b2d27efa5dd06ff7193e68a161ad64be69",
+          "reason": null
+        },
+        "/var/tmp/.tmpdXKdaU/edit/coast_edited.png.dop": {
+          "size": 20,
+          "modified": "2019-08-20T10:00:00Z",
+          "outcome": "imported",
+          "asset": "01a2c96c-817e-7288-a17a-c66abbc55689",
+          "sha256": "5d976648eaefd7a3c9ff478d06823cbba15cb655ed8dc5c0fbd48e93fe5f96a9",
+          "reason": null
+        },
+        "/var/tmp/.tmpdXKdaU/edit/lake.cr3.dop": {
+          "size": 21,
+          "modified": "2019-08-20T10:00:00Z",
+          "outcome": "imported",
+          "asset": "01a2c96c-8192-7284-8523-e88ff1e7ec63",
+          "sha256": "aa1c899fd5140a2fc14d512e1e50aecf8dbb9cb19616fdcbc035f14268c4cedf",
+          "reason": null
+        },
+        "/var/tmp/.tmpdXKdaU/edit/lake_edited.jpg": {
+          "size": 4524,
+          "modified": "2019-08-20T10:00:00Z",
+          "outcome": "imported",
+          "asset": "01a2c96c-810c-71e0-b510-fd30760ee5fc",
+          "sha256": "f30558f4edfbbf0b19e8b49bb4a4fa04f4a90c883d482c474a710b51df3ea896",
+          "reason": null
+        }
       }
     }
   }
