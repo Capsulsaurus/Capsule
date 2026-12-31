@@ -14,7 +14,8 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use capsule_app::session::{Ended, Import, ImportFailure, Session, all_there};
-use capsule_cli::import_report::dry_run::{DryRunReport, Tally, filed};
+use capsule_cli::import_report::FileImportStatus;
+use capsule_cli::import_report::dry_run::{DryRunReport, DryRunStatus, Tally, filed};
 use capsule_cli::import_report::folders::{AlbumRef, FolderReport};
 use capsule_core::sidecar::CullFlag;
 use capsule_library::db::DatabaseDriver;
@@ -106,6 +107,22 @@ impl Request {
 pub fn pattern_of_type(extension: &str) -> Option<String> {
     let is_known = !extension.is_empty() && !extension.contains(char::REPLACEMENT_CHARACTER);
     is_known.then(|| format!("*.{}", literally(extension)))
+}
+
+/// Whether a file with `status` is listed after a check, as it is after the import: one that would not
+/// come in although it was asked for, or that leaves the library without its photo.
+#[must_use]
+pub const fn needs_attention(status: DryRunStatus) -> bool {
+    matches!(
+        status,
+        DryRunStatus::Not(
+            FileImportStatus::Failed
+                | FileImportStatus::OriginalLost
+                | FileImportStatus::Empty
+                | FileImportStatus::BesideEmpty
+                | FileImportStatus::OtherEmpty
+        )
+    )
 }
 
 /// The folders of `report`, each with the files of all folders in it too: what the pattern of that
