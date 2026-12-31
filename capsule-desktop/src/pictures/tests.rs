@@ -5,6 +5,7 @@ use std::sync::mpsc::{Receiver, Sender};
 use std::time::Duration;
 
 use capsule_core::media::RawshiftDecoder;
+use capsule_library::decoder::{Place, UnfitFfmpeg};
 use tempfile::TempDir;
 
 use super::*;
@@ -271,4 +272,42 @@ fn a_photo_is_read_at_each_size_and_one_that_cannot_be_says_why() {
         Err(Unreadable::Other(reason)) if reason.contains("closed")
     ));
     assert!(Arc::into_inner(session).is_some());
+}
+
+/// What the user can do about it differs, so each finding is told apart.
+#[test]
+fn what_was_found_of_a_decoder_says_why_there_is_none() {
+    let library = PathBuf::from("/a/libavcodec.so.63");
+    let nothing = HeicReport {
+        hardware: false,
+        ffmpeg: None,
+        ffmpeg_missing: Some("in English".to_owned()),
+        library: None,
+        unfit: None,
+        given_up: false,
+        place: Place {
+            system: String::new(),
+            container: None,
+        },
+    };
+    assert_eq!(NoDecoder::from(&nothing), NoDecoder::NoFfmpeg);
+    let without = HeicReport {
+        library: Some(library.clone()),
+        ..nothing.clone()
+    };
+    let expected = NoDecoder::WithoutHevc(library.clone());
+    assert_eq!(NoDecoder::from(&without), expected);
+    let unfit = HeicReport {
+        unfit: Some(UnfitFfmpeg {
+            library,
+            version: 6,
+        }),
+        ..nothing
+    };
+    assert_eq!(NoDecoder::from(&unfit), NoDecoder::Unfit(6));
+    let given_up = HeicReport {
+        given_up: true,
+        ..without
+    };
+    assert_eq!(NoDecoder::from(&given_up), NoDecoder::GivenUp);
 }

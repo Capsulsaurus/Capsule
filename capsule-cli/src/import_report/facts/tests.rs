@@ -33,3 +33,28 @@ fn a_run_with_nothing_to_look_at_says_so() {
         "it was stopped"
     );
 }
+
+#[test]
+fn the_first_files_that_need_a_look_are_named_and_where_the_others_are() {
+    let mut facts = Facts::default();
+    facts.attention(5, "is empty", "are empty");
+    facts.named(["/a", "/b", "/c", "/d", "/e"], "they are above");
+    facts.attention(12, "is unread", "are unread");
+    facts.named([], "they are above");
+    facts.attention(1, "is cut", "are cut");
+    facts.named(["/f"], "it is above");
+    assert_eq!(
+        facts.lines(true),
+        [
+            "Needs attention:",
+            "   5 are empty",
+            "       /a",
+            "       /b",
+            "       /c",
+            "       and 2 more; they are above",
+            "  12 are unread",
+            "   1 is cut",
+            "       /f",
+        ]
+    );
+}

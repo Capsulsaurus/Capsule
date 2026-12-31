@@ -11,12 +11,13 @@
 //! An import runs in the same session. It is planned on a third thread, over a reader of its own,
 //! and between two files it lets the session do what was asked meanwhile. A flag then waits for one
 //! file at most. A run of an edit folder ([`edit_folder`]) does the same, and the
-//! two take turns.
+//! two take turns. The missing pictures are made in the same way, and give way to either.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 use std::io::ErrorKind;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread::{self, JoinHandle};
@@ -27,7 +28,7 @@ use capsule_library::import::{
     CancellationToken, DefaultAlbumContext, Exclusions, ExportFound, FolderAlbumError,
     FolderAlbums, ForeignExports, ImportActionPlan, ImportConfig, ImportExecutionSummary,
     ImportProgressEvent, ImportRecords, Interlude, NotEnoughSpace, PlanCounts, SourceGone,
-    SourceMetadataIndex, execute_beside, plan, scan_paths_with_records,
+    SourceMetadataIndex, execute_beside, plan, scan_paths_watched,
 };
 use capsule_library::library::LibraryGone;
 use capsule_library::lifecycle::{
@@ -220,8 +221,24 @@ enum Job {
     Import(Box<Import>, CancellationToken),
     Planned(Box<Result<Planned, ImportFailure>>, CancellationToken),
     EditFolder(edit_folder::Run, CancellationToken),
-    MakePictures(CancellationToken),
+    MakePictures(WantedFirst, NoteSent, CancellationToken),
     Close,
+}
+
+/// Says which photos somebody waits for, the most urgent first.
+type WantedFirst = Box<dyn Fn() -> Vec<Uuid> + Send>;
+
+/// Tells the library which photos were sent.
+type NoteSent = Box<dyn FnOnce(&Workspace) + Send>;
+
+impl Job {
+    /// Whether it lets others use the library meanwhile, and so cannot be done within another such.
+    const fn is_run(&self) -> bool {
+        matches!(
+            self,
+            Self::Import(..) | Self::Planned(..) | Self::EditFolder(..) | Self::MakePictures(..)
+        )
+    }
 }
 
 /// Rejects to move to the trash.
@@ -242,7 +259,7 @@ struct Planned {
     config: ImportConfig,
 }
 
-/// The token of the import, the edit folder or the making of pictures that runs.
+/// The token of the import or the edit folder that runs, or that of the making of pictures.
 type Running = Arc<Mutex<Option<CancellationToken>>>;
 
 fn lock(running: &Running) -> MutexGuard<'_, Option<CancellationToken>> {
@@ -256,6 +273,10 @@ fn lock(running: &Running) -> MutexGuard<'_, Option<CancellationToken>> {
 pub struct Session {
     jobs: Sender<Job>,
     running: Running,
+    /// Gives way to what is in `running`, and so has a place of its own.
+    pictures: Running,
+    /// How many photos that lack a picture were found and are not done.
+    pictures_left: Arc<AtomicUsize>,
     thread: Option<JoinHandle<()>>,
 }
 
@@ -288,10 +309,13 @@ impl Session {
         on_event: impl Fn(Event) + Send + 'static,
     ) -> std::io::Result<Self> {
         let (jobs, inbox) = channel();
-        let running = Running::default();
+        let (running, pictures) = (Running::default(), Running::default());
+        let pictures_left = Arc::new(AtomicUsize::new(0));
         let worker = Worker {
             planner: jobs.clone(),
             running: Arc::clone(&running),
+            pictures: Arc::clone(&pictures),
+            pictures_left: Arc::clone(&pictures_left),
             desk: Desk {
                 inbox,
                 queue: VecDeque::new(),
@@ -307,6 +331,8 @@ impl Session {
         Ok(Self {
             jobs,
             running,
+            pictures,
+            pictures_left,
             thread: Some(thread),
         })
     }
@@ -373,13 +399,36 @@ impl Session {
     }
 
     /// Make the thumbnails and previews the library does not have, as `capsule library previews`
-    /// does, while the session goes on. Not beside an import or an edit folder; the token stops it.
+    /// does, while the session goes on. `first` says every few photos which somebody waits for, the
+    /// most urgent first. `note_sent` tells the library which photos have left it by what is known
+    /// outside of it ([`Workspace::note_sent`]), before anything is looked at: a second chain of
+    /// manifests for one of them would be refused by everyone who has the first. Not beside an import
+    /// or an edit folder, and one that is begun meanwhile stops it. The token does too.
     ///
     /// # Errors
     ///
     /// [`ImportRefused`].
-    pub fn make_pictures(&self) -> Result<CancellationToken, ImportRefused> {
-        self.begin(Job::MakePictures)
+    pub fn make_pictures(
+        &self,
+        first: impl Fn() -> Vec<Uuid> + Send + 'static,
+        note_sent: impl FnOnce(&Workspace) + Send + 'static,
+    ) -> Result<CancellationToken, ImportRefused> {
+        let running = lock(&self.running);
+        let mut pictures = lock(&self.pictures);
+        if running.is_some() || pictures.is_some() {
+            return Err(ImportRefused::Running);
+        }
+        let token = CancellationToken::new();
+        let (first, note_sent) = (Box::new(first), Box::new(note_sent));
+        self.send(Job::MakePictures(first, note_sent, token.clone()))?;
+        *pictures = Some(token.clone());
+        Ok(token)
+    }
+
+    /// Whether a photo without a picture may be read just now, which can take a moment to end.
+    #[must_use]
+    pub fn is_reading_for_pictures(&self) -> bool {
+        self.pictures_left.load(Ordering::Relaxed) > 0
     }
 
     fn begin(
@@ -393,6 +442,10 @@ impl Session {
         let token = CancellationToken::new();
         self.send(job(token.clone()))?;
         *running = Some(token.clone());
+        if let Some(pictures) = lock(&self.pictures).as_ref() {
+            tracing::debug!("session: the making of pictures gives way");
+            pictures.cancel();
+        }
         Ok(token)
     }
 
@@ -404,8 +457,10 @@ impl Session {
 
 impl Drop for Session {
     fn drop(&mut self) {
-        if let Some(token) = lock(&self.running).as_ref() {
-            token.cancel();
+        for running in [&self.running, &self.pictures] {
+            if let Some(token) = lock(running).as_ref() {
+                token.cancel();
+            }
         }
         // It ended by itself otherwise.
         let _ = self.send(Job::Close);
@@ -424,6 +479,8 @@ struct Worker {
     /// Where the planning thread sends its plan.
     planner: Sender<Job>,
     running: Running,
+    pictures: Running,
+    pictures_left: Arc<AtomicUsize>,
     desk: Desk,
     emit: Box<Emit>,
 }
@@ -438,6 +495,15 @@ struct Desk {
     /// How many photos may change without a word from the user.
     cap: usize,
     closing: bool,
+}
+
+/// How many photos are left to make pictures of. None once the session is over, however it ends.
+struct Left(Arc<AtomicUsize>);
+
+impl Drop for Left {
+    fn drop(&mut self) {
+        self.0.store(0, Ordering::Relaxed);
+    }
 }
 
 /// Says that the session is over, however it ends.
@@ -455,11 +521,15 @@ impl Worker {
         let Self {
             planner,
             running,
+            pictures,
+            pictures_left,
             mut desk,
             emit,
         } = self;
         let farewell = Farewell(emit);
         let emit = &*farewell.0;
+        // Before `farewell` speaks: whoever hears it asks whether a photo is still being read.
+        let pictures_left = Left(pictures_left);
         // After `farewell`, so the library is closed when that speaks.
         let mut ws = workspace;
         tracing::info!(library = %ws.root().display(), "session: started");
@@ -490,18 +560,30 @@ impl Worker {
                     lock(&running).take();
                     emit(Event::EditFolder(edit_folder::Told::Done(done)));
                 }
-                Job::MakePictures(token) => {
+                Job::MakePictures(first, note_sent, token) => {
+                    note_sent(&ws);
                     let mut beside = Beside {
                         desk: &mut desk,
                         emit,
                     };
-                    let tell = |far| emit(Event::PicturesProgress(far));
-                    let outcome = ws.make_missing_beside(&mut beside, &token, tell);
+                    let tell = |far| {
+                        match far {
+                            MissingEvent::Found(found) => {
+                                pictures_left.0.store(found, Ordering::Relaxed);
+                            }
+                            MissingEvent::Done(_) => {
+                                pictures_left.0.fetch_sub(1, Ordering::Relaxed);
+                            }
+                        }
+                        emit(Event::PicturesProgress(far));
+                    };
+                    let outcome = ws.make_missing_beside(&mut beside, &first, &token, tell);
                     if let Err(error) = &outcome {
                         tracing::error!(%error, "session: the missing pictures were not made");
                     }
                     // Before the event, so that a client that hears it can start the next.
-                    lock(&running).take();
+                    pictures_left.0.store(0, Ordering::Relaxed);
+                    lock(&pictures).take();
                     emit(Event::PicturesMade {
                         outcome,
                         cancelled: token.is_cancelled(),
@@ -574,7 +656,7 @@ fn start_planning(
     );
     plan_apart(token, planner, move || {
         all_there(&sources).map_err(ImportFailure::SourceGone)?;
-        let (scan, source) = scan_paths_with_records(&sources, &exclusions, foreign)?;
+        let (scan, source) = scan_paths_watched(&sources, &exclusions, foreign, &config.progress)?;
         tracing::info!(
             candidates = scan.candidates.len(),
             covered_files = source.len(),
@@ -671,12 +753,12 @@ struct Beside<'a> {
 impl Interlude for Beside<'_> {
     fn waiting(&mut self) -> bool {
         self.desk.collect();
-        !self.desk.closing && !self.desk.queue.is_empty()
+        !self.desk.closing && self.desk.queue.front().is_some_and(|job| !job.is_run())
     }
 
     fn serve(&mut self, workspace: &mut Workspace) {
         while !self.desk.closing
-            && let Some(job) = self.desk.queue.pop_front()
+            && let Some(job) = self.desk.queue.pop_front_if(|job| !job.is_run())
         {
             self.desk.serve(job, workspace, self.emit);
         }
@@ -748,7 +830,7 @@ impl Desk {
             Job::Sweep(asked) => emit(sweep(ws, &asked, self.cap_if(asked.confirmed))),
             Job::Run(task) => task(ws),
             Job::Close => self.closing = true,
-            // `Session::begin` lets one through at a time, and `Worker::run` takes all of them.
+            // `Worker::run` takes all of them, and `Beside` leaves them to it.
             Job::Import(..) | Job::Planned(..) | Job::EditFolder(..) | Job::MakePictures(..) => {
                 tracing::error!("session: a run inside another was left out");
             }

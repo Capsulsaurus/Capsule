@@ -1266,6 +1266,7 @@ async fn a_library_check_fetches_damaged_originals_back() {
             repair: true,
             from: None,
         },
+        &capsule_library::progress::Progress::default(),
     )
     .unwrap();
     let wanted = report.originals_wanted();

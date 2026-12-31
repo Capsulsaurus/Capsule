@@ -132,6 +132,8 @@ design/apps/shared/client-logs	T3	0767b36b41d473fa
 design/apps/shared/client-logs	T4	dc35088effa48a0d
 design/apps/shared/client-logs	T5	6e2f3146462d61be
 design/apps/shared/client-logs	T6	8f02533afbebb5ea
+design/apps/shared/client-logs	T7	292e14db1634602d
+design/apps/shared/client-logs	T8	7019e97794804289
 design/apps/shared/inspection-tools	C1	12a1cba41d0fd8d1
 design/apps/shared/inspection-tools	C2	4b11077efce20797
 design/apps/shared/inspection-tools	C3	0e4fdeabb8db3ebd
@@ -327,7 +329,7 @@ design/clients	E3	bcdb870c7c397c10
 design/clients	E4	9e13e4f50a167c6b
 design/clients	G1	b2df66b126d45471
 design/clients	G2	49fb2725c17896be
-design/clients	G3	c35ff37241955a34
+design/clients	G3	30d113cc853960e4
 design/clients	G4	bc0d2b3390bf7b92
 design/clients	G5	495f943d872ba62b
 design/clients	G6	222b74c388d8b052
@@ -845,7 +847,7 @@ design/export	I4	dfb4894ee77b85fc
 design/export	I5	fdafc70b2d243126
 design/export	L1	c5749f0b66611300
 design/export	L2	b8dc15f6194a36da
-design/export	L3	b2e79a29c8cd1e98
+design/export	L3	614f546be24b0488
 design/export	L4	e865ed15c8af4bcc
 design/export	M1	e29f2bac1f6140fe
 design/export	M2	c5c6e8db6296bb96
@@ -2355,9 +2357,9 @@ design/thumbnails	L4	d3b9480bd58cd89f
 design/thumbnails	M1	8b5037465d1435bb
 design/thumbnails	M2	6b62c8025bd59f6d
 design/thumbnails	M3	c66af6d35417c1ee
-design/thumbnails	M4	948207b7b1ada682
+design/thumbnails	M4	254656d674d964bd
 design/thumbnails	M5	646daec7ab24a456
-design/thumbnails	M6	449b6ace556d2e43
+design/thumbnails	M6	a02eb428994f5dab
 design/thumbnails	M7	9765622f2eb8797c
 design/thumbnails	M8	73509fb0e244c826
 design/thumbnails	R1	0ccc549afa43c377

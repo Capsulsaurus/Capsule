@@ -926,11 +926,27 @@
     <string name="app_peering_trust_discovered">페어링되지 않음</string>
     <string name="app_peering_trust_paired">페어링됨</string>
     <string name="app_peering_trust_revoked">페어링 취소됨</string>
+    <string name="app_pictures_failed">미리보기를 만들 수 없습니다: %s</string>
+    <string name="app_pictures_how">디코더를 설치하는 방법</string>
+    <string name="app_pictures_make">미리보기 만들기</string>
+    <string name="app_pictures_making">미리보기를 만드는 중…</string>
+    <string name="app_pictures_no_decoder_given_up">시스템 디코더가 여러 HEIC 사진에서 연달아 실패하여 Capsule은 다음에 시작할 때까지 이 디코더를 사용하지 않습니다. 사진 자체는 안전합니다.</string>
+    <string name="app_pictures_no_decoder_no_ffmpeg">HEIC 사진을 표시하려면 Capsule에 FFmpeg이 필요한데, 여기에서 찾을 수 없습니다. 사진 자체는 안전합니다.</string>
+    <string name="app_pictures_no_decoder_unfit">이 컴퓨터에는 FFmpeg %s이(가) 있습니다. HEIC 사진을 표시하려면 Capsule에 FFmpeg 7, 8 또는 9가 필요합니다. 사진 자체는 안전합니다.</string>
+    <string name="app_pictures_no_decoder_without_hevc">이 컴퓨터의 FFmpeg은 HEIC 사진을 읽을 수 없습니다. %s에 HEVC 디코더가 없습니다. 사진 자체는 안전합니다.</string>
+    <string name="app_pictures_stop">중지</string>
+    <string name="app_pictures_title">썸네일 및 미리보기</string>
     <string name="app_places_approximate">대략적인 위치</string>
     <string name="app_places_empty_description">위치 데이터가 있는 사진이 여기에 표시됩니다.</string>
     <string name="app_places_empty_title">장소 없음</string>
     <string name="app_places_preview_open">열기</string>
     <string name="app_places_title">장소</string>
+    <string name="app_progress_bytes">%2$s 중 %1$s</string>
+    <string name="app_progress_dating">날짜를 읽는 중…</string>
+    <string name="app_progress_importing">파일을 가져오는 중…</string>
+    <string name="app_progress_pairing">Live Photo를 찾는 중…</string>
+    <string name="app_progress_preparing">파일을 비교하는 중…</string>
+    <string name="app_progress_working">작업 중…</string>
     <string name="app_quarantine_action_discard">폐기</string>
     <string name="app_quarantine_action_discard_description">보관된 항목을 파기합니다. 이 작업은 실행 취소할 수 없습니다.</string>
     <string name="app_quarantine_action_inspect">검사</string>
@@ -2633,8 +2649,14 @@
     <plurals name="app_open_library_photo_count">
         <item quantity="other">사진 및 비디오 %d개</item>
     </plurals>
+    <plurals name="app_pictures_left_out">
+        <item quantity="other">사진 %d장의 미리보기를 만들 수 없습니다.</item>
+    </plurals>
     <plurals name="app_places_preview_accessibility">
         <item quantity="other">이 장소의 사진 %d장</item>
+    </plurals>
+    <plurals name="app_progress_files">
+        <item quantity="other">파일 %d개</item>
     </plurals>
     <plurals name="app_timeline_delete_selected_confirm">
         <item quantity="other">항목 %d개 삭제</item>

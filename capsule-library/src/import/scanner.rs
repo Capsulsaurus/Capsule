@@ -15,6 +15,7 @@ use crate::import::importers::signs::{self, ForeignExports};
 use crate::import::roots::SourceGone;
 use crate::import::steady::waits_on;
 use crate::import::walk::{Met, walk as walk_source};
+use crate::progress::{Phase, Progress};
 
 mod live_photo;
 
@@ -58,7 +59,8 @@ pub fn scan_excluding(
     source_paths: &[PathBuf],
     exclusions: &Exclusions,
 ) -> Result<ScanResult, Box<dyn std::error::Error + Send + Sync>> {
-    Ok(walk(source_paths, exclusions)?.group()?)
+    let progress = Progress::default();
+    Ok(walk(source_paths, exclusions, &progress)?.group(&progress)?)
 }
 
 /// [`scan_excluding`], and the metadata that the sidecars of Capsule's own export hold for the files
@@ -73,7 +75,21 @@ pub fn scan_with_records(
     exclusions: &Exclusions,
     foreign: ForeignExports,
 ) -> Result<(ScanResult, SourceMetadataIndex), Box<dyn std::error::Error + Send + Sync>> {
-    let mut walked = walk(source_paths, exclusions)?;
+    scan_watched(source_paths, exclusions, foreign, &Progress::default())
+}
+
+/// [`scan_with_records`], for someone who waits for it: `progress` is told how far it is.
+///
+/// # Errors
+///
+/// As it.
+pub fn scan_watched(
+    source_paths: &[PathBuf],
+    exclusions: &Exclusions,
+    foreign: ForeignExports,
+    progress: &Progress,
+) -> Result<(ScanResult, SourceMetadataIndex), Box<dyn std::error::Error + Send + Sync>> {
+    let mut walked = walk(source_paths, exclusions, progress)?;
     let unread = match foreign {
         ForeignExports::Refuse => {
             signs::refuse(&walked.files, &walked.notes, source_paths, &walked.roots)??
@@ -85,7 +101,7 @@ pub fn scan_with_records(
     };
     let (files, notes) = (&mut walked.files, &mut walked.notes);
     let export = capsule_export::take(files, notes, &walked.roots, &unread.json)?;
-    let mut scanned = walked.group()?;
+    let mut scanned = walked.group(progress)?;
     export.restack(&mut scanned.candidates);
     for (photo, json) in unread.beside {
         // The scan can know the file after all, or its photo as the file of an export of Capsule's.
@@ -106,7 +122,12 @@ struct Walked {
     roots: Vec<SourceRoot>,
 }
 
-fn walk(source_paths: &[PathBuf], exclusions: &Exclusions) -> Result<Walked, SourceGone> {
+fn walk(
+    source_paths: &[PathBuf],
+    exclusions: &Exclusions,
+    progress: &Progress,
+) -> Result<Walked, SourceGone> {
+    progress.begin(Phase::Listing, None);
     let excluder = exclusions.within(source_paths);
     let mut notes: BTreeMap<PathBuf, ScanNote> = BTreeMap::new();
     let mut all_files: Vec<PathBuf> = Vec::new();
@@ -121,6 +142,7 @@ fn walk(source_paths: &[PathBuf], exclusions: &Exclusions) -> Result<Walked, Sou
             &mut all_files,
             &mut notes,
             &mut passed_over,
+            progress,
         )?);
     }
 
@@ -144,14 +166,14 @@ fn walk(source_paths: &[PathBuf], exclusions: &Exclusions) -> Result<Walked, Sou
 
 impl Walked {
     /// Group the files into candidates.
-    fn group(self) -> Result<ScanResult, SourceGone> {
+    fn group(self, progress: &Progress) -> Result<ScanResult, SourceGone> {
         let Self {
             files: all_files,
             notes,
             passed_over,
             roots,
         } = self;
-        let live_photo::Found { pairs, unread } = live_photo::pairs(&all_files, &roots)?;
+        let live_photo::Found { pairs, unread } = live_photo::pairs(&all_files, &roots, progress)?;
         let live_photo_pairs: Vec<ImportCandidate> = pairs
             .into_iter()
             .map(|pair| ImportCandidate {
@@ -201,6 +223,7 @@ fn collect_files(
     files: &mut Vec<PathBuf>,
     notes: &mut BTreeMap<PathBuf, ScanNote>,
     passed_over: &mut BTreeSet<PathBuf>,
+    progress: &Progress,
 ) -> Result<Vec<SourceRoot>, SourceGone> {
     let enter = |folder: &Path| match SpecialDirectoryStatus::from_path(folder) {
         Some(SpecialDirectoryStatus::Git | SpecialDirectoryStatus::DavinciResolve) => false,
@@ -208,8 +231,14 @@ fn collect_files(
     };
     walk_source(root, enter, |met| {
         let (path, note) = match met {
-            Met::Folder(_) => return,
-            Met::File(path) => (path, None),
+            Met::Folder(path) => {
+                progress.at(&path);
+                return;
+            }
+            Met::File(path) => {
+                progress.done(1, 0);
+                (path, None)
+            }
             Met::PassedFolder(path) | Met::Other(path) => {
                 passed_over.insert(path);
                 return;

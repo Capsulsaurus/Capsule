@@ -18,6 +18,7 @@ use std::collections::BTreeMap;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::{Condvar, Mutex, MutexGuard, PoisonError};
 use std::thread;
+use std::time::Duration;
 
 /// How much work may be under way at once.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -38,6 +39,18 @@ impl Default for Limits {
             threads: thread::available_parallelism().map_or(1, usize::from),
             memory: 4 << 30,
             staging: 16 << 30,
+        }
+    }
+}
+
+impl Limits {
+    /// Half of that, for work that somebody uses the computer beside.
+    pub(crate) fn beside_others() -> Self {
+        let all = Self::default();
+        Self {
+            threads: (all.threads / 2).max(1),
+            memory: all.memory / 2,
+            staging: all.staging / 2,
         }
     }
 }
@@ -204,6 +217,22 @@ pub(crate) struct Results<'a, T> {
 }
 
 impl<T> Results<'_, T> {
+    /// Whether [`take`](Self::take) would give what job number `job` made without waiting for it. Waits
+    /// for that itself, but no longer than `patience`.
+    pub(crate) fn is_ready(&self, job: usize, patience: Duration) -> bool {
+        let is_waited_for =
+            |state: &mut State<T>| job >= state.turn && !state.done.contains_key(&job);
+        if job >= self.jobs {
+            return true;
+        }
+        let waited =
+            self.shared
+                .changed
+                .wait_timeout_while(self.shared.lock(), patience, is_waited_for);
+        let (mut state, _) = waited.unwrap_or_else(PoisonError::into_inner);
+        !is_waited_for(&mut state)
+    }
+
     /// What job number `job` gave, waiting for it. Every earlier job is given up. `None` for a job
     /// that panicked, was given up or does not exist: the caller does it itself.
     pub(crate) fn take(&mut self, job: usize) -> Option<T> {

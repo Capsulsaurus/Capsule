@@ -4709,6 +4709,61 @@
     "origin": "machine",
     "source": "1b4d112e827d3484"
   },
+  "app.pictures.failed": {
+    "message": "無法製作預覽：{detail}",
+    "origin": "machine",
+    "source": "aab7147160d70f5a"
+  },
+  "app.pictures.how": {
+    "message": "如何取得解碼器",
+    "origin": "machine",
+    "source": "42c6bb1d5726e6cf"
+  },
+  "app.pictures.left_out": {
+    "message": "{count, plural, other {有 {count} 張照片無法製作預覽。}}",
+    "origin": "machine",
+    "source": "bacbe3aa91afe7ff"
+  },
+  "app.pictures.make": {
+    "message": "製作預覽",
+    "origin": "machine",
+    "source": "244a3606e662b593"
+  },
+  "app.pictures.making": {
+    "message": "正在製作預覽…",
+    "origin": "machine",
+    "source": "d98973fc369d0efb"
+  },
+  "app.pictures.no_decoder.given_up": {
+    "message": "系統的解碼器連續在許多 HEIC 照片上失敗，因此 Capsule 在下次啟動前不會再使用它。照片本身是安全的。",
+    "origin": "machine",
+    "source": "4986a6aa1b418daf"
+  },
+  "app.pictures.no_decoder.no_ffmpeg": {
+    "message": "要顯示 HEIC 照片，Capsule 需要 FFmpeg，但這裡找不到。照片本身是安全的。",
+    "origin": "machine",
+    "source": "f5b18f514f525213"
+  },
+  "app.pictures.no_decoder.unfit": {
+    "message": "這台電腦上有 FFmpeg {version}。要顯示 HEIC 照片，Capsule 需要 FFmpeg 7、8 或 9。照片本身是安全的。",
+    "origin": "machine",
+    "source": "878821c079140f99"
+  },
+  "app.pictures.no_decoder.without_hevc": {
+    "message": "這台電腦上的 FFmpeg 無法讀取 HEIC 照片：{library} 沒有 HEVC 解碼器。照片本身是安全的。",
+    "origin": "machine",
+    "source": "45a14501b6a8c8fd"
+  },
+  "app.pictures.stop": {
+    "message": "停止",
+    "origin": "machine",
+    "source": "cae7d57bc067a514"
+  },
+  "app.pictures.title": {
+    "message": "縮圖和預覽",
+    "origin": "machine",
+    "source": "808581bb4bd93adc"
+  },
   "app.places.approximate": {
     "message": "大概位置",
     "origin": "machine",
@@ -4738,6 +4793,41 @@
     "message": "地點",
     "origin": "machine",
     "source": "eb5cfb73677d98eb"
+  },
+  "app.progress.bytes": {
+    "message": "{done}，共 {total}",
+    "origin": "machine",
+    "source": "e7a467ec56daff84"
+  },
+  "app.progress.dating": {
+    "message": "正在讀取日期…",
+    "origin": "machine",
+    "source": "a981ad723cff81aa"
+  },
+  "app.progress.files": {
+    "message": "{count, plural, other {{count} 個檔案}}",
+    "origin": "machine",
+    "source": "8ccb6b4ad722ec08"
+  },
+  "app.progress.importing": {
+    "message": "正在匯入檔案…",
+    "origin": "machine",
+    "source": "82f244e7cd21c1cf"
+  },
+  "app.progress.pairing": {
+    "message": "正在尋找原況照片…",
+    "origin": "machine",
+    "source": "d8b56c770855e31f"
+  },
+  "app.progress.preparing": {
+    "message": "正在比較檔案…",
+    "origin": "machine",
+    "source": "641ca9500f8959b5"
+  },
+  "app.progress.working": {
+    "message": "處理中…",
+    "origin": "machine",
+    "source": "5474eef8d0f179c7"
   },
   "app.quarantine.action.discard": {
     "message": "捨棄",

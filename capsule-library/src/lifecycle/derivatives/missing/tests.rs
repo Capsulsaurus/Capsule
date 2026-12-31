@@ -234,6 +234,69 @@ fn a_stopped_run_goes_on_where_it_ended() {
     }
 }
 
+/// What somebody waits for comes first, and who is looked at is asked again every few photos.
+#[test]
+fn photos_that_are_waited_for_come_first() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut ws, album) = workspace(&dir.path().join("library"));
+    let ids: Vec<Uuid> = (0..10)
+        .map(|n| {
+            let photo = jpeg(1600, 40 + n, None);
+            import(&mut ws, album, dir.path(), &format!("{n}.jpg"), &photo)
+        })
+        .collect();
+    let screens = std::cell::RefCell::new(vec![vec![], vec![ids[9]], vec![ids[7], ids[2]]]);
+    let first = || screens.borrow_mut().pop().unwrap_or_default();
+    let limits = Limits {
+        threads: 1,
+        ..Limits::default()
+    };
+    // Without the thumbnails that an import makes, every photo lacks something.
+    for id in &ids {
+        fs::remove_file(record_of(&ws, id)).unwrap();
+    }
+    let mut done = Vec::new();
+    let cancel = CancellationToken::new();
+    let report = make_missing(
+        &ws,
+        |_| (),
+        Some(&first),
+        limits,
+        &cancel,
+        |event| {
+            if let MissingEvent::Done(id) = event {
+                done.extend(ids.iter().position(|known| *known == id));
+            }
+        },
+    );
+    assert_eq!(report.unwrap().made, 10);
+    assert_eq!(done, [7, 2, 0, 1, 9, 3, 4, 5, 6, 8]);
+}
+
+/// A photo can take seconds, and somebody wants to use the library meanwhile. A stop is heard then
+/// too.
+#[test]
+fn the_library_is_lent_out_while_a_photo_is_waited_for() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut ws, album) = workspace(&dir.path().join("library"));
+    import(&mut ws, album, dir.path(), "0.jpg", &large());
+    let cancel = CancellationToken::new();
+    let is_found = std::cell::Cell::new(false);
+    let lent = std::cell::Cell::new(0);
+    let between = |_: &mut &Workspace| {
+        if is_found.get() {
+            lent.set(lent.get() + 1);
+            // The first is before the photo is waited for, the second while it is.
+            if lent.get() == 2 {
+                cancel.cancel();
+            }
+        }
+    };
+    let on_event = |event| is_found.set(event == MissingEvent::Found(1));
+    let report = make_missing(&ws, between, None, Limits::default(), &cancel, on_event).unwrap();
+    assert_eq!((lent.get(), report.made, report.remaining), (2, 0, 1));
+}
+
 /// An import flushes no picture, so a power cut can leave one empty, short or gone, or the bundle
 /// without its bytes. Each counts as missing: a run makes it again, and the next has nothing to do.
 #[test]
@@ -266,6 +329,38 @@ fn what_a_power_cut_left_of_a_derivative_is_made_again() {
         }
     }
     assert!(!files(&ws, id).keys().any(|name| name.contains(".tmp")));
+}
+
+/// The app looks each time it opens the library, so it reads no stored picture.
+#[test]
+fn a_run_beside_others_tells_a_whole_picture_by_its_size() {
+    struct Nobody;
+    impl Interlude for Nobody {
+        fn waiting(&mut self) -> bool {
+            false
+        }
+        fn serve(&mut self, _: &mut Workspace) {}
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let (mut ws, album) = workspace(&dir.path().join("library"));
+    let id = import(&mut ws, album, dir.path(), "a.jpg", &large());
+    run(&ws);
+    let thumbnail = thumbnail_of(&ws, id, "jpg");
+    let whole = fs::read(&thumbnail).unwrap();
+    let beside = |ws: &mut Workspace| {
+        let cancel = CancellationToken::new();
+        ws.make_missing_beside(&mut Nobody, &Vec::new, &cancel, |_| ())
+            .unwrap()
+    };
+
+    fs::write(&thumbnail, &whole[..whole.len() / 2]).unwrap();
+    assert_eq!(beside(&mut ws).thumbnails, 1);
+    let size = fs::metadata(&thumbnail).unwrap().len();
+
+    // Zeros of the right size are left to the command.
+    fs::write(&thumbnail, vec![0; usize::try_from(size).unwrap()]).unwrap();
+    assert_eq!(beside(&mut ws).complete, 1);
+    assert_eq!(run(&ws).thumbnails, 1);
 }
 
 /// A record that is there and cannot be read may be whole. Neither a run nor a first upload writes

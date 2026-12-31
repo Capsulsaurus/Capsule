@@ -80,6 +80,13 @@ month or search that is shown. `Review Rejects` shows the rejects of the list on
 goes to the trash before `Move to Trash` there. What was swept to the trash is brought back with
 `capsule trash restore`.
 
+## Missing previews
+
+A photo without a stored picture is decoded from its original, which takes a moment each time. So the app makes the missing
+thumbnails and previews once the library is open, as `capsule library previews` does. How far it is stands below the lists, with
+a button that stops it. An import goes first. Where nothing on the computer reads a phone's HEIC photos, the app says what is
+missing and how to get it.
+
 ## Close the library
 
 One program at a time can have a library open. `Close Library`, above the grid and in the menu, or
@@ -108,6 +115,12 @@ it. Both lists show the 100 largest and say how many more there are: leave a sma
 its pattern. Files without an extension have no button, because no pattern matches them alone. The
 check reads every file, so it can take as long as the import. The check and the report of the import say
 how many files have no date of their own and get that of the file, or the time of the import.
+
+Both say from the start what they do: they list the folders, read the files and their dates, and an import
+then copies them. While the folders are listed, the number of files so far is shown, since nobody knows
+yet how many there are. Then a bar shows the files and the amount of data that are done, with the
+speed, the time left and the current file. `Stop Checking` leads back to the choice at once. Folders that
+are being listed are listed to the end first, unseen.
 
 Photos can be looked through and culled while an import runs. `Show New Photos` adds what came in to the
 list that is shown. A stopped import, and one whose source went away, can be continued: files that were

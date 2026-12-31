@@ -6,18 +6,18 @@
 //! moves under them.
 
 use std::cell::{Cell, RefCell};
-use std::path::PathBuf;
+use std::ffi::OsStr;
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use capsule_app::session::{Event, ImportFailure, Session};
-use capsule_cli::import_report::FileImportStatus;
-use capsule_cli::import_report::dry_run::{DryRunReport, DryRunStatus};
+use capsule_cli::import_report::dry_run::DryRunReport;
 use capsule_core::sidecar::CullFlag;
 use capsule_library::import::{
-    CancellationToken, ExportFound, ImportExecutionSummary, ImportOutcome, KnownSources, ReadSoFar,
-    pattern_of_folder,
+    CancellationToken, ExportFound, ImportExecutionSummary, ImportOutcome, ImportProgressEvent,
+    KnownSources, pattern_of_folder,
 };
 use gtk4::prelude::*;
 use gtk4::subclass::prelude::ObjectSubclassIsExt;
@@ -28,7 +28,7 @@ use tokio::sync::mpsc::unbounded_channel;
 
 use super::gallery::{choice, name, name_parts};
 use super::{Window, boxed_list, column, notice, page, paragraph, pill, show_notice};
-use crate::import::{self, Progress, Request, Told};
+use crate::import::{self, Request, Watch};
 use crate::strings::Strings;
 
 /// The flags of the choice, in its order.
@@ -41,8 +41,8 @@ pub(super) const ROWS: usize = 100;
 const DONE: &str = "app.import.run.done.title";
 const STOPPED: &str = "app.import.run.cancelled.title";
 
-/// How often the time left is drawn. Files can be done faster than anyone reads.
-const TICK: Duration = Duration::from_millis(500);
+/// How often it is drawn how far a check or an import is.
+const TICK: Duration = Duration::from_millis(100);
 
 /// What is going on.
 #[derive(Debug)]
@@ -50,11 +50,11 @@ enum Phase {
     Idle,
     Checking {
         stop: CancellationToken,
-        far: ReadSoFar,
+        watch: Watch,
     },
     Importing {
         stop: CancellationToken,
-        progress: Progress,
+        watch: Watch,
         /// The first file is about to be written, or was.
         is_writing: bool,
     },
@@ -99,6 +99,8 @@ pub(super) struct Importer {
     running: gtk4::Box,
     status: gtk4::Label,
     bar: gtk4::ProgressBar,
+    /// The file in hand.
+    current: gtk4::Label,
     hint: gtk4::Label,
     stop: gtk4::Button,
 
@@ -170,6 +172,12 @@ impl Importer {
             running: gtk4::Box::new(gtk4::Orientation::Vertical, 12),
             status: centred(""),
             bar: bar(),
+            current: gtk4::Label::builder()
+                .css_classes(["dim-label", "caption"])
+                // The number and the type at the end of a name tell the files of a camera apart.
+                .ellipsize(gtk4::pango::EllipsizeMode::Middle)
+                .visible(false)
+                .build(),
             hint: centred(&say("running.hint")),
             stop: pill(""),
             stale: centred(&say("check.stale")),
@@ -229,6 +237,7 @@ impl Importer {
 
         self.running.append(&self.status);
         self.running.append(&self.bar);
+        self.running.append(&self.current);
         self.running.append(&self.hint);
         self.running.append(&self.stop);
 
@@ -259,7 +268,15 @@ impl Importer {
                 importer.begin(&request);
             }
         });
-        on(&self.stop, |importer| importer.end());
+        on(&self.stop, |importer| {
+            importer.end();
+            // A check writes nothing. While it lists folders it ends only after that, which nobody has
+            // to wait for.
+            if matches!(*importer.phase.borrow(), Phase::Checking { .. }) {
+                tracing::info!("a check was left");
+                importer.enter(Phase::Idle);
+            }
+        });
         self.pattern.connect_apply(glib::clone!(
             #[weak(rename_to = importer)]
             self,
@@ -477,14 +494,22 @@ impl Importer {
         let Some(session) = self.session() else {
             return;
         };
-        let stop = CancellationToken::new();
+        let (stop, watch) = (CancellationToken::new(), Watch::default());
         let (tell, mut told) = unbounded_channel();
         let request = self.request.borrow().clone();
         let known = self.known.borrow().clone();
-        let asked = import::check(&session, request, known, stop.clone(), move |event| {
-            // Nobody listens any more when the library was closed.
-            let _ = tell.send(event);
-        });
+        let progress = watch.progress.clone();
+        let asked = import::check(
+            &session,
+            request,
+            known,
+            stop.clone(),
+            progress,
+            move |end| {
+                // Nobody listens any more when the library was closed.
+                let _ = tell.send(end);
+            },
+        );
         // Not across the wait: the window's handle is the last one when the library is closed.
         drop(session);
         if asked.is_err() {
@@ -492,36 +517,32 @@ impl Importer {
         }
         self.clear_result();
         self.enter(Phase::Checking {
-            stop,
-            far: ReadSoFar::default(),
+            stop: stop.clone(),
+            watch,
         });
         let importer = Rc::downgrade(self);
         glib::spawn_future_local(async move {
-            while let Some(event) = told.recv().await {
-                let Some(importer) = importer.upgrade() else {
-                    return;
-                };
-                match event {
-                    Told::Reading(now) => {
-                        if let Phase::Checking { far, .. } = &mut *importer.phase.borrow_mut() {
-                            *far = now;
-                        }
-                    }
-                    Told::Done(checked) => {
-                        importer.enter(Phase::Idle);
-                        match checked {
-                            Ok(Some(checked)) => {
-                                importer.known.replace(checked.known);
-                                importer.draw_checked(&checked.report);
-                            }
-                            Ok(None) => {}
-                            Err(failure) => {
-                                importer.tell_failure(&failure);
-                                if let ImportFailure::Export(found) = failure {
-                                    importer.ask_about_export(found, Self::begin_check);
-                                }
-                            }
-                        }
+            let Some(end) = told.recv().await else {
+                return;
+            };
+            let Some(importer) = importer.upgrade() else {
+                return;
+            };
+            // It was left, and another may run.
+            if stop.is_cancelled() {
+                return;
+            }
+            importer.enter(Phase::Idle);
+            match end {
+                Ok(Some(checked)) => {
+                    importer.known.replace(checked.known);
+                    importer.draw_checked(&checked.report);
+                }
+                Ok(None) => {}
+                Err(failure) => {
+                    importer.tell_failure(&failure);
+                    if let ImportFailure::Export(found) = failure {
+                        importer.ask_about_export(found, Self::begin_check);
                     }
                 }
             }
@@ -535,9 +556,11 @@ impl Importer {
             return;
         };
         // Every pattern was tried when it was added.
-        let Ok(import) = request.to_import() else {
+        let Ok(mut import) = request.to_import() else {
             return;
         };
+        let watch = Watch::default();
+        import.config.progress = watch.progress.clone();
         match session.import(import) {
             Ok(stop) => {
                 tracing::info!(sources = request.sources.len(), "an import was started");
@@ -545,7 +568,7 @@ impl Importer {
                 self.clear_result();
                 self.enter(Phase::Importing {
                     stop,
-                    progress: Progress::default(),
+                    watch,
                     is_writing: false,
                 });
             }
@@ -592,20 +615,18 @@ impl Importer {
                 }
             }
             Event::ImportProgress(event) => {
-                let mut has_new = false;
-                if let Phase::Importing { progress, .. } = &mut *self.phase.borrow_mut() {
-                    let before = progress.imported;
-                    progress.hear(&event, Instant::now());
-                    has_new = progress.imported > before;
-                }
-                if has_new {
+                // How far it is, its own numbers tell.
+                if let ImportProgressEvent::CandidateCompleted { outcomes, .. } = event
+                    && outcomes
+                        .iter()
+                        .any(|(_, outcome)| matches!(outcome, ImportOutcome::Imported { .. }))
+                {
                     self.fall_behind();
                 }
             }
             Event::ImportFinished { outcome, cancelled } => self.finish(outcome, cancelled),
             Event::Ended => self.lose_session(),
-            // For the gallery, and for the page of the edit folder. Nothing in the window makes the
-            // missing pictures yet.
+            // For the gallery, the page of the edit folder and the maker of previews.
             Event::Saved { .. }
             | Event::NotSaved { .. }
             | Event::Swept { .. }
@@ -743,59 +764,42 @@ impl Importer {
 
     /// Say how far it is, on the page and beside the photos.
     fn draw_status(&self) {
-        let now = Instant::now();
-        let (status, share, stop) = match &*self.phase.borrow() {
-            Phase::Idle => (String::new(), 0.0, None),
-            Phase::Checking { stop, far } => {
-                let status = if far.total_files == 0 {
-                    self.say("planning")
-                } else {
-                    let files = self.strings.files_done(far.files, far.total_files);
-                    format!("{} {files}", self.say("check.running"))
-                };
-                let share = import::share(far.bytes, far.total_bytes);
-                (status, share, Some(stop.clone()))
+        let (far, is_ending) = match &mut *self.phase.borrow_mut() {
+            Phase::Idle => (None, None),
+            Phase::Checking { stop, watch } | Phase::Importing { stop, watch, .. } => {
+                (watch.look(Instant::now()), Some(stop.is_cancelled()))
             }
-            Phase::Importing { stop, progress, .. } => (
-                self.told_of(progress, now),
-                progress.share(),
-                Some(stop.clone()),
-            ),
         };
-        let is_ending = stop.is_some_and(|stop| stop.is_cancelled());
-        let status = if is_ending {
-            self.say("stopping")
-        } else {
-            status
+        let status = match (is_ending, &far) {
+            (None, _) => String::new(),
+            (Some(true), _) => self.say("stopping"),
+            (Some(false), Some(far)) => self.strings.far(far, size),
+            // It has not begun yet, and that is how it begins.
+            (Some(false), None) => self.say("planning"),
         };
-        self.stop.set_sensitive(!is_ending);
+        self.stop.set_sensitive(is_ending != Some(true));
+        let current = far.as_ref().and_then(|far| far.now.current.as_deref());
+        let current = current.filter(|_| is_ending == Some(false));
+        let current = current
+            .and_then(Path::file_name)
+            .map(OsStr::to_string_lossy);
+        self.current
+            .set_label(current.as_deref().unwrap_or_default());
+        self.current.set_visible(current.is_some());
         for (label, bar) in [
             (&self.status, &self.bar),
             (&self.side_status, &self.side_bar),
         ] {
             label.set_label(&status);
             label.set_visible(!status.is_empty());
-            bar.set_fraction(share);
+            match far.as_ref().and_then(import::Far::share) {
+                Some(share) => bar.set_fraction(share),
+                // Something is done, and nobody knows of how much.
+                None => bar.pulse(),
+            }
             bar.set_visible(!status.is_empty());
         }
         self.show_new.set_visible(self.is_behind.get());
-    }
-
-    fn told_of(&self, progress: &Progress, now: Instant) -> String {
-        if progress.total_files == 0 {
-            return self.say("planning");
-        }
-        let mut said = vec![
-            self.strings
-                .files_done(progress.files, progress.total_files),
-        ];
-        if let Some(rate) = progress.rate(now) {
-            let rate = size(rate);
-            let rate = [("size", capsule_i18n::Value::Str(&rate))];
-            said.push(self.strings.with("app.import_folders.rate", &rate));
-        }
-        said.extend(progress.left(now).map(|left| self.strings.time_left(left)));
-        said.join(" · ")
     }
 
     fn clear_result(&self) {
@@ -930,8 +934,7 @@ impl Importer {
             self.tallied(&tally.name, tally.files, tally.bytes, pattern)
         });
         let failed = report.outcomes.iter();
-        let failed =
-            failed.filter(|file| file.status == DryRunStatus::Not(FileImportStatus::Failed));
+        let failed = failed.filter(|file| import::needs_attention(file.status));
         self.draw_group("not_imported", failed, |file| {
             row(&file.path, file.error.as_deref().unwrap_or_default())
         });

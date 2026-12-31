@@ -926,11 +926,27 @@
     <string name="app_peering_trust_discovered">Sin enlazar</string>
     <string name="app_peering_trust_paired">Enlazado</string>
     <string name="app_peering_trust_revoked">Enlace revocado</string>
+    <string name="app_pictures_failed">No se pudieron crear las vistas previas: %s</string>
+    <string name="app_pictures_how">Cómo conseguir un decodificador</string>
+    <string name="app_pictures_make">Crear vistas previas</string>
+    <string name="app_pictures_making">Creando vistas previas…</string>
+    <string name="app_pictures_no_decoder_given_up">El decodificador del sistema falló con muchas fotos HEIC seguidas, así que Capsule no volverá a usarlo hasta el próximo inicio. Las fotos en sí están a salvo.</string>
+    <string name="app_pictures_no_decoder_no_ffmpeg">Para mostrar fotos HEIC, Capsule necesita FFmpeg, y aquí no se encontró. Las fotos en sí están a salvo.</string>
+    <string name="app_pictures_no_decoder_unfit">Este ordenador tiene FFmpeg %s. Para mostrar fotos HEIC, Capsule necesita FFmpeg 7, 8 o 9. Las fotos en sí están a salvo.</string>
+    <string name="app_pictures_no_decoder_without_hevc">El FFmpeg de este ordenador no puede leer fotos HEIC: %s no tiene decodificador HEVC. Las fotos en sí están a salvo.</string>
+    <string name="app_pictures_stop">Detener</string>
+    <string name="app_pictures_title">Miniaturas y vistas previas</string>
     <string name="app_places_approximate">Ubicación aproximada</string>
     <string name="app_places_empty_description">Las fotos con datos de ubicación aparecerán aquí.</string>
     <string name="app_places_empty_title">No hay lugares</string>
     <string name="app_places_preview_open">Abrir</string>
     <string name="app_places_title">Lugares</string>
+    <string name="app_progress_bytes">%1$s de %2$s</string>
+    <string name="app_progress_dating">Leyendo las fechas…</string>
+    <string name="app_progress_importing">Importando los archivos…</string>
+    <string name="app_progress_pairing">Buscando Live Photos…</string>
+    <string name="app_progress_preparing">Comparando los archivos…</string>
+    <string name="app_progress_working">En curso…</string>
     <string name="app_quarantine_action_discard">Descartar</string>
     <string name="app_quarantine_action_discard_description">Destruir lo que se guardó. Esta acción no se puede deshacer.</string>
     <string name="app_quarantine_action_inspect">Inspeccionar</string>
@@ -2655,10 +2671,20 @@
         <item quantity="one">%d foto o vídeo</item>
         <item quantity="other">%d fotos y vídeos</item>
     </plurals>
+    <plurals name="app_pictures_left_out">
+        <item quantity="one">No se pudo crear la vista previa de %d foto.</item>
+        <item quantity="many">No se pudo crear la vista previa de %d fotos.</item>
+        <item quantity="other">No se pudo crear la vista previa de %d fotos.</item>
+    </plurals>
     <plurals name="app_places_preview_accessibility">
         <item quantity="one">%d foto en este lugar</item>
         <item quantity="many">%d de fotos en este lugar</item>
         <item quantity="other">%d fotos en este lugar</item>
+    </plurals>
+    <plurals name="app_progress_files">
+        <item quantity="one">%d archivo</item>
+        <item quantity="many">%d archivos</item>
+        <item quantity="other">%d archivos</item>
     </plurals>
     <plurals name="app_timeline_delete_selected_confirm">
         <item quantity="one">Eliminar %d elemento</item>

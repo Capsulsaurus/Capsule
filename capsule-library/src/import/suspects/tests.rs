@@ -162,7 +162,10 @@ fn a_sound_file_is_read_once() {
         let path = src.path().join(name);
         fs::write(&path, &bytes).unwrap();
         let before = faults::bytes_read(&path);
-        assert_eq!(look_at(&path).unwrap().judgement, Judgement::Sound);
+        assert_eq!(
+            look_at(&path, &Progress::default()).unwrap().judgement,
+            Judgement::Sound
+        );
         assert_eq!(faults::bytes_read(&path) - before, bytes.len() as u64);
     }
 }

@@ -4709,6 +4709,61 @@
     "origin": "machine",
     "source": "1b4d112e827d3484"
   },
+  "app.pictures.failed": {
+    "message": "プレビューを作成できませんでした: {detail}",
+    "origin": "machine",
+    "source": "aab7147160d70f5a"
+  },
+  "app.pictures.how": {
+    "message": "デコーダーの入手方法",
+    "origin": "machine",
+    "source": "42c6bb1d5726e6cf"
+  },
+  "app.pictures.left_out": {
+    "message": "{count, plural, other {{count}枚の写真のプレビューを作成できませんでした。}}",
+    "origin": "machine",
+    "source": "bacbe3aa91afe7ff"
+  },
+  "app.pictures.make": {
+    "message": "プレビューを作成",
+    "origin": "machine",
+    "source": "244a3606e662b593"
+  },
+  "app.pictures.making": {
+    "message": "プレビューを作成しています…",
+    "origin": "machine",
+    "source": "d98973fc369d0efb"
+  },
+  "app.pictures.no_decoder.given_up": {
+    "message": "システムのデコーダーが多くのHEIC写真で続けて失敗したため、Capsuleは次に起動するまで使用しません。写真そのものは安全です。",
+    "origin": "machine",
+    "source": "4986a6aa1b418daf"
+  },
+  "app.pictures.no_decoder.no_ffmpeg": {
+    "message": "HEIC写真を表示するには、CapsuleにFFmpegが必要ですが、ここには見つかりませんでした。写真そのものは安全です。",
+    "origin": "machine",
+    "source": "f5b18f514f525213"
+  },
+  "app.pictures.no_decoder.unfit": {
+    "message": "このコンピューターにはFFmpeg {version}があります。HEIC写真を表示するには、CapsuleにFFmpeg 7、8、9のいずれかが必要です。写真そのものは安全です。",
+    "origin": "machine",
+    "source": "878821c079140f99"
+  },
+  "app.pictures.no_decoder.without_hevc": {
+    "message": "このコンピューターのFFmpegはHEIC写真を読み込めません。{library}にHEVCデコーダーがありません。写真そのものは安全です。",
+    "origin": "machine",
+    "source": "45a14501b6a8c8fd"
+  },
+  "app.pictures.stop": {
+    "message": "停止",
+    "origin": "machine",
+    "source": "cae7d57bc067a514"
+  },
+  "app.pictures.title": {
+    "message": "サムネイルとプレビュー",
+    "origin": "machine",
+    "source": "808581bb4bd93adc"
+  },
   "app.places.approximate": {
     "message": "おおよその位置",
     "origin": "machine",
@@ -4738,6 +4793,41 @@
     "message": "撮影地",
     "origin": "machine",
     "source": "eb5cfb73677d98eb"
+  },
+  "app.progress.bytes": {
+    "message": "{total} 中 {done}",
+    "origin": "machine",
+    "source": "e7a467ec56daff84"
+  },
+  "app.progress.dating": {
+    "message": "日付を読み取っています…",
+    "origin": "machine",
+    "source": "a981ad723cff81aa"
+  },
+  "app.progress.files": {
+    "message": "{count, plural, other {{count} 個のファイル}}",
+    "origin": "machine",
+    "source": "8ccb6b4ad722ec08"
+  },
+  "app.progress.importing": {
+    "message": "ファイルを読み込んでいます…",
+    "origin": "machine",
+    "source": "82f244e7cd21c1cf"
+  },
+  "app.progress.pairing": {
+    "message": "Live Photosを探しています…",
+    "origin": "machine",
+    "source": "d8b56c770855e31f"
+  },
+  "app.progress.preparing": {
+    "message": "ファイルを比較しています…",
+    "origin": "machine",
+    "source": "641ca9500f8959b5"
+  },
+  "app.progress.working": {
+    "message": "処理しています…",
+    "origin": "machine",
+    "source": "5474eef8d0f179c7"
   },
   "app.quarantine.action.discard": {
     "message": "破棄",

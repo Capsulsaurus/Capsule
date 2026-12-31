@@ -4709,6 +4709,61 @@
     "origin": "machine",
     "source": "1b4d112e827d3484"
   },
+  "app.pictures.failed": {
+    "message": "تعذّر إنشاء المعاينات: {detail}",
+    "origin": "machine",
+    "source": "aab7147160d70f5a"
+  },
+  "app.pictures.how": {
+    "message": "كيفية الحصول على برنامج فك ترميز",
+    "origin": "machine",
+    "source": "42c6bb1d5726e6cf"
+  },
+  "app.pictures.left_out": {
+    "message": "{count, plural, zero {تعذّر إنشاء معاينة لـ {count} صورة.} one {تعذّر إنشاء معاينة لصورة واحدة ({count}).} two {تعذّر إنشاء معاينة لصورتين ({count}).} few {تعذّر إنشاء معاينة لـ {count} صور.} many {تعذّر إنشاء معاينة لـ {count} صورة.} other {تعذّر إنشاء معاينة لـ {count} صورة.}}",
+    "origin": "machine",
+    "source": "bacbe3aa91afe7ff"
+  },
+  "app.pictures.make": {
+    "message": "إنشاء المعاينات",
+    "origin": "machine",
+    "source": "244a3606e662b593"
+  },
+  "app.pictures.making": {
+    "message": "جارٍ إنشاء المعاينات…",
+    "origin": "machine",
+    "source": "d98973fc369d0efb"
+  },
+  "app.pictures.no_decoder.given_up": {
+    "message": "فشل برنامج فك الترميز في النظام مع العديد من صور HEIC على التوالي، لذا لن يستخدمه Capsule مجددًا حتى التشغيل التالي. الصور نفسها آمنة.",
+    "origin": "machine",
+    "source": "4986a6aa1b418daf"
+  },
+  "app.pictures.no_decoder.no_ffmpeg": {
+    "message": "لعرض صور HEIC، يحتاج Capsule إلى FFmpeg، ولم يُعثر عليه هنا. الصور نفسها آمنة.",
+    "origin": "machine",
+    "source": "f5b18f514f525213"
+  },
+  "app.pictures.no_decoder.unfit": {
+    "message": "يوجد على هذا الكمبيوتر FFmpeg {version}. لعرض صور HEIC، يحتاج Capsule إلى FFmpeg 7 أو 8 أو 9. الصور نفسها آمنة.",
+    "origin": "machine",
+    "source": "878821c079140f99"
+  },
+  "app.pictures.no_decoder.without_hevc": {
+    "message": "لا يستطيع FFmpeg على هذا الكمبيوتر قراءة صور HEIC: لا يحتوي {library} على برنامج فك ترميز HEVC. الصور نفسها آمنة.",
+    "origin": "machine",
+    "source": "45a14501b6a8c8fd"
+  },
+  "app.pictures.stop": {
+    "message": "إيقاف",
+    "origin": "machine",
+    "source": "cae7d57bc067a514"
+  },
+  "app.pictures.title": {
+    "message": "الصور المصغرة والمعاينات",
+    "origin": "machine",
+    "source": "808581bb4bd93adc"
+  },
   "app.places.approximate": {
     "message": "موقع تقريبي",
     "origin": "machine",
@@ -4738,6 +4793,41 @@
     "message": "الأماكن",
     "origin": "machine",
     "source": "eb5cfb73677d98eb"
+  },
+  "app.progress.bytes": {
+    "message": "{done} من {total}",
+    "origin": "machine",
+    "source": "e7a467ec56daff84"
+  },
+  "app.progress.dating": {
+    "message": "جارٍ قراءة التواريخ…",
+    "origin": "machine",
+    "source": "a981ad723cff81aa"
+  },
+  "app.progress.files": {
+    "message": "{count, plural, zero {{count} ملف} one {ملف واحد ({count})} two {ملفان ({count})} few {{count} ملفات} many {{count} ملفًا} other {{count} ملف}}",
+    "origin": "machine",
+    "source": "8ccb6b4ad722ec08"
+  },
+  "app.progress.importing": {
+    "message": "جارٍ استيراد الملفات…",
+    "origin": "machine",
+    "source": "82f244e7cd21c1cf"
+  },
+  "app.progress.pairing": {
+    "message": "جارٍ البحث عن Live Photos…",
+    "origin": "machine",
+    "source": "d8b56c770855e31f"
+  },
+  "app.progress.preparing": {
+    "message": "جارٍ مقارنة الملفات…",
+    "origin": "machine",
+    "source": "641ca9500f8959b5"
+  },
+  "app.progress.working": {
+    "message": "جارٍ العمل…",
+    "origin": "machine",
+    "source": "5474eef8d0f179c7"
   },
   "app.quarantine.action.discard": {
     "message": "تجاهل",

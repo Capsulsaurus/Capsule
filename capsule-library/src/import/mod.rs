@@ -66,7 +66,7 @@ pub use rejoin::{ApartGroup, ApartMember};
 pub use relocate::{CannotRelocate, LeftInPlace, check_relocation};
 pub use roots::{SourceGone, way_past};
 pub use scanner::{
-    scan as scan_paths, scan_excluding as scan_paths_excluding,
+    scan as scan_paths, scan_excluding as scan_paths_excluding, scan_watched as scan_paths_watched,
     scan_with_records as scan_paths_with_records,
 };
 pub use stages::{ImportStage, StageEvent, StageObserver};

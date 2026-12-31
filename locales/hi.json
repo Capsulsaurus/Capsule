@@ -4709,6 +4709,61 @@
     "origin": "machine",
     "source": "1b4d112e827d3484"
   },
+  "app.pictures.failed": {
+    "message": "प्रीव्यू नहीं बनाए जा सके: {detail}",
+    "origin": "machine",
+    "source": "aab7147160d70f5a"
+  },
+  "app.pictures.how": {
+    "message": "डिकोडर कैसे पाएँ",
+    "origin": "machine",
+    "source": "42c6bb1d5726e6cf"
+  },
+  "app.pictures.left_out": {
+    "message": "{count, plural, one {{count} फ़ोटो का प्रीव्यू नहीं बनाया जा सका।} other {{count} फ़ोटो के प्रीव्यू नहीं बनाए जा सके।}}",
+    "origin": "machine",
+    "source": "bacbe3aa91afe7ff"
+  },
+  "app.pictures.make": {
+    "message": "प्रीव्यू बनाएँ",
+    "origin": "machine",
+    "source": "244a3606e662b593"
+  },
+  "app.pictures.making": {
+    "message": "प्रीव्यू बनाए जा रहे हैं…",
+    "origin": "machine",
+    "source": "d98973fc369d0efb"
+  },
+  "app.pictures.no_decoder.given_up": {
+    "message": "सिस्टम का डिकोडर लगातार कई HEIC फ़ोटो पर विफल रहा, इसलिए Capsule अगली शुरुआत तक उसका इस्तेमाल नहीं करेगा। फ़ोटो खुद सुरक्षित हैं।",
+    "origin": "machine",
+    "source": "4986a6aa1b418daf"
+  },
+  "app.pictures.no_decoder.no_ffmpeg": {
+    "message": "HEIC फ़ोटो दिखाने के लिए Capsule को FFmpeg चाहिए, और वह यहाँ नहीं मिला। फ़ोटो खुद सुरक्षित हैं।",
+    "origin": "machine",
+    "source": "f5b18f514f525213"
+  },
+  "app.pictures.no_decoder.unfit": {
+    "message": "इस कंप्यूटर पर FFmpeg {version} है। HEIC फ़ोटो दिखाने के लिए Capsule को FFmpeg 7, 8 या 9 चाहिए। फ़ोटो खुद सुरक्षित हैं।",
+    "origin": "machine",
+    "source": "878821c079140f99"
+  },
+  "app.pictures.no_decoder.without_hevc": {
+    "message": "इस कंप्यूटर का FFmpeg HEIC फ़ोटो नहीं पढ़ सकता: {library} में HEVC डिकोडर नहीं है। फ़ोटो खुद सुरक्षित हैं।",
+    "origin": "machine",
+    "source": "45a14501b6a8c8fd"
+  },
+  "app.pictures.stop": {
+    "message": "रोकें",
+    "origin": "machine",
+    "source": "cae7d57bc067a514"
+  },
+  "app.pictures.title": {
+    "message": "थंबनेल और प्रीव्यू",
+    "origin": "machine",
+    "source": "808581bb4bd93adc"
+  },
   "app.places.approximate": {
     "message": "अनुमानित स्थान",
     "origin": "machine",
@@ -4738,6 +4793,41 @@
     "message": "स्थान",
     "origin": "machine",
     "source": "eb5cfb73677d98eb"
+  },
+  "app.progress.bytes": {
+    "message": "{total} में से {done}",
+    "origin": "machine",
+    "source": "e7a467ec56daff84"
+  },
+  "app.progress.dating": {
+    "message": "तारीखें पढ़ी जा रही हैं…",
+    "origin": "machine",
+    "source": "a981ad723cff81aa"
+  },
+  "app.progress.files": {
+    "message": "{count, plural, one {{count} फ़ाइल} other {{count} फ़ाइलें}}",
+    "origin": "machine",
+    "source": "8ccb6b4ad722ec08"
+  },
+  "app.progress.importing": {
+    "message": "फ़ाइलें इंपोर्ट की जा रही हैं…",
+    "origin": "machine",
+    "source": "82f244e7cd21c1cf"
+  },
+  "app.progress.pairing": {
+    "message": "Live Photos खोजी जा रही हैं…",
+    "origin": "machine",
+    "source": "d8b56c770855e31f"
+  },
+  "app.progress.preparing": {
+    "message": "फ़ाइलों की तुलना की जा रही है…",
+    "origin": "machine",
+    "source": "641ca9500f8959b5"
+  },
+  "app.progress.working": {
+    "message": "काम चल रहा है…",
+    "origin": "machine",
+    "source": "5474eef8d0f179c7"
   },
   "app.quarantine.action.discard": {
     "message": "हटाएँ",

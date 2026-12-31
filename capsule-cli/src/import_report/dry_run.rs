@@ -23,10 +23,15 @@ use uuid::Uuid;
 use super::facts::Facts;
 use super::folders::{AlbumRef, Filed, FolderReport, map_folders};
 use super::{FileImportStatus, file_outcome};
-use crate::cli::ImportProviderArg;
+use crate::cli::{ImportProviderArg, ProgressArg};
 use crate::failure::{failed, usage};
 use crate::human_bytes;
+use crate::import_stop::ImportStopper;
 use crate::output::{finish, say_block, tell};
+use crate::progress::Shown;
+
+/// Where a dry run lists every file that would not be imported.
+const ABOVE: &str = "each is listed above";
 
 /// What one file would become.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -382,27 +387,55 @@ impl DryRunReport {
             "would have no previews, because nothing here reads its format",
             "would have no previews, because nothing here reads their format",
         );
+        let judged = |verdict: FileVerdict| {
+            let files = self.outcomes.iter();
+            files
+                .filter(move |file| file.verdict == Some(verdict))
+                .map(|file| file.path.as_str())
+        };
+        let at = |status: FileImportStatus| {
+            let files = self.outcomes.iter();
+            files
+                .filter(move |file| file.status == DryRunStatus::Not(status))
+                .map(|file| file.path.as_str())
+        };
         facts.attention(
             self.errors,
             "cannot be read or imported",
             "cannot be read or imported",
         );
-        super::say_empty(&mut facts, self.empty, self.beside_empty, self.other_empty);
+        let unread = [
+            FileImportStatus::Failed,
+            FileImportStatus::OriginalLost,
+            FileImportStatus::NotPutBack,
+        ];
+        facts.named(unread.into_iter().flat_map(&at), ABOVE);
+        super::say_empty(
+            &mut facts,
+            self.empty,
+            self.beside_empty,
+            self.other_empty,
+            at(FileImportStatus::Empty),
+            ABOVE,
+        );
         facts.attention(
             self.damaged,
             "is damaged, is listed above, and would be imported as it is",
             "are damaged, are listed above, and would be imported as they are",
         );
+        facts.named(judged(FileVerdict::Damaged), ABOVE);
         facts.attention(
             self.cannot_tell,
             "is perhaps damaged and is listed above",
             "are perhaps damaged and are listed above",
         );
+        facts.named(judged(FileVerdict::CannotTell), ABOVE);
         facts.attention(
             self.left_in_place,
             "cannot be moved in place and would stay where it is",
             "cannot be moved in place and would stay where they are",
         );
+        facts.named(at(FileImportStatus::LeftInPlace), ABOVE);
         super::say_set_aside(
             &mut facts,
             self.sidecars_without_pair,
@@ -521,6 +554,7 @@ pub(crate) struct Request {
     pub(crate) skip_unchanged: bool,
     pub(crate) no_previews: bool,
     pub(crate) passphrase_stdin: bool,
+    pub(crate) progress: ProgressArg,
     pub(crate) json: bool,
 }
 
@@ -634,6 +668,8 @@ pub(crate) fn run(request: Request) -> Result<()> {
     if let Some(album) = request.album.filter(|album| !library.takes(album)) {
         return Err(usage(format!("This library has no album {album}.")));
     }
+    ImportStopper::default().listen(request.json);
+    let shown = Shown::begin(request.progress);
     let (scan, source) = crate::read_import_source(
         request.provider,
         request.foreign,
@@ -641,6 +677,7 @@ pub(crate) fn run(request: Request) -> Result<()> {
         &request.library,
         &request.exclusions,
         !request.json,
+        shown.progress(),
     )?;
     let albums = library.albums();
     let folders = map_folders(request.folders_as_albums, &scan, &request.paths, &albums)?;
@@ -658,6 +695,7 @@ pub(crate) fn run(request: Request) -> Result<()> {
         } else {
             KnownSources::default()
         },
+        progress: shown.progress().clone(),
         ..ImportConfig::default()
     };
     let relocates_into = request.relocate.then_some(&*request.library);
@@ -679,10 +717,11 @@ pub(crate) fn run(request: Request) -> Result<()> {
         tell(crate::stream_offer_line().yellow());
     }
     let forecast = match relocates_into {
-        Some(root) => foresee_relocation(&plan, &source, root),
-        None => foresee(&plan, &source).map_err(ForesightError::from),
+        Some(root) => foresee_relocation(&plan, &source, root, shown.progress()),
+        None => foresee(&plan, &source, shown.progress()).map_err(ForesightError::from),
     }
     .map_err(|e| eyre!("Looking at the files failed: {e}"))?;
+    drop(shown);
     let folder_albums = config.folders.as_ref().map(|folders| {
         let id = match &library {
             Opened::Used(_) => plan.album.as_ref().map(|album| album.album_id),

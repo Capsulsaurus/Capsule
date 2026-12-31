@@ -926,11 +926,27 @@
     <string name="app_peering_trust_discovered">Nicht gekoppelt</string>
     <string name="app_peering_trust_paired">Gekoppelt</string>
     <string name="app_peering_trust_revoked">Kopplung widerrufen</string>
+    <string name="app_pictures_failed">Die Vorschauen konnten nicht erstellt werden: %s</string>
+    <string name="app_pictures_how">So bekommst du einen Decoder</string>
+    <string name="app_pictures_make">Vorschauen erstellen</string>
+    <string name="app_pictures_making">Vorschauen werden erstellt …</string>
+    <string name="app_pictures_no_decoder_given_up">Der Decoder des Systems ist an vielen HEIC-Fotos hintereinander gescheitert. Capsule verwendet ihn deshalb erst nach dem nächsten Start wieder. Die Fotos selbst sind sicher.</string>
+    <string name="app_pictures_no_decoder_no_ffmpeg">Um HEIC-Fotos anzuzeigen, braucht Capsule FFmpeg, und hier wurde keines gefunden. Die Fotos selbst sind sicher.</string>
+    <string name="app_pictures_no_decoder_unfit">Dieser Computer hat FFmpeg %s. Um HEIC-Fotos anzuzeigen, braucht Capsule FFmpeg 7, 8 oder 9. Die Fotos selbst sind sicher.</string>
+    <string name="app_pictures_no_decoder_without_hevc">Das FFmpeg auf diesem Computer kann keine HEIC-Fotos lesen: %s hat keinen HEVC-Decoder. Die Fotos selbst sind sicher.</string>
+    <string name="app_pictures_stop">Stoppen</string>
+    <string name="app_pictures_title">Miniaturen und Vorschauen</string>
     <string name="app_places_approximate">Ungefährer Ort</string>
     <string name="app_places_empty_description">Fotos mit Ortsdaten werden hier angezeigt.</string>
     <string name="app_places_empty_title">Keine Orte</string>
     <string name="app_places_preview_open">Öffnen</string>
     <string name="app_places_title">Orte</string>
+    <string name="app_progress_bytes">%1$s von %2$s</string>
+    <string name="app_progress_dating">Die Daten werden gelesen …</string>
+    <string name="app_progress_importing">Die Dateien werden importiert …</string>
+    <string name="app_progress_pairing">Live Photos werden gesucht …</string>
+    <string name="app_progress_preparing">Die Dateien werden verglichen …</string>
+    <string name="app_progress_working">Es läuft …</string>
     <string name="app_quarantine_action_discard">Verwerfen</string>
     <string name="app_quarantine_action_discard_description">Das Aufbewahrte vernichten. Dies kann nicht rückgängig gemacht werden.</string>
     <string name="app_quarantine_action_inspect">Untersuchen</string>
@@ -2649,9 +2665,17 @@
         <item quantity="one">%d Foto oder Video</item>
         <item quantity="other">%d Fotos und Videos</item>
     </plurals>
+    <plurals name="app_pictures_left_out">
+        <item quantity="one">Von %d Foto konnte keine Vorschau erstellt werden.</item>
+        <item quantity="other">Von %d Fotos konnte keine Vorschau erstellt werden.</item>
+    </plurals>
     <plurals name="app_places_preview_accessibility">
         <item quantity="one">%d Foto an diesem Ort</item>
         <item quantity="other">%d Fotos an diesem Ort</item>
+    </plurals>
+    <plurals name="app_progress_files">
+        <item quantity="one">%d Datei</item>
+        <item quantity="other">%d Dateien</item>
     </plurals>
     <plurals name="app_timeline_delete_selected_confirm">
         <item quantity="one">%d Objekt löschen</item>

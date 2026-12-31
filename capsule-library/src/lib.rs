@@ -24,6 +24,7 @@ pub mod import;
 pub mod library;
 pub mod lifecycle;
 pub mod places;
+pub mod progress;
 pub mod sidecar_io;
 pub mod signers;
 mod stacks;

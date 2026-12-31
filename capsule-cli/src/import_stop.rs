@@ -2,7 +2,8 @@
 //!
 //! The first one ends the run after the file in hand, so that it can report what it did. The second
 //! ends the process at once, which costs no more than a crash does. Before and after the files are
-//! imported nothing has to be finished, so there Ctrl-C ends the process at once as it always does.
+//! imported nothing has to be finished, so there Ctrl-C ends the process at once as it always does, and
+//! what is left to do is to take the live line off the terminal.
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -10,7 +11,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use capsule_library::import::CancellationToken;
 
 use crate::failure::{self, Failure};
-use crate::output::tell;
+use crate::output::{live_over, tell_aside};
 use crate::run_log;
 
 /// The status a shell gives a process that Ctrl-C ended.
@@ -23,16 +24,27 @@ pub(crate) struct ImportStopper {
     pub(crate) cancel: CancellationToken,
     /// Whether files are being imported.
     importing: Arc<AtomicBool>,
+    /// Whether Ctrl-C is heard.
+    listens: Arc<AtomicBool>,
 }
 
 impl ImportStopper {
-    /// The files are imported from here on. Must be called on a runtime, and once.
+    /// The files are imported from here on. Must be called on a runtime.
     pub(crate) fn begin(&self, json: bool) {
         self.importing.store(true, Ordering::Relaxed);
+        self.listen(json);
+    }
+
+    /// Hear Ctrl-C from here on, which ends the process at once until the import
+    /// [`begins`](Self::begin). Must be called on a runtime.
+    pub(crate) fn listen(&self, json: bool) {
+        if self.listens.swap(true, Ordering::Relaxed) {
+            return;
+        }
         let stopper = self.clone();
         tokio::spawn(async move {
             let ended = stopper.ended(tokio::signal::ctrl_c, || {
-                tell("Stopping after the file in hand. Press Ctrl-C again to stop at once.");
+                tell_aside("Stopping after the file in hand. Press Ctrl-C again to stop at once.");
             });
             match ended.await {
                 Ended::Late => {}
@@ -43,6 +55,7 @@ impl ImportStopper {
                     failure::exit(json, &cut_off)
                 }
             }
+            live_over();
             run_log::end(INTERRUPTED);
             std::process::exit(INTERRUPTED.into());
         });
@@ -83,7 +96,7 @@ impl ImportStopper {
 enum Ended {
     /// The second one during the import.
     CutOff,
-    /// One after the import.
+    /// One before or after the import.
     Late,
 }
 

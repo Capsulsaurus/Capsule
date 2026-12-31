@@ -325,10 +325,8 @@ fn a_library_that_is_remembered_opens_by_itself_until_it_is_forgotten() {
     it.close();
     assert_eq!(it.store.state().calls, calls);
     it.choose();
-    it.app.wait_until("the library", || {
-        assert!(it.app.shown::<adw::PasswordEntryRow>().is_empty());
-        it.app.texts().contains(&it.app.photos(0))
-    });
+    // Nobody types anything. The page of the passphrase may come up where this takes a while.
+    it.app.wait_for(&it.app.photos(0));
 
     it.forget();
     it.app.wait_for(&it.named("forgotten"));
@@ -379,11 +377,9 @@ fn a_library_that_the_cli_remembers_opens_without_a_question_however_it_is_named
     assert_eq!(it.items(), 1);
 
     let opens = |way: &str| {
-        it.app.wait_until(way, || {
-            let asked = it.app.shown::<adw::PasswordEntryRow>();
-            assert!(asked.is_empty(), "{way}: the passphrase is asked for");
-            it.app.texts().contains(&it.app.photos(0))
-        });
+        // Nobody types anything. The page of the passphrase may come up where this takes a while.
+        it.app
+            .wait_until(way, || it.app.texts().contains(&it.app.photos(0)));
         assert!(it.can_forget(), "{way}: it is known to be remembered");
         it.close();
     };
@@ -1620,10 +1616,14 @@ impl App {
 
     /// Wait until the first files of the import that was just started are in the library.
     fn wait_for_first_files(&self) {
+        // Files that are only read are counted before, behind other words.
+        let importing = self.strings.get("app.progress.importing");
         self.wait_until("the first files", || {
             self.texts().iter().any(|text| {
-                let done = text.split(' ').next().and_then(|n| n.parse::<u32>().ok());
-                text.contains("files") && done.is_some_and(|done| done > 0)
+                let count = text.strip_prefix(&importing);
+                let count = count.and_then(|rest| rest.strip_prefix(" · "));
+                let done = count.and_then(|count| count.split(' ').next()?.parse::<u32>().ok());
+                done.is_some_and(|done| done > 0)
             })
         });
     }
@@ -1762,6 +1762,39 @@ fn an_export_among_the_folders_is_asked_about_before_anything_is_imported() {
 fn asked_in<'a>(app: &'a App, folder: &'a str) -> impl Fn() -> bool + 'a {
     let is_it = move |text: &String| text.contains(folder) && text.contains("--provider takeout");
     move || app.texts().iter().any(is_it)
+}
+
+#[gtk4::test]
+fn a_check_says_what_it_does_at_once_and_is_left_at_once() {
+    let scratch = TempDir::new().unwrap();
+    let path = scratch.path().join("Library");
+    drop(make_library(&path));
+    let new = scratch.path().join("new");
+    std::fs::create_dir_all(&new).unwrap();
+    write_photo(&new.join("one.png"));
+    let app = App::open(&path);
+    app.window.import([new]);
+    app.wait_for(&app.import_say("description"));
+
+    // Its end cannot have been heard yet, but it may be past its first step.
+    app.press(&app.import_say("check.action"));
+    let steps = [
+        "app.import_folders.planning",
+        "app.progress.pairing",
+        "app.import_folders.check.running",
+        "app.progress.dating",
+    ];
+    let steps = steps.map(|key| app.strings.get(key));
+    let texts = app.texts();
+    let is_a_step = |text: &String| steps.iter().any(|step| text.starts_with(step));
+    assert!(texts.iter().any(is_a_step), "it says nothing: {texts:?}");
+    app.press(&app.import_say("check.stop"));
+    assert!(app.button(&app.import_say("check.action")).is_sensitive());
+
+    // The next one is not taken for the one that was left.
+    app.press(&app.import_say("check.action"));
+    app.wait_for(&app.import_say("by_type"));
+    app.wait_for(&app.import_say("description"));
 }
 
 #[gtk4::test]

@@ -18,7 +18,7 @@ use ratatui::widgets::{Block, Borders, Paragraph, Wrap};
 use super::form::{Field, Form, FormKey, FormOutcome, Secret};
 use super::state::{Effect, Loadable, ResolvedLibrary, Writer, refused_by};
 use crate::cli::ImportProviderArg;
-use crate::import_report::{FileImportStatus, ImportReport, summary_lines};
+use crate::import_report::{FileImportStatus, ImportReport, totals};
 
 /// The most failed files the screen lists; the rest are counted. `capsule import --json` lists
 /// every one.
@@ -390,7 +390,7 @@ pub fn report_lines(report: &ImportReport) -> Vec<Line<'static>> {
     } else {
         Color::Yellow
     };
-    let summary = summary_lines(report).into_iter();
+    let summary = totals(report).into_iter();
     let mut lines: Vec<Line<'static>> = summary.map(|line| Line::from(line.fg(colour))).collect();
     let failed = report
         .outcomes

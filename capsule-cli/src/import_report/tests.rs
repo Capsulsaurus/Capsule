@@ -373,7 +373,7 @@ fn the_summary_line_names_deferred_and_failed_derivatives() {
         summary_line(&report),
         "Done:\n  5 files were imported\n  1 is a byte-for-byte copy of a file in the library or earlier in \
          this import, and stays where it is\n  2 have no previews, because nothing here reads their format\n\
-         Needs attention:\n  1 could not be read or imported\n  1 in a supported format did not decode; its original is kept"
+         Needs attention:\n  1 could not be read or imported\n      /src/locked\n  1 in a supported format did not decode; its original is kept\n      /src/broken.jpg"
     );
 
     let clean = ImportReport::new(
@@ -577,4 +577,17 @@ fn a_file_that_is_not_with_its_photo_makes_the_run_partial() {
         lines.contains("✗ /src/a.dop: it is in the library as"),
         "{lines}"
     );
+}
+
+#[test]
+fn a_lost_original_is_named_where_it_is_counted() {
+    let lost = ImportOutcome::OriginalLost {
+        asset_id: Uuid::from_u128(7),
+        why: "it is another file".to_owned(),
+        needs_repair: false,
+    };
+    let report = ImportReport::new(1, 1, &ran(vec![(PathBuf::from("/src/last.jpg"), lost)]));
+    let said = summary_lines(&report).join("\n");
+    let named = "1 could not be read or imported\n      /src/last.jpg";
+    assert!(said.contains(named), "{said}");
 }

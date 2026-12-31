@@ -4709,6 +4709,61 @@
     "origin": "machine",
     "source": "1b4d112e827d3484"
   },
+  "app.pictures.failed": {
+    "message": "미리보기를 만들 수 없습니다: {detail}",
+    "origin": "machine",
+    "source": "aab7147160d70f5a"
+  },
+  "app.pictures.how": {
+    "message": "디코더를 설치하는 방법",
+    "origin": "machine",
+    "source": "42c6bb1d5726e6cf"
+  },
+  "app.pictures.left_out": {
+    "message": "{count, plural, other {사진 {count}장의 미리보기를 만들 수 없습니다.}}",
+    "origin": "machine",
+    "source": "bacbe3aa91afe7ff"
+  },
+  "app.pictures.make": {
+    "message": "미리보기 만들기",
+    "origin": "machine",
+    "source": "244a3606e662b593"
+  },
+  "app.pictures.making": {
+    "message": "미리보기를 만드는 중…",
+    "origin": "machine",
+    "source": "d98973fc369d0efb"
+  },
+  "app.pictures.no_decoder.given_up": {
+    "message": "시스템 디코더가 여러 HEIC 사진에서 연달아 실패하여 Capsule은 다음에 시작할 때까지 이 디코더를 사용하지 않습니다. 사진 자체는 안전합니다.",
+    "origin": "machine",
+    "source": "4986a6aa1b418daf"
+  },
+  "app.pictures.no_decoder.no_ffmpeg": {
+    "message": "HEIC 사진을 표시하려면 Capsule에 FFmpeg이 필요한데, 여기에서 찾을 수 없습니다. 사진 자체는 안전합니다.",
+    "origin": "machine",
+    "source": "f5b18f514f525213"
+  },
+  "app.pictures.no_decoder.unfit": {
+    "message": "이 컴퓨터에는 FFmpeg {version}이(가) 있습니다. HEIC 사진을 표시하려면 Capsule에 FFmpeg 7, 8 또는 9가 필요합니다. 사진 자체는 안전합니다.",
+    "origin": "machine",
+    "source": "878821c079140f99"
+  },
+  "app.pictures.no_decoder.without_hevc": {
+    "message": "이 컴퓨터의 FFmpeg은 HEIC 사진을 읽을 수 없습니다. {library}에 HEVC 디코더가 없습니다. 사진 자체는 안전합니다.",
+    "origin": "machine",
+    "source": "45a14501b6a8c8fd"
+  },
+  "app.pictures.stop": {
+    "message": "중지",
+    "origin": "machine",
+    "source": "cae7d57bc067a514"
+  },
+  "app.pictures.title": {
+    "message": "썸네일 및 미리보기",
+    "origin": "machine",
+    "source": "808581bb4bd93adc"
+  },
   "app.places.approximate": {
     "message": "대략적인 위치",
     "origin": "machine",
@@ -4738,6 +4793,41 @@
     "message": "장소",
     "origin": "machine",
     "source": "eb5cfb73677d98eb"
+  },
+  "app.progress.bytes": {
+    "message": "{total} 중 {done}",
+    "origin": "machine",
+    "source": "e7a467ec56daff84"
+  },
+  "app.progress.dating": {
+    "message": "날짜를 읽는 중…",
+    "origin": "machine",
+    "source": "a981ad723cff81aa"
+  },
+  "app.progress.files": {
+    "message": "{count, plural, other {파일 {count}개}}",
+    "origin": "machine",
+    "source": "8ccb6b4ad722ec08"
+  },
+  "app.progress.importing": {
+    "message": "파일을 가져오는 중…",
+    "origin": "machine",
+    "source": "82f244e7cd21c1cf"
+  },
+  "app.progress.pairing": {
+    "message": "Live Photo를 찾는 중…",
+    "origin": "machine",
+    "source": "d8b56c770855e31f"
+  },
+  "app.progress.preparing": {
+    "message": "파일을 비교하는 중…",
+    "origin": "machine",
+    "source": "641ca9500f8959b5"
+  },
+  "app.progress.working": {
+    "message": "작업 중…",
+    "origin": "machine",
+    "source": "5474eef8d0f179c7"
   },
   "app.quarantine.action.discard": {
     "message": "폐기",

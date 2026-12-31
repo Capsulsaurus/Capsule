@@ -13,6 +13,7 @@ use crate::import::{
     SourceMetadataIndex, execute, foresee, plan, plan_by_reading,
 };
 use crate::lifecycle::Workspace;
+use crate::progress::Progress;
 
 const PASS: &[u8] = b"passphrase";
 
@@ -91,7 +92,9 @@ impl Fixture {
         let no_records = SourceMetadataIndex::empty();
         let mut planned = plan_by_reading(&scanned, ws.db(), &config, &no_records).unwrap();
         planned.look_at_held(ws).unwrap();
-        let files = foresee(&planned, &no_records).unwrap().into_iter();
+        let files = foresee(&planned, &no_records, &Progress::default())
+            .unwrap()
+            .into_iter();
         files.map(|(_, file)| file).collect()
     }
 }

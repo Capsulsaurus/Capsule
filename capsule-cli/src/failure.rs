@@ -8,6 +8,8 @@
 
 use std::fmt;
 use std::path::Path;
+use std::sync::mpsc;
+use std::time::Duration;
 
 use capsule_core::backup::BackupError;
 use capsule_library::export::edit::EditError as EditFolderError;
@@ -235,16 +237,30 @@ pub(crate) fn report(json: bool, report: &eyre::Report) -> u8 {
 /// End the log and then print `failure`, which stays the last thing on stderr when the log is shown
 /// there too.
 fn end(json: bool, failure: &Failure) -> u8 {
+    crate::output::live_over();
     let status = failure.kind.exit_status();
     run_log::end(status);
     print(json, failure);
     status
 }
 
-/// End the process at once with `failure`, for work that cannot return one.
+/// End the process at once with `failure`, for work that cannot return one. It is told if stderr takes
+/// it, which a reader that does not read keeps it from.
 pub(crate) fn exit(json: bool, failure: &Failure) -> ! {
+    const TOLD_WITHIN: Duration = Duration::from_secs(1);
     tracing::error!(error = failure.message, "the command was cut off");
-    std::process::exit(end(json, failure).into())
+    let (told, is_told) = mpsc::channel();
+    let telling = failure.clone();
+    let thread = std::thread::Builder::new().name("ending".to_owned());
+    let thread = thread.spawn(move || {
+        end(json, &telling);
+        // Nobody waits for it after the time is over.
+        let _ = told.send(());
+    });
+    if thread.is_ok() {
+        let _ = is_told.recv_timeout(TOLD_WITHIN);
+    }
+    std::process::exit(failure.kind.exit_status().into())
 }
 
 /// Print `failure` and where the log of the run is: one line of JSON, or a sentence each.

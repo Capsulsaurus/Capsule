@@ -174,6 +174,7 @@ restating the choice ("we use SHA-256") is not.
 | UI elements                                                                       | [](/design/apps/shared/ui-inventory/)          |
 | Image inspection tools                                                            | [](/design/apps/shared/inspection-tools/)      |
 | Client OS floors                                                                  | [](/design/apps/shared/client-floor/)          |
+| Client logs                                                                       | [](/design/apps/shared/client-logs/)           |
 | Brand and docs-site presentation                                                  | [](/development/visual-language/)              |
 | OS integrations                                                                   | [](/design/platform-integrations/)             |
 | Background transfer                                                               | [](/design/apps/platform/background-transfer/) |

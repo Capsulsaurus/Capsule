@@ -294,6 +294,18 @@ impl Gallery {
         Ok(gallery)
     }
 
+    /// The photos that somebody looks at: the one that is shown alone, and those of the grid.
+    pub(super) fn on_screen(&self) -> Vec<Uuid> {
+        let viewer = self.viewer.borrow();
+        let alone = viewer.as_ref().and_then(|viewer| viewer.wanted.get());
+        let grid = self.tiles.borrow();
+        alone
+            .map(|key| key.photo)
+            .into_iter()
+            .chain(grid.keys().copied())
+            .collect()
+    }
+
     /// Hold the library no longer, so that it can be closed.
     pub(super) fn let_go(&self) {
         self.reader.let_go();
@@ -1669,8 +1681,9 @@ impl Gallery {
                 return;
             }
             (Err(reason), _) => {
+                let can_be_had = matches!(reason, pictures::Unreadable::NoDecoder(_));
                 let reason = self.strings.unreadable(reason);
-                viewer.refuse(&reason);
+                viewer.refuse(&reason, can_be_had);
                 viewer.announce(&reason);
             }
         }
