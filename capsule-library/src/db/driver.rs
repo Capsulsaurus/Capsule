@@ -4,12 +4,16 @@ use std::path::Path;
 
 use capsule_core::domain::model_identity::{ModelId, TaskKind};
 use rusqlite::{Connection, params};
+use uuid::Uuid;
 
 use crate::db::album_order::AlbumRecency;
 use crate::db::migrate::{self, MigrationError};
 use crate::db::rows::{
     AlbumRow, AssetRow, AssetStackRow, AttachedHash, CachedRepresentationRow, StackMemberRow,
 };
+
+/// What the index says of the members of stacks ([`DatabaseDriver::stack_roles`]).
+pub(crate) type StackRoles = HashMap<(Uuid, Uuid), (bool, Option<bool>)>;
 
 pub struct DatabaseDriver {
     pub(in crate::db) conn: Connection,
@@ -508,6 +512,26 @@ impl DatabaseDriver {
             })
         })?;
         rows.collect()
+    }
+
+    /// Every member that the index has of a stack, by the stack and the asset: whether it is the
+    /// primary, and whether it is hidden behind another, which is `None` where it has no row
+    /// of its own. A row without two ids is left out, as if it were not there.
+    pub(crate) fn stack_roles(&self) -> Result<StackRoles, rusqlite::Error> {
+        let mut stmt = self.conn.prepare(
+            "SELECT m.stack_id, m.asset_id, m.member_role = 'primary', a.is_stack_hidden
+             FROM stack_members m JOIN asset_stacks s ON s.id = m.stack_id
+             LEFT JOIN assets a ON a.uuid = m.asset_id",
+        )?;
+        let rows = stmt.query_map([], |row| {
+            let id = |at| row.get(at).map(|id: String| Uuid::parse_str(&id).ok());
+            Ok((id(0)?, id(1)?, (row.get(2)?, row.get(3)?)))
+        })?;
+        rows.filter_map(|row| match row {
+            Ok((stack, asset, role)) => Some(Ok(((stack?, asset?), role))),
+            Err(error) => Some(Err(error)),
+        })
+        .collect()
     }
 
     /// Flag an asset as trashed and drop its location index row. The workspace's signed path
