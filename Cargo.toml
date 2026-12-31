@@ -46,6 +46,7 @@ publish = false
 # revision restate Capsule's own outbound grant, and the copyright holder keeps
 # sole control of those terms. Members inherit this with `license.workspace = true`.
 license = "AGPL-3.0-only"
+repository = "https://github.com/Capsulsaurus/Capsule"
 
 [workspace.dependencies]
 # Zeroing secrets on drop (RustCrypto; MIT or Apache-2.0, already in the lock file through every
