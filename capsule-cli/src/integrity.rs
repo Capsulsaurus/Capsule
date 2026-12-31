@@ -401,7 +401,9 @@ pub(crate) fn describe(damage: Damage) -> &'static str {
         Damage::RecordUnreadable => "one of the files with its information cannot be read",
         Damage::Misplaced => "its files are in another folder",
         Damage::FilesTwice => "its files are in several folders",
-        Damage::FilesMissing => "Capsule knows this photo, and none of its files is here",
+        Damage::FilesMissing => {
+            "Capsule knows this photo, and the photo, its information and its history are not in their place"
+        }
     }
 }
 
