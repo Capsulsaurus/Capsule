@@ -139,8 +139,8 @@ bounded and dischargeable.
 
 I5. `GPL-*`, `LGPL-*` and `AGPL-*` never enter the dependency tree. This is Capsule's choice and no store's rule. They
 are compatible with an AGPL project, but their authors gave the owner no right to ship under a store's terms. LGPL is
-refused with them to be safe, since :rule[L2] could admit it on some targets. The one exception is the Linux app's
-system libraries (:rule[L5]).
+refused with them to be safe, since :rule[L2] could admit it on some targets. The exceptions are system
+libraries of the Linux programs, which are no dependency of the tree (:rule[L5], :rule[L6]).
 
 :::
 
@@ -151,6 +151,7 @@ The exceptions are these, and no others:
 | `tzf-dist`              | `ODbL-1.0`                               | Share-alike binds the database only; embedded unmodified, no derivative database.                                                                                         |
 | `placewise-world-admin` | `CC-BY-4.0`, `OGDL-Taiwan-1.0`           | Data that asks only for attribution, given in `NOTICE`; embedded unmodified.                                                                                              |
 | GTK 4, libadwaita       | `LGPL-2.0-or-later`, `LGPL-2.1-or-later` | Shared libraries of the user's own system, with the libraries they load, in the Linux app only (:rule[L5]). Not crates: `deny.toml` holds their MIT bindings to that app. |
+| FFmpeg's `libavcodec`   | `LGPL-2.1-or-later`, or `GPL`            | A library of the user's own system that two Linux programs open at run time, if it is there (:rule[L6]). Never linked, shipped or needed.                                 |
 | Geist, Geist Mono       | `OFL-1.1`                                | Fonts the docs site and the web client serve unmodified, with their licence. It binds the fonts, not the pages. Not a crate, so `deny.toml` does not see it.              |
 
 ## Linkage
@@ -160,8 +161,8 @@ The exceptions are these, and no others:
 L1. No artifact statically links copyleft code. The CLI, the iOS static library and the wasm bundle are static.
 
 L2. LGPL is not a safe harbour on iOS, because a signed store binary cannot be relinked. An LGPL exception is off
-for app-store targets, dynamically linked elsewhere, and carries a relinking offer in `NOTICE`. :rule[L5] is the only
-one.
+for app-store targets, dynamically linked elsewhere, and carries a relinking offer in `NOTICE`. :rule[L5] and
+:rule[L6] are the only ones.
 
 L3. Native components are optional features, absent from `default`.
 
@@ -174,7 +175,23 @@ modified build. Capsule never distributes them: a package that contains them, su
 app store needs this page changed first. A packaged app carries the text of the LGPL beside `NOTICE`. The CLI, the
 server and the mobile and web clients link none of this.
 
+L6. On Linux, the CLI and `capsule-desktop` may open the `libavcodec` of the user's own system to read HEIC photos
+(:rule[design/thumbnails#B6]). They open it at run time, in a process of its own, and work without it. No build links it,
+and Capsule never distributes it: a package that contains it, such as an AppImage or a Flatpak, needs this page changed
+first. The feature that does this is `media-heic-decode`. The mobile FFI, the web client, the server and the SDK may not
+enable it, nor depend on a crate that does.
+
 :::
+
+An FFmpeg built with x264 or x265 is under the GPL, and distributions ship it so. That binds whoever distributes it. The
+AGPL and the GPL allow Capsule and it to be combined by a user, and the owner's right to other terms does not reach a
+program that needs :rule[L6], which is why no app-store build may have it.
+
+**HEVC is covered by patents**, whatever the licence of the code. Several pools and single owners ask for royalties, and
+some of them from whoever ships a decoder. Capsule ships none: the user's graphics driver or FFmpeg decodes. Fedora leaves
+HEVC out of its own packages for this reason. Whether a published binary that calls such a decoder needs a licence is for
+the owner to settle with a lawyer before one is published ([#2113](https://github.com/Capsulsaurus/Capsule/issues/2113)).
+Building Capsule for oneself does not wait for that.
 
 The app can still be offered under terms other than the AGPL. Section 6 of the LGPL asks that those terms let a user
 modify the app for their own use and reverse engineer it to debug that, which the AGPL does already. Why the app is on GTK is in
@@ -190,8 +207,8 @@ want. So the toolchain is decided before any of it is written ([](/design/thumbn
 T1 (planned #907). Video decode and transcode come from `rawshift-video`, like stills. Capsule links no demuxer,
 decoder or encoder of its own. Encoding goes through platform hardware codecs.
 
-T2. ffmpeg is in no build. Its only permitted arm is a dynamically linked LGPL base build, which :rule[L2] rules out for the
-phone apps. `deny.toml` `[bans]` refuses the ffmpeg, x264 and x265 binding crates by name, because a binding can carry
+T2. ffmpeg is in no build and is linked by none. The one use of it is a system's own copy, opened at run time for HEIC
+photos (:rule[L6]). `deny.toml` `[bans]` refuses the ffmpeg, x264 and x265 binding crates by name, because a binding can carry
 a permissive licence of its own.
 
 T3. Lifting :rule[T1] or :rule[T2] means editing this page and `deny.toml` first.
@@ -257,10 +274,11 @@ What the geocoder's attribution-only datasets are licensed under, besides the pu
 
 `mise run license-check` runs the allowlist and the exceptions offline, inside `check-rust` and CI.
 `mise run deny-check` runs advisories, bans and sources in CI, and fails the build too. The bans hold
-:rule[T2], and the part of :rule[L5] that keeps the GTK 4 and libadwaita bindings to the app. The `CLA` workflow runs `scripts/cla-check.sh` for :rule[O4], and `xtask/tests/repo_scripts.rs` tests it against each way a commit can fall
+:rule[T2], and the part of :rule[L5] that keeps the GTK 4 and libadwaita bindings to the app. `cargo xtask architecture-check` holds who may enable the feature of :rule[L6]. The `CLA` workflow runs `scripts/cla-check.sh` for :rule[O4], and `xtask/tests/repo_scripts.rs` tests it against each way a commit can fall
 short. `capsule-web/src/components/source-link.test.tsx` holds :rule[O5]. The rest of :rule[O3], :rule[W3] to :rule[W6] and :rule[L4] are held by review. `scripts/release-assets.sh` refuses
 a release archive without `LICENSE` and `NOTICE`.
 
+- :rule[L6]: only the two Linux programs may have the feature: `xtask/src/architecture/tests.rs::only_the_two_linux_programs_may_use_a_decoder_of_the_system`. That a build links no FFmpeg is held by `deny.toml`.
 - :rule[L5]: the app loads GTK 4 and libadwaita from the system: `capsule-desktop/tests/linkage.rs::the_app_loads_gtk_and_libadwaita_from_the_system`. That no package contains them is held by review, and there is no package yet.
 
 ## Gaps

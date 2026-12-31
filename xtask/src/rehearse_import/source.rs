@@ -43,7 +43,7 @@ pub(super) enum Kind {
     Undated,
     /// A JPEG that ends too early to decode.
     Damaged,
-    /// A HEIC, of which this build decodes nothing.
+    /// A HEIC whose picture is noise, which no decoder reads.
     Heic,
     /// A video.
     Video,

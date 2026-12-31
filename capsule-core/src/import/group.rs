@@ -15,8 +15,8 @@ pub const RAW_EXTS: &[&str] = &[
     "erf", "mef", "mos", "mrw", "ptx", "rwl", "x3f",
 ];
 
-/// The stills that stand for a RAW beside them, the one to be shown first. A HEIC is last, because no
-/// build of Capsule decodes one.
+/// The stills that stand for a RAW beside them, the one to be shown first. A HEIC is last, because most
+/// builds of Capsule decode none.
 pub const PRIMARY_EXTS: &[&str] = &["jpg", "jpeg", "png", "tif", "tiff", "avif", "heic", "heif"];
 
 pub const VIDEO_EXTS: &[&str] = &["mp4", "mov", "m4v", "avi", "mkv", "mts", "m2ts"];

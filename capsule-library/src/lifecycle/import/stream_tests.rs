@@ -281,7 +281,7 @@ fn a_preview_takes_memory_beside_the_frame() {
 
     let (width, height) = (3200, 2200);
     let photo = jpeg(width, height, None);
-    let frame = RawshiftDecoder.decode(&photo, "jpg").unwrap();
+    let frame = SystemDecoder.decode(&photo, "jpg").unwrap();
     let wanted = still_variants(DerivativeTier::GENERATED);
     let (made, peak) =
         crate::test_heap::peak_during(|| encode_still_derivatives(&frame, &wanted).unwrap());

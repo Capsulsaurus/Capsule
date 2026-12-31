@@ -1051,12 +1051,12 @@ impl Ports for LocalPorts {
         if self.picker.is_none() {
             return Err(NO_IMAGE_PROTOCOL.to_owned());
         }
-        super::library::previewable(&request.ext)?;
         tokio::task::spawn_blocking(move || {
+            super::library::previewable(&request.ext)?;
             let bytes = std::fs::read(&request.original)
                 .map_err(|e| format!("could not read the original: {e}"))?;
             super::library::decode_preview(
-                &capsule_core::media::RawshiftDecoder,
+                &capsule_library::decoder::SystemDecoder,
                 original_of(&request, &bytes),
                 PREVIEW_EDGE,
             )
@@ -1103,12 +1103,12 @@ impl Ports for LocalPorts {
     }
 
     async fn region_preview(&self, request: PreviewRequest) -> Result<PreviewImage, String> {
-        super::library::previewable(&request.ext)?;
         tokio::task::spawn_blocking(move || {
+            super::library::previewable(&request.ext)?;
             let bytes = std::fs::read(&request.original)
                 .map_err(|e| format!("could not read the original: {e}"))?;
             super::library::decode_preview_from(
-                &capsule_core::media::RawshiftDecoder,
+                &capsule_library::decoder::SystemDecoder,
                 None,
                 original_of(&request, &bytes),
                 REGION_PREVIEW_EDGE,

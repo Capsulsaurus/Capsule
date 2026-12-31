@@ -430,3 +430,36 @@ fn the_sandbox_oracle_may_not_depend_on_what_it_judges() {
         assert_eq!(oracle_dependencies(&metadata(judged)).len(), 1, "{judged}");
     }
 }
+
+#[test]
+fn only_the_two_linux_programs_may_use_a_decoder_of_the_system() {
+    const FEATURE: &str = "media-heic-decode";
+    let asks = |name: &str, on: &str, target: Option<&str>, features: &[&str]| {
+        system_decoder_users(&serde_json::json!({ "packages": [{
+            "name": name,
+            "features": {},
+            "dependencies": [{ "name": on, "target": target, "features": features }],
+        }] }))
+        .len()
+    };
+    let linux = Some("cfg(target_os = \"linux\")");
+    assert_eq!(asks("capsule-cli", "capsule-library", linux, &[FEATURE]), 0);
+    assert_eq!(asks("capsule-desktop", "capsule-cli", None, &[]), 0);
+    assert_eq!(asks("capsule-cli", "capsule-library", None, &[FEATURE]), 1);
+    assert_eq!(
+        asks("capsule-core-ffi", "capsule-library", linux, &[FEATURE]),
+        1
+    );
+    assert_eq!(asks("capsule-sdk", "capsule-cli", linux, &[]), 1);
+
+    let turns_on = |name: &str, feature: &str| {
+        let on = [format!("capsule-core/{FEATURE}")];
+        system_decoder_users(&serde_json::json!({ "packages": [{
+            "name": name, "features": { feature: on }, "dependencies": [],
+        }] }))
+        .len()
+    };
+    assert_eq!(turns_on("capsule-library", FEATURE), 0);
+    assert_eq!(turns_on("capsule-library", "default"), 1);
+    assert_eq!(turns_on("capsule-core-ffi", "default"), 1);
+}

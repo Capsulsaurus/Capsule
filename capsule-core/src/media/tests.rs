@@ -5438,14 +5438,15 @@ fn a_generator_is_outdated_only_when_this_build_lists_it() {
     assert_eq!(still_standing(&core), None);
 }
 
-/// AVIF alone may go to a decoder that is not Rust code, and only where the build asks for it, so it
-/// alone is kept from a stranger's file.
+/// A HEIC is read by no other decoder than the system's, and an AVIF may go to one where the build
+/// asks for it. So these two are kept from it where a stranger made the file.
 #[test]
-fn only_avif_needs_the_platforms_decoder() {
+fn only_heic_and_avif_need_the_platforms_decoder() {
     for format in ALL_STILL_FORMATS {
         assert_eq!(
             format.needs_platform_decoder(),
-            format == StillFormat::Avif && cfg!(feature = "media-avif-decode"),
+            format == StillFormat::Heic
+                || format == StillFormat::Avif && cfg!(feature = "media-avif-decode"),
             "{format}"
         );
     }

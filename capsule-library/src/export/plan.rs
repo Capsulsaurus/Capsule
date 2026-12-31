@@ -16,6 +16,7 @@ use super::archive::ENTRY_OVERHEAD;
 use super::document;
 use super::names::{self, Taken, Target};
 use super::options::{ExportOptions, NameScheme, Selection, Sidecars, Stacks};
+use crate::decoder::SystemDecoder;
 use crate::library::media_name::{NO_ENDING, original_ending};
 use crate::lifecycle::{AssetState, LifecycleError, Places, SearchScope, Workspace};
 
@@ -416,7 +417,7 @@ impl Workspace {
             let media = match format {
                 Some(format) if !clip => {
                     let still = StillFormat::from_extension(&extension(asset))
-                        .filter(|still| still.is_decodable());
+                        .filter(|still| SystemDecoder::reads(*still));
                     let reason = match still {
                         None => Some(RefusalReason::NotRenderable),
                         Some(still) if asset.is_withheld(still) => Some(RefusalReason::FromGuest),

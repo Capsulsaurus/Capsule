@@ -26,6 +26,7 @@ use super::names::{MANIFEST, SUMS, local_time};
 use super::options::Container;
 use super::place::{begin, digest, discard, move_to_free_name, starts_with, step};
 use super::plan::{Entry, Part, Plan, Refusal, RefusalReason, Renamed, Role};
+use crate::decoder::SystemDecoder;
 use crate::lifecycle::{AssetState, LifecycleError, Workspace};
 
 /// How often at most a caller hears of bytes.
@@ -664,7 +665,7 @@ impl Run<'_, '_> {
                 }
                 let format = options.kind.format(options.quality);
                 let format = format.ok_or_else(|| fault(entry, "it has no format"))?;
-                render_still(&original, &ext, format, options.size.into())
+                render_still(&SystemDecoder, &original, &ext, format, options.size.into())
                     .map_err(|error| fault(entry, error.to_string()))?
             }
         };

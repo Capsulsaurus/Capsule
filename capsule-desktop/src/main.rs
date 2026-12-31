@@ -12,6 +12,8 @@ use tracing_subscriber::EnvFilter;
 const APP_ID: &str = "com.justin13888.capsule";
 
 fn main() -> glib::ExitCode {
+    // First, because this may be the process that reads one photo and nothing else.
+    capsule_library::decoder::start();
     let default = if cfg!(debug_assertions) {
         "debug"
     } else {

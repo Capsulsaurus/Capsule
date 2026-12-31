@@ -46,10 +46,6 @@ media = [
 #   bindgen). It is the only JXL encoder gamut has. No derivative is made with it. Built from source rather than a system libjxl because no build host Capsule targets ships one reliably.
 #   libjxl and its bundled highway, brotli and skcms are BSD-3 / MIT / Apache-2.0:
 #   attribution-only.
-#
-# HEIC decode is **not** here and cannot be by policy rather than toolchain: libheif and its HEVC
-# decoder libde265 are both LGPL-3.0, which .claude/rules/dependencies.md and `deny.toml` exclude
-# outright (issue #588; design/licensing.md).
 media-linked-codecs = ["media", "dep:gamut-jxl"]
 # `media-avif-decode` offers an AVIF's AV1 codestream to the host's hardware decoder before the
 # software one (issue #588): `rawshift-image`'s `hw`, which is VAAPI on linux-gnu, dlopened at run
@@ -60,6 +56,16 @@ media-linked-codecs = ["media", "dep:gamut-jxl"]
 # decoder outside this program on a file, which `StillFormat::needs_platform_decoder` guards.
 # `capsule-cli` enables it on every target.
 media-avif-decode = ["media", "rawshift-image/hw"]
+# `media-heic-decode` reads HEIC photos through decoders of the user's own system (issue #2113):
+# the GPU's (VAAPI) and then FFmpeg's, both opened at run time and never linked. Only the two Linux
+# programs may enable it (design/licensing.md, L6). Opt-in and guarded like `media-avif-decode`.
+media-heic-decode = [
+    "media",
+    "rawshift-image/heic-decode",
+    "rawshift-image/hw",
+    "rawshift-image/libav",
+    "dep:rawshift-libav",
+]
 # `mls` links the live OpenMLS group backend (`crypto::authority::OpenMlsAuthority`)
 # pinned to the X-Wing PQ ciphersuite `MLS_256_XWING_CHACHA20POLY1305_SHA256_Ed25519`
 # (`0x004D`) via its formally-verified libcrux provider. Implied by `native` so the default
@@ -144,8 +150,8 @@ libm = "0.2.16"
 # - `arw-` / `cr2-` / `cr3-` / `crw-` / `dng-` / `nef-` / `raf-decode` — the RAW families upstream
 #                     reads the pixels of, through `RawFile::open(..).process(..)`.
 #
-# Also absent: `heic` (refused by licence policy; upstream's decoder also needs a hardware HEVC
-# decoder) and `svg`. Each is a typed `media::MediaError::UnsupportedFormat` today rather than a
+# Also absent: `heic`, which only a decoder of the user's system reads (`media-heic-decode` above),
+# and `svg`. Each is a typed `media::MediaError::UnsupportedFormat` today rather than a
 # silent gap. Absent from wasm32.
 #
 # Video codecs are absent too: `rawshift-video` below is taken for metadata, and Capsule links no
@@ -167,6 +173,9 @@ rawshift-image = { workspace = true, features = [
     "nef-decode",
     "raf-decode",
 ], optional = true }
+# Says which FFmpeg of the system would read a HEIC, for `media-heic-decode` alone; `rawshift-image`
+# has it in the tree then, and does not export this.
+rawshift-libav = { workspace = true, optional = true }
 # The identifier that pairs the files of a Live Photo (`exif::live_photo`, issue #1906). A still's is
 # in Apple's MakerNote, which `rawshift-image-metadata` reads from EXIF data (already in the tree,
 # under `rawshift-image`). A clip's is in the metadata of a MOV or MP4, which `rawshift-video` reads
