@@ -19,6 +19,7 @@
 //! ahead of the assets it names.
 
 use std::collections::{HashMap, HashSet};
+use std::path::Path;
 
 use base64::Engine as _;
 use capsule_core::crypto::hash::{Hash32, hash_bytes};
@@ -28,7 +29,7 @@ use capsule_sdk::sync::{
     ChangeKind, FeedEntry, HeldHead, SyncCursor, SyncPage, SyncState, served_head,
 };
 use jiff::{SignedDuration, Timestamp};
-use rusqlite::OptionalExtension;
+use rusqlite::{Connection, OpenFlags, OptionalExtension};
 use thiserror::Error;
 use tracing::instrument;
 use uuid::Uuid;
@@ -892,14 +893,35 @@ pub(crate) async fn unverified_at(
 
 /// Every asset the feed has listed, whether or not its entry verified.
 pub(crate) async fn listed_assets(db: &LocalDb) -> Result<Vec<Uuid>, SyncStoreError> {
-    let rows: Vec<String> = db
-        .call(|conn| {
-            conn.prepare("SELECT asset_id FROM synced_assets")?
-                .query_map([], |row| row.get(0))?
-                .collect()
-        })
-        .await?;
-    let ids = rows.iter().map(|asset| decode_id(asset));
+    decoded(db.call(|conn| listed_ids(conn)).await?)
+}
+
+/// [`listed_assets`] of the database at `path`, which is only read. Without one nothing was synced,
+/// and nothing was in one that holds no table yet. Every schema has had the table since the first, so
+/// a database with others and not with this one is damaged, or no database of ours.
+pub(crate) fn listed_at(path: &Path) -> Result<Vec<Uuid>, SyncStoreError> {
+    if matches!(path.try_exists(), Ok(false)) {
+        return Ok(Vec::new());
+    }
+    let read = || {
+        let conn = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+        let tables = "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table'";
+        if conn.query_row(tables, [], |row| row.get::<_, i64>(0))? == 0 {
+            return Ok(Vec::new());
+        }
+        listed_ids(&conn)
+    };
+    decoded(read().map_err(DbError::from)?)
+}
+
+fn listed_ids(conn: &Connection) -> rusqlite::Result<Vec<String>> {
+    conn.prepare("SELECT asset_id FROM synced_assets")?
+        .query_map([], |row| row.get(0))?
+        .collect()
+}
+
+fn decoded(ids: Vec<String>) -> Result<Vec<Uuid>, SyncStoreError> {
+    let ids = ids.iter().map(|asset| decode_id(asset));
     ids.filter_map(|id| id.map(|id| feed_asset_uuid(&id)).transpose())
         .collect()
 }

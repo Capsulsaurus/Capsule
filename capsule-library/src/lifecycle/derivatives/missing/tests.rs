@@ -334,6 +334,38 @@ fn what_a_power_cut_left_of_a_derivative_is_made_again() {
 /// A record that is there and cannot be read may be whole. Neither a run nor a first upload writes
 /// over it, and the run says so. In one that a newer version added a tier to, that entry stays byte
 /// for byte while the run makes what this version knows. The other photos get theirs.
+/// The app looks each time it opens the library, so it reads no stored picture.
+#[test]
+fn a_run_beside_others_tells_a_whole_picture_by_its_size() {
+    struct Nobody;
+    impl Interlude for Nobody {
+        fn waiting(&mut self) -> bool {
+            false
+        }
+        fn serve(&mut self, _: &mut Workspace) {}
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let (mut ws, album) = workspace(&dir.path().join("library"));
+    let id = import(&mut ws, album, dir.path(), "a.jpg", &large());
+    run(&ws);
+    let thumbnail = thumbnail_of(&ws, id, "jpg");
+    let whole = fs::read(&thumbnail).unwrap();
+    let beside = |ws: &mut Workspace| {
+        let cancel = CancellationToken::new();
+        ws.make_missing_beside(&mut Nobody, &Vec::new, &cancel, |_| ())
+            .unwrap()
+    };
+
+    fs::write(&thumbnail, &whole[..whole.len() / 2]).unwrap();
+    assert_eq!(beside(&mut ws).thumbnails, 1);
+    let size = fs::metadata(&thumbnail).unwrap().len();
+
+    // Zeros of the right size are left to the command.
+    fs::write(&thumbnail, vec![0; usize::try_from(size).unwrap()]).unwrap();
+    assert_eq!(beside(&mut ws).complete, 1);
+    assert_eq!(run(&ws).thumbnails, 1);
+}
+
 #[test]
 fn a_record_that_cannot_be_read_and_the_entry_of_a_newer_version_stay() {
     let dir = tempfile::tempdir().unwrap();

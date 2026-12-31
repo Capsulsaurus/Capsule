@@ -169,6 +169,42 @@ async fn an_unverified_entry_is_a_listed_asset() {
     assert_eq!(listed_assets(&db).await.unwrap(), [asset]);
 }
 
+/// The desktop app reads the database while a command may have it open, and creates none.
+#[tokio::test]
+async fn the_listed_assets_are_read_from_the_file_alone() {
+    let (file, db) = temp_db().await;
+    let asset = Uuid::now_v7();
+    let entries = vec![entry(b"album", asset.as_bytes(), 1, ChangeKind::Created)];
+    land_page(&db, &page(entries, 0x11)).await.unwrap();
+    assert_eq!(listed_at(&file.path()).unwrap(), [asset]);
+
+    let folder = tempfile::tempdir().unwrap();
+    let absent = folder.path().join("capsule.sqlite");
+    assert!(listed_at(&absent).unwrap().is_empty() && !absent.exists());
+    std::fs::write(&absent, "no database").unwrap();
+    assert!(listed_at(&absent).is_err());
+}
+
+/// The app opens a database that an older version left, and does not bring it up to date.
+#[test]
+fn the_listed_assets_of_an_older_database_are_read_and_a_lost_table_is_an_error() {
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().join("capsule.sqlite");
+    let older = Connection::open(&path).unwrap();
+    older.execute("PRAGMA user_version = 0", []).unwrap();
+    assert!(listed_at(&path).unwrap().is_empty(), "no table yet");
+    let other = "CREATE TABLE sync_cursor (id INTEGER)";
+    older.execute(other, []).unwrap();
+    assert!(listed_at(&path).is_err());
+
+    let asset = Uuid::now_v7();
+    let table = "CREATE TABLE synced_assets (asset_id TEXT PRIMARY KEY NOT NULL)";
+    older.execute(table, []).unwrap();
+    let row = "INSERT INTO synced_assets VALUES (?1)";
+    older.execute(row, [encode_id(asset.as_bytes())]).unwrap();
+    assert_eq!(listed_at(&path).unwrap(), [asset]);
+}
+
 /// A reset for a new sync epoch drops the cursor and the floor and keeps every row (#697).
 #[tokio::test]
 async fn a_reset_for_a_new_epoch_drops_the_floor_and_keeps_the_rows() {

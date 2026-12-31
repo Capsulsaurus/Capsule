@@ -116,7 +116,7 @@ mod reset;
 pub mod restore;
 mod run_log;
 pub mod search;
-mod sent;
+pub mod sent;
 mod server_keys;
 mod server_wait;
 pub mod session;

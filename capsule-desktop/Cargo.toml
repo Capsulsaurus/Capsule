@@ -80,6 +80,9 @@ gtk4 = { version = "0.11.5", features = ["v4_14"], optional = true }
 libadwaita = { version = "0.9.2", features = ["v1_5"], optional = true }
 
 [dev-dependencies]
+# The CLI's database, as a sync leaves it (`tests/previews.rs`).
+base64 = { workspace = true }
+rusqlite = { workspace = true }
 # The key store in memory: no test asks that of the computer.
 capsule-app = { path = "../capsule-app", features = ["test-support"] }
 # What `capsule library remember` does, with that key store.

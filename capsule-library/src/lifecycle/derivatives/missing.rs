@@ -226,6 +226,9 @@ fn make_missing<W: Borrow<Workspace>>(
     let mut report = MissingDerivatives::default();
     let mut jobs = Vec::new();
     let ids = ws.borrow().asset_ids();
+    // A run beside somebody at the screen begins each time the library is opened, and reading all
+    // pictures would keep the disk busy for minutes. One that was asked for looks properly.
+    let by_size = first.is_some();
     for (at, ids_now) in ids.chunks(LOOKED_AT_ONCE).enumerate() {
         between(&mut ws);
         if cancel.is_cancelled() {
@@ -233,7 +236,7 @@ fn make_missing<W: Borrow<Workspace>>(
             return Ok(report);
         }
         for asset_id in ids_now {
-            jobs.extend(ws.borrow().missing_job(asset_id, &mut report));
+            jobs.extend(ws.borrow().missing_job(asset_id, by_size, &mut report));
         }
     }
     on_event(MissingEvent::Found(jobs.len()));
@@ -296,7 +299,8 @@ impl Workspace {
 
     /// [`make_missing_derivatives`](Self::make_missing_derivatives), letting `interlude` use the
     /// library between two photos and while one is waited for. It takes half of the cores, and the
-    /// photos that `first` names come before the others: it is asked again every few photos.
+    /// photos that `first` names come before the others: it is asked again every few photos. A
+    /// stored picture counts as whole when it has the size that was signed, and is not read.
     ///
     /// # Errors
     ///
@@ -332,16 +336,25 @@ impl Workspace {
     }
 
     /// What the photo lacks that this device can make. One that there is nothing to do for is counted
-    /// in `report`.
-    fn missing_job(&self, asset_id: &Uuid, report: &mut MissingDerivatives) -> Option<Job> {
+    /// in `report`. `by_size` tells a whole picture by its size alone.
+    fn missing_job(
+        &self,
+        asset_id: &Uuid,
+        by_size: bool,
+        report: &mut MissingDerivatives,
+    ) -> Option<Job> {
         // It may have gone since the photos were listed.
         let asset = self.assets.get(asset_id)?;
         if asset_is_deleted(asset) {
             return None;
         }
-        let lacks = self
-            .derivative_record(asset)
-            .map(|record| self.lacks(asset, &record));
+        let lacks = self.derivative_record(asset).map(|record| {
+            if by_size {
+                self.lacks_beside(asset, &record, self.sized_ones(asset, &record.manifests()))
+            } else {
+                self.lacks(asset, &record)
+            }
+        });
         if lacks
             .as_ref()
             .is_ok_and(|lacks| lacks.wanted.is_empty() && !lacks.withheld)
@@ -455,8 +468,17 @@ impl Workspace {
     /// chain. A second manifest after the old one would send the picture twice, or link to one that
     /// is not sent. Once others may have the chain, it goes on.
     fn lacks(&self, asset: &AssetState, record: &DerivativeRecord) -> Lacks {
+        self.lacks_beside(asset, record, self.whole_ones(asset, &record.manifests()))
+    }
+
+    /// [`lacks`](Self::lacks), where the pictures of `whole` are the whole ones.
+    fn lacks_beside(
+        &self,
+        asset: &AssetState,
+        record: &DerivativeRecord,
+        mut whole: Vec<DerivativeManifest>,
+    ) -> Lacks {
         let manifests = &record.manifests();
-        let mut whole = self.whole_ones(asset, manifests);
         let mut anew: Vec<DerivativeRole> = Vec::new();
         for DerivativeManifest { core, .. } in manifests {
             let is_whole = whole
@@ -544,9 +566,7 @@ impl Workspace {
         let whole = if content {
             self.whole_ones(asset, &manifests)
         } else {
-            let mut sized = manifests.clone();
-            sized.retain(|manifest| self.has_signed_size(asset, manifest));
-            sized
+            self.sized_ones(asset, &manifests)
         };
         let can_be_drawn = StillFormat::detect(&[], &asset.ext).is_some_and(|format| {
             SystemDecoder::reads(format)
@@ -569,6 +589,20 @@ impl Workspace {
             .filter(|(_, was_made)| *was_made || can_be_drawn)
             .collect();
         Ok((gaps, withheld))
+    }
+
+    /// Those of `manifests` whose picture is here with the size that was signed. No picture is read,
+    /// so one of zeros passes.
+    fn sized_ones(
+        &self,
+        asset: &AssetState,
+        manifests: &[DerivativeManifest],
+    ) -> Vec<DerivativeManifest> {
+        let sized = manifests.iter();
+        sized
+            .filter(|manifest| self.has_signed_size(asset, manifest))
+            .cloned()
+            .collect()
     }
 
     /// Whether the picture of `manifest` is here with the size that was signed, or the original
