@@ -182,6 +182,9 @@ pub enum StreamedState {
     /// Not imported, because the library held its bytes, or this run already imported a file with the
     /// same ones.
     Duplicate,
+    /// Not imported, because the library has its bytes in the trash. The file stays where it is, in
+    /// any mode.
+    DuplicateInTrash,
     /// The library had lost its original, and a copy of this file is in its place now.
     OriginalPutBack,
     /// The library has lost its original, and this file is not in its place.
@@ -559,6 +562,8 @@ where
     let ends = report.outcomes.iter().filter_map(|outcome| {
         let end = match &outcome.state {
             StreamedState::Damaged(DamagedFile::Itself(_)) => RunEnd::Damaged,
+            // The trash holds no copy to rely on, so the file itself is named.
+            StreamedState::DuplicateInTrash => return None,
             _ => RunEnd::In(outcome.asset_id?),
         };
         Some((outcome.source_path.as_path(), end))
@@ -587,6 +592,9 @@ fn settled((source_path, outcome): (PathBuf, ImportOutcome)) -> StreamedOutcome 
         ImportOutcome::CorruptUnreadable(reason) => (None, StreamedState::ImportFailed(reason)),
         ImportOutcome::Empty(why) => (None, StreamedState::Empty(why)),
         ImportOutcome::Damaged(why) => (None, StreamedState::Damaged(why)),
+        ImportOutcome::DuplicateInTrash { asset_id } => {
+            (Some(asset_id), StreamedState::DuplicateInTrash)
+        }
         ImportOutcome::OriginalPutBack { asset_id } => {
             (Some(asset_id), StreamedState::OriginalPutBack)
         }

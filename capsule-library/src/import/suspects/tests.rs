@@ -9,7 +9,9 @@ use crate::import::planner::{ImportConfig, plan, plan_by_reading};
 use crate::import::record::KnownSources;
 use crate::import::scanner::scan;
 use crate::import::steady::faults;
-use crate::import::{CancellationToken, ImportExecutionSummary, ImportRecords, execute};
+use crate::import::{
+    CancellationToken, ImportExecutionSummary, ImportOutcome, ImportRecords, execute,
+};
 use crate::lifecycle::{fast_workspace, jpeg};
 
 fn boxed(kind: &[u8; 4], content: &[u8]) -> Vec<u8> {
@@ -526,6 +528,50 @@ fn a_whole_file_at_the_source_is_named_and_not_its_photo_in_the_trash() {
         let named = Some(CopyOf::File(good.clone()));
         assert_eq!(told[name].copy_of, named, "{name}");
         assert_eq!(done.damaged[&src.path().join(name)].copy_of, named);
+    }
+}
+
+/// A damaged file that was taken as it is, and whose photo is in the trash now. It is told as that, by
+/// the plan and by every mode, and no mode takes the file.
+#[test]
+fn a_damaged_file_whose_photo_is_in_the_trash_is_told_as_that() {
+    let (lib, src) = (TempDir::new().unwrap(), TempDir::new().unwrap());
+    let mut workspace = fast_workspace(lib.path());
+    let cut = src.path().join("cut.mp4");
+    fs::write(&cut, &video()[..9_000]).unwrap();
+    let all = ImportConfig {
+        include_damaged: true,
+        ..ImportConfig::default()
+    };
+    assert_eq!(run(src.path(), &mut workspace, &all).imported_count(), 1);
+    let asset = workspace.asset_ids()[0];
+    workspace.soft_delete(&asset, 30).unwrap();
+
+    let in_trash = |it: &ImportOutcome| matches!(it, ImportOutcome::DuplicateInTrash { asset_id } if *asset_id == asset);
+    let scan = scan(&[src.path().to_path_buf()]).unwrap();
+    let source = SourceMetadataIndex::empty();
+    let mut plan =
+        plan_by_reading(&scan, workspace.db(), &ImportConfig::default(), &source).unwrap();
+    plan.look_at_held(&workspace).unwrap();
+    assert!(plan.unfit.is_empty(), "it is held");
+    assert!(plan.lost.get(&cut).is_some_and(in_trash), "{:?}", plan.lost);
+
+    for mode in [ImportMode::Copy, ImportMode::Move, ImportMode::Relocate] {
+        for include_damaged in [false, true] {
+            let config = ImportConfig {
+                import_mode: mode,
+                include_damaged,
+                ..ImportConfig::default()
+            };
+            let done = run(src.path(), &mut workspace, &config);
+            let [(path, told)] = &done.outcomes[..] else {
+                panic!("{:?}", done.outcomes);
+            };
+            assert!(path == &cut && in_trash(told), "{mode:?}: {told:?}");
+            assert_eq!(done.held_sources(), [], "nothing for a Move to release");
+            assert_eq!(fs::read(&cut).unwrap(), &video()[..9_000]);
+            assert!(workspace.is_trashed(&asset));
+        }
     }
 }
 

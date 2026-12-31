@@ -1722,6 +1722,41 @@ fn a_streamed_run_tells_a_released_original_from_a_lost_one() {
     assert_eq!(fs::read(original).unwrap(), b"imported here");
 }
 
+/// Issue #2145, for a run that uploads and deletes its sources: the copy in the trash goes with the
+/// trash, on the server too, so the source stays although the server holds it.
+#[test]
+fn a_streamed_move_keeps_a_source_whose_copy_is_in_the_trash() {
+    let (src, lib_dir) = (TempDir::new().unwrap(), TempDir::new().unwrap());
+    let mut ws = signed_workspace(lib_dir.path());
+    let photo = src.path().join("a.jpg");
+    fs::write(&photo, b"thrown away").unwrap();
+    crate::import::executor::tests::import_all(&mut ws, src.path());
+    let asset = ws.asset_ids()[0];
+    ws.soft_delete(&asset, 30).unwrap();
+    let config = ImportConfig {
+        import_mode: ImportMode::Move,
+        ..ImportConfig::default()
+    };
+    let scanned = scan(&[src.path().to_path_buf()]).unwrap();
+    let plan = plan(&scanned, ws.db(), &config).unwrap();
+    let options = StreamingOptions {
+        config: &config,
+        source: &SourceMetadataIndex::empty(),
+        uploader: &OkUploader,
+        verifier: &MockVerifier {
+            durable: true,
+            receipt: true,
+        },
+        headroom_margin: 0,
+        cancel: &CancellationToken::new(),
+    };
+    let report = execute_streaming(&plan, &mut ws, options, noop_event).unwrap();
+    assert_eq!(report.outcomes[0].state, StreamedState::DuplicateInTrash);
+    assert_eq!(report.outcomes[0].asset_id, Some(asset));
+    assert!(photo.exists());
+    assert!(ws.is_trashed(&asset));
+}
+
 /// Nothing is left of the photo, and the one that takes its place is only on the server. The row of
 /// the lost one goes all the same, or the check would miss it for good.
 #[test]

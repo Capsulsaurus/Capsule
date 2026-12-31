@@ -4989,7 +4989,8 @@ pub struct MoveReleaseOutcome {
     /// Whether the source was deleted.
     pub released: bool,
     /// Why it was kept, for a kept source only: `not_durable`, `receipt_missing`,
-    /// `verify_unavailable`, `receipt_unavailable`, `read_back_mismatch` or `unknown_asset`.
+    /// `verify_unavailable`, `receipt_unavailable`, `read_back_mismatch`, `in_trash` or
+    /// `unknown_asset`.
     pub kept_because: Option<&'static str>,
 }
 
