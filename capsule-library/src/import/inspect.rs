@@ -462,7 +462,10 @@ fn try_one(
             Err(error @ MediaError::UnsupportedFormat { .. }) => {
                 Decoded::NoDecoder(error.to_string())
             }
-            Err(error) => Decoded::Failed(error.to_string()),
+            Err(error) => {
+                tracing::warn!(path = %path.display(), %error, "inspect: a picture did not decode");
+                Decoded::Failed(error.in_plain_words())
+            }
         };
         let mut judgement = judge(path, &seen, passed, &mut Cursor::new(&held))?;
         let is_decoded = matches!(decoded, Decoded::Picture(..));

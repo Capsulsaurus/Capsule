@@ -179,7 +179,10 @@ fn decoding_finds_what_the_start_does_not_show_and_writes_nothing() {
     assert_eq!(of("whole.png"), Some(whole.clone()));
     assert_eq!(of("deep/whole.jpg"), Some(whole));
     let cut = of("cut.jpg").unwrap();
-    assert!(matches!(cut.decoded, Decoded::Failed(_)), "{cut:?}");
+    let Decoded::Failed(why) = &cut.decoded else {
+        panic!("{cut:?}");
+    };
+    assert!(why.starts_with("the picture could not be read"), "{why}");
     assert!(matches!(cut.judgement, Judgement::Damaged(_)), "{cut:?}");
     assert_eq!(of("raw.orf").unwrap().decoded, Decoded::NotTried);
     assert_eq!(of("notes.txt"), None);
