@@ -275,3 +275,20 @@ fn a_print_is_counted_and_a_name_that_ends_in_one_is_not() {
     );
     assert_eq!(prints("my_print!(\"a\"); say(\"b\"); // println of it"), 0);
 }
+
+#[test]
+fn the_end_of_the_process_waits_for_no_thread_that_is_held_up() {
+    let cleared = std::cell::Cell::new(0);
+    let clear = || cleared.set(cleared.get() + 1);
+    let live = Mutex::new(Some("| Checking".to_owned()));
+    let held = live.lock().unwrap();
+    take_away(&live, Duration::ZERO, clear);
+    assert_eq!(cleared.get(), 0);
+    drop(held);
+
+    take_away(&live, Duration::ZERO, clear);
+    assert_eq!((cleared.get(), &*live.lock().unwrap()), (1, &None));
+    // There is none any more.
+    take_away(&live, Duration::ZERO, clear);
+    assert_eq!(cleared.get(), 1);
+}

@@ -119,3 +119,23 @@ fn a_person_reads_every_file_that_stays_out_and_the_totals() {
          The dry run read the source by itself, and the import reads it again.\n"
     );
 }
+
+#[test]
+fn a_lost_original_is_named_where_it_is_counted() {
+    let counts = PlanCounts {
+        to_import: 0,
+        duplicates: 0,
+        errors: 1,
+        total_size: 0,
+        lost_before: 0,
+    };
+    let lost = ImportOutcome::OriginalLost {
+        asset_id: uuid::Uuid::from_u128(7),
+        why: "it is another file".to_owned(),
+        needs_repair: false,
+    };
+    let forecast = vec![("/s/last.jpg".into(), FileForecast::Skip(lost))];
+    let said = DryRunReport::new(1, 1, &counts, forecast).summary();
+    let named = "1 cannot be read or imported\n      /s/last.jpg";
+    assert!(said.join("\n").contains(named), "{said:#?}");
+}
