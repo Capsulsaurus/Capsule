@@ -57335,6 +57335,88 @@
         }
       }
     },
+    "app.import_folders.count.left_damaged": {
+      "localizations": {
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ملفات تالفة، وما يخصّها. تبقى في مكانها: %@"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Beschädigte Dateien, und was zu ihnen gehört. Sie bleiben, wo sie sind: %@"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Damaged files, and what belongs to them. They stay where they are: %@"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Archivos dañados y lo que les pertenece. Se quedan donde están: %@"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Fichiers endommagés, et ce qui les accompagne. Ils restent à leur place : %@"
+          }
+        },
+        "hi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "क्षतिग्रस्त फ़ाइलें और उनसे जुड़ी फ़ाइलें। वे अपनी जगह पर रहती हैं: %@"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "File danneggiati e ciò che appartiene loro. Restano dove sono: %@"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "破損したファイルと、それに付属するファイル。元の場所に残ります: %@"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "손상된 파일과 그에 딸린 파일. 원래 위치에 그대로 둡니다: %@"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Arquivos danificados e o que pertence a eles. Ficam onde estão: %@"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Повреждённые файлы и то, что к ним относится. Они остаются на месте: %@"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "损坏的文件及其附属文件，保留在原处：%@"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "損壞的檔案及其附屬檔案，保留在原處：%@"
+          }
+        }
+      }
+    },
     "app.import_folders.count.links": {
       "localizations": {
         "ar": {

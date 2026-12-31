@@ -9,12 +9,14 @@ use std::fs::{self, File};
 use std::io::{self, ErrorKind, Read as _, Write as _};
 use std::path::{Path, PathBuf};
 
-use capsule_core::crypto::hash::{Hash32, Sha256Hasher, hash_bytes};
+use capsule_core::crypto::hash::{Hash32, hash_bytes};
+use capsule_core::media::whole::{Damage, Passing};
 use uuid::Uuid;
 
 use crate::import::archive::{FileTimes, SourceFile, SourceStat};
 use crate::import::empty::ZeroWatch;
 use crate::import::relocate::{InPlace, LeftInPlace, Volume};
+use crate::import::suspects::{Looked, judged};
 use crate::library::available_bytes;
 use crate::library::volume::faults;
 
@@ -50,6 +52,10 @@ pub(crate) struct StagedSource {
     pub(crate) hash: Hash32,
     /// Whether it has bytes and each of them is zero.
     pub(crate) only_zeros: bool,
+    /// What proves that it is damaged.
+    pub(crate) damage: Option<Damage>,
+    /// What the read told, for the end of the run. `None` for one that was in memory.
+    pub(crate) looked: Option<Looked>,
     /// The file as it was when it was opened.
     pub(crate) stat: SourceStat,
     pub(crate) times: FileTimes,
@@ -138,8 +144,7 @@ impl Staging {
         } else {
             Err(io::Error::other("no copy was asked for"))
         };
-        let mut hasher = Sha256Hasher::new();
-        let mut zeros = ZeroWatch::new();
+        let mut passing = Passing::new(stat.len);
         let mut buffer = vec![0; BUFFER];
         let mut len = 0;
         loop {
@@ -154,17 +159,40 @@ impl Staging {
                 Err(error) => return Err(error.into()),
             };
             len += read as u64;
-            hasher.update(&buffer[..read]);
-            zeros.see(&buffer[..read]);
+            passing.see(&buffer[..read]);
             if let Ok((_, out)) = &mut copy
                 && let Err(error) = out.write_all(&buffer[..read])
             {
                 copy = Err(error);
             }
         }
+        if len != stat.len {
+            tracing::warn!(path = %src.display(), "import: the file changed while it was read; refusing");
+            return Err(ReadError::Changed);
+        }
+        // To judge a file may take another look at it.
+        if over(len) {
+            return Ok(None);
+        }
+        let passed = passing.end();
+        // In the copy, if there is one, because the source may be on a slow disk. That a copy does not
+        // read says nothing of the source.
+        let in_copy = copy.as_ref().ok().and_then(|(copy, _)| {
+            let looked = File::open(copy.path())
+                .and_then(|mut copy| judged(src, &passed, stat.len, &mut copy));
+            looked
+                .inspect_err(|error| {
+                    tracing::warn!(path = %src.display(), %error, "import: a staged copy does not read; its source is judged");
+                })
+                .ok()
+        });
+        let looked = match in_copy {
+            Some(looked) => looked,
+            None => judged(src, &passed, stat.len, &mut file)?,
+        };
         // Where the source cannot be looked at any more, what was read of it is whole all the same.
         let changed = SourceStat::of(src).is_ok_and(|now| now != stat);
-        if changed || len != stat.len {
+        if changed {
             tracing::warn!(path = %src.display(), "import: the file changed while it was read; refusing");
             return Err(ReadError::Changed);
         }
@@ -178,8 +206,10 @@ impl Staging {
             "import: source read"
         );
         Ok(Some(StagedSource {
-            hash: hasher.finalize(),
-            only_zeros: zeros.only_zeros(),
+            hash: looked.hash,
+            only_zeros: looked.only_zeros,
+            damage: looked.damage(),
+            looked: Some(looked),
             stat,
             times,
             copy: copy.map(|(copy, _)| Kept::Copy(copy)),
@@ -223,6 +253,8 @@ impl Staging {
         Ok(StagedSource {
             hash: hash_bytes(bytes),
             only_zeros: zeros.only_zeros(),
+            damage: None,
+            looked: None,
             stat: SourceStat {
                 len,
                 modified: None,

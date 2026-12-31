@@ -678,6 +678,7 @@
   "app.import_folders.count.failed": "無法讀取或匯入：{count}",
   "app.import_folders.count.import_time": "沒有日期，已使用匯入時間：{count}",
   "app.import_folders.count.imported": "已匯入：{count}",
+  "app.import_folders.count.left_damaged": "損壞的檔案及其附屬檔案，保留在原處：{count}",
   "app.import_folders.count.links": "指向檔案夾的連結（未跟隨）：{count}",
   "app.import_folders.count.lost_before": "圖庫遺失後以新照片匯入、不帶原本的相簿、編輯和評分的照片：{count}",
   "app.import_folders.count.no_preview": "Capsule 尚無法顯示的格式：{count}",

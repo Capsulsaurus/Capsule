@@ -3394,6 +3394,11 @@
     "origin": "machine",
     "source": "bc8da4f707489ba4"
   },
+  "app.import_folders.count.left_damaged": {
+    "message": "损坏的文件及其附属文件，保留在原处：{count}",
+    "origin": "machine",
+    "source": "978e374e1df7ed62"
+  },
   "app.import_folders.count.links": {
     "message": "指向文件夹的链接（未跟随）：{count}",
     "origin": "machine",

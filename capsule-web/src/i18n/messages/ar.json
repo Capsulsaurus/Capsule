@@ -678,6 +678,7 @@
   "app.import_folders.count.failed": "تعذّرت قراءتها أو استيرادها: {count}",
   "app.import_folders.count.import_time": "بلا تاريخ، لذا أخذت وقت الاستيراد: {count}",
   "app.import_folders.count.imported": "المستوردة: {count}",
+  "app.import_folders.count.left_damaged": "ملفات تالفة، وما يخصّها. تبقى في مكانها: {count}",
   "app.import_folders.count.links": "روابط إلى مجلدات لم تُتبع: {count}",
   "app.import_folders.count.lost_before": "صور فقدتها المكتبة وتُستورد كصور جديدة، دون ألبومها وتعديلاتها وتقييمها السابق: {count}",
   "app.import_folders.count.no_preview": "بتنسيق لا يستطيع Capsule عرضه بعد: {count}",

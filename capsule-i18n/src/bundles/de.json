@@ -678,6 +678,7 @@
   "app.import_folders.count.failed": "Nicht lesbar oder nicht importierbar: {count}",
   "app.import_folders.count.import_time": "Ohne Datum, haben daher die Zeit des Imports: {count}",
   "app.import_folders.count.imported": "Importiert: {count}",
+  "app.import_folders.count.left_damaged": "Beschädigte Dateien, und was zu ihnen gehört. Sie bleiben, wo sie sind: {count}",
   "app.import_folders.count.links": "Verknüpfungen zu Ordnern, nicht verfolgt: {count}",
   "app.import_folders.count.lost_before": "Fotos, die der Bibliothek verloren gingen und als neue hereinkommen, ohne ihr früheres Album, ihre Bearbeitungen und ihre Bewertung: {count}",
   "app.import_folders.count.no_preview": "In einem Format, das Capsule noch nicht anzeigen kann: {count}",

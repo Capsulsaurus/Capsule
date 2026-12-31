@@ -261,6 +261,11 @@ fn a_file_written_twice_is_damaged_and_gives_the_hash_of_the_first() {
     }
 }
 
+#[test]
+fn bytes_of_no_known_format_are_not_written_twice() {
+    assert_eq!(judged(&[7; 9000], "mp4"), Judgement::Sound);
+}
+
 /// A second copy that differs, or is not whole, is none.
 #[test]
 fn a_picture_followed_by_most_of_itself_is_noted() {
@@ -514,4 +519,20 @@ fn a_small_file_cannot_ask_for_much_work() {
     let below: Vec<Field> = vec![(0x014A, 4, 1 << 20, 8); 400];
     let _ = judged(&tiff(&[&below], &vec![1; 4 << 20]), "dng");
     assert!(since.elapsed().as_secs() < 20, "{:?}", since.elapsed());
+}
+
+/// An import record holds a damage as its text, and a later run has to know it again.
+#[test]
+fn the_text_of_each_damage_is_known_again() {
+    for damage in [
+        Damage::CutShort { missing: None },
+        Damage::CutShort { missing: Some(7) },
+        Damage::Unfinished,
+        Damage::NoIndex,
+        Damage::BlankStart,
+        Damage::WrittenTwice { half: 7 },
+    ] {
+        assert!(Damage::is_told_by(&damage.to_string()), "{damage}");
+    }
+    assert!(!Damage::is_told_by("it is not a plain file"));
 }

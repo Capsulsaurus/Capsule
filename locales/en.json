@@ -2687,6 +2687,10 @@
     "message": "Imported: {count}",
     "context": "Line of the report of an import. {count} is a number of files."
   },
+  "app.import_folders.count.left_damaged": {
+    "message": "Damaged files, and what belongs to them. They stay where they are: {count}",
+    "context": "Line of the report of a check or an import. {count} is a number of photos and videos that are damaged, for example cut short, and of the metadata files that belong to them. They are not imported."
+  },
   "app.import_folders.count.links": {
     "message": "Links to folders, not followed: {count}",
     "context": "Line of the report of a check or an import. A symbolic link to a folder is not opened. {count} is a number of links."

@@ -93,7 +93,7 @@ fn refused_until_it_is_back(lost: &str) {
     let library = home.join("library");
     let photos = home.join("photos");
     std::fs::create_dir(&photos).expect("create the source folder");
-    std::fs::write(photos.join("photo.jpg"), b"\xFF\xD8\xFF").expect("write a photo");
+    std::fs::write(photos.join("photo.jpg"), b"\xFF\xD8\xFF\xD9").expect("write a photo");
     let mut ws = Workspace::create_with_params(&library, PASSPHRASE.as_bytes(), FAST_KDF)
         .expect("create the library");
     ws.create_album("Trip").expect("create an album");

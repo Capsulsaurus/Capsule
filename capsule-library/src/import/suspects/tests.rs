@@ -1,14 +1,15 @@
 use std::fs;
 
+use capsule_core::domain::ImportMode;
 use tempfile::TempDir;
 
 use super::*;
 use crate::import::enrichment::SourceMetadataIndex;
-use crate::import::planner::{ImportConfig, plan_by_reading};
+use crate::import::planner::{ImportConfig, plan, plan_by_reading};
 use crate::import::record::KnownSources;
 use crate::import::scanner::scan;
 use crate::import::steady::faults;
-use crate::import::{CancellationToken, execute};
+use crate::import::{CancellationToken, ImportExecutionSummary, ImportRecords, execute};
 use crate::lifecycle::{fast_workspace, jpeg};
 
 fn boxed(kind: &[u8; 4], content: &[u8]) -> Vec<u8> {
@@ -224,4 +225,231 @@ fn a_photo_without_its_original_is_no_whole_copy() {
     let original = workspace.original_path(&id.parse().unwrap()).unwrap();
     fs::remove_file(original).unwrap();
     assert_eq!(suspects(bad.path(), &workspace)["b.mp4"].copy_of, None);
+}
+
+/// A damaged file that the library has is a duplicate. The plan still knows that it is damaged, for the
+/// case that the library lost it and it is imported again.
+#[test]
+fn a_damaged_file_that_the_library_has_keeps_its_verdict() {
+    let (lib, src) = (TempDir::new().unwrap(), TempDir::new().unwrap());
+    let mut workspace = fast_workspace(lib.path());
+    let cut = src.path().join("cut.mp4");
+    fs::write(&cut, &video()[..9_000]).unwrap();
+    let all = ImportConfig {
+        include_damaged: true,
+        ..ImportConfig::default()
+    };
+    assert_eq!(run(src.path(), &mut workspace, &all).imported_count(), 1);
+    let scan = scan(&[src.path().to_path_buf()]).unwrap();
+    let source = SourceMetadataIndex::empty();
+    let config = ImportConfig::default();
+    let plan = plan_by_reading(&scan, workspace.db(), &config, &source).unwrap();
+    assert!(plan.unfit.is_empty(), "it is held");
+    assert!(matches!(
+        plan.suspects[&cut].judgement,
+        Judgement::Damaged(_)
+    ));
+}
+
+/// What an import with `config` does with the files in `src`.
+fn run(src: &Path, workspace: &mut Workspace, config: &ImportConfig) -> ImportExecutionSummary {
+    let album = workspace.default_album_id();
+    if !workspace.has_album(&album) {
+        workspace.create_album_with_id(album, "Imports").unwrap();
+    }
+    let scan = scan(&[src.to_path_buf()]).unwrap();
+    let plan = plan(&scan, workspace.db(), config).unwrap();
+    execute(
+        &plan,
+        workspace,
+        config,
+        |_| {},
+        &CancellationToken::default(),
+    )
+    .unwrap()
+}
+
+fn asset(workspace: &Workspace) -> Option<CopyOf> {
+    let [id] = workspace.asset_ids()[..] else {
+        panic!("one asset, not {:?}", workspace.asset_ids());
+    };
+    Some(CopyOf::Asset(id.to_string()))
+}
+
+/// The owner's first case as two imports. The damaged file stays, is no duplicate and no photo, and
+/// comes in only when that is asked for. Then it is held like any other.
+#[test]
+fn an_import_leaves_a_file_written_twice_until_it_is_told_to_take_it() {
+    for (name, whole) in [("a.jpg", jpeg(320, 240, None)), ("a.mp4", video())] {
+        let (lib, src) = (TempDir::new().unwrap(), TempDir::new().unwrap());
+        let mut workspace = fast_workspace(lib.path());
+        let config = ImportConfig::default();
+        fs::write(src.path().join(name), &whole).unwrap();
+        assert_eq!(run(src.path(), &mut workspace, &config).imported_count(), 1);
+        let twice = src.path().join(format!("twice-{name}"));
+        fs::write(&twice, [&whole[..], &whole].concat()).unwrap();
+
+        // Also where files that an earlier run took are not read again.
+        for _ in 0..2 {
+            let records = ImportRecords::of(lib.path());
+            let known = records.known_sources().unwrap();
+            let config = ImportConfig {
+                known,
+                ..ImportConfig::default()
+            };
+            let done = run(src.path(), &mut workspace, &config);
+            let counts = (done.damaged_count(), done.duplicate_count());
+            assert_eq!((counts, done.error_count()), ((1, 1), 0), "{name}");
+            assert_eq!(done.damaged[&twice].copy_of, asset(&workspace));
+        }
+        assert!(twice.exists());
+
+        let known = ImportRecords::of(lib.path()).known_sources().unwrap();
+        let all = ImportConfig {
+            include_damaged: true,
+            known,
+            ..ImportConfig::default()
+        };
+        let done = run(src.path(), &mut workspace, &all);
+        assert_eq!((done.imported_count(), done.damaged_count()), (1, 0));
+        let done = run(src.path(), &mut workspace, &config);
+        assert_eq!((done.duplicate_count(), done.damaged_count()), (2, 0));
+    }
+}
+
+/// The owner's second case as one import, in either order and however the sources are handled.
+#[test]
+fn an_import_takes_the_whole_copy_and_leaves_the_one_cut_short() {
+    let modes = [ImportMode::Copy, ImportMode::Move, ImportMode::Relocate];
+    for (ext, whole) in [("jpg", jpeg(640, 480, None)), ("mp4", video())] {
+        for (good, cut) in [("a", "b"), ("b", "a")] {
+            for import_mode in modes {
+                let dir = TempDir::new().unwrap();
+                let src = dir.path().join("source");
+                fs::create_dir(&src).unwrap();
+                let at = |stem: &str| src.join(format!("{stem}.{ext}"));
+                fs::write(at(good), &whole).unwrap();
+                fs::write(at(cut), &whole[..whole.len() * 2 / 3]).unwrap();
+                let mut workspace = fast_workspace(&dir.path().join("library"));
+                let config = ImportConfig {
+                    import_mode,
+                    ..ImportConfig::default()
+                };
+                let done = run(&src, &mut workspace, &config);
+                assert_eq!((done.imported_count(), done.damaged_count()), (1, 1));
+                let named = &done.damaged[&at(cut)];
+                assert_eq!(named.copy_of, asset(&workspace), "{ext} {import_mode:?}");
+                let left = fs::read(at(cut)).unwrap();
+                assert_eq!(left, whole[..whole.len() * 2 / 3]);
+                assert_eq!(at(good).exists(), import_mode != ImportMode::Relocate);
+            }
+        }
+    }
+}
+
+/// A damaged JPEG does not keep its RAW out, and a sidecar waits for the photo it is of.
+#[test]
+fn what_is_beside_a_damaged_file_is_imported_without_it() {
+    let (lib, src) = (TempDir::new().unwrap(), TempDir::new().unwrap());
+    let mut workspace = fast_workspace(lib.path());
+    let whole = jpeg(640, 480, None);
+    let cut = &whole[..whole.len() / 2];
+    for (name, bytes) in [
+        ("pair.jpg", cut),
+        ("pair.arw", b"the raw"),
+        ("alone.jpg", &cut[..cut.len() - 9]),
+        ("alone.xmp", b"<alone/>"),
+    ] {
+        fs::write(src.path().join(name), bytes).unwrap();
+    }
+    let done = run(src.path(), &mut workspace, &ImportConfig::default());
+    assert_eq!((done.imported_count(), done.damaged_count()), (1, 2));
+    assert_eq!((done.beside_damaged_count(), done.error_count()), (1, 0));
+    assert_eq!(workspace.asset_ids().len(), 1);
+    assert_eq!(done.damaged.len(), 2);
+    assert!(done.damaged.values().all(|file| file.copy_of.is_none()));
+}
+
+/// After a run that relocates, the record alone tells what a file belongs to. A whole copy in the place
+/// of a damaged one, or of one with only zero bytes, still joins its RAW.
+#[cfg(unix)]
+#[test]
+fn a_whole_copy_in_the_place_of_a_damaged_file_joins_what_was_relocated() {
+    let whole = jpeg(640, 480, None);
+    let twice = [&whole[..], &whole].concat();
+    for bad in [&whole[..whole.len() / 2], &twice, &[0; 9_000]] {
+        let dir = TempDir::new().unwrap();
+        let src = dir.path().join("source");
+        fs::create_dir(&src).unwrap();
+        fs::write(src.join("pair.arw"), b"the raw").unwrap();
+        fs::write(src.join("pair.jpg"), bad).unwrap();
+        let mut workspace = fast_workspace(&dir.path().join("library"));
+        let config = ImportConfig {
+            import_mode: ImportMode::Relocate,
+            ..ImportConfig::default()
+        };
+        assert_eq!(run(&src, &mut workspace, &config).imported_count(), 1);
+        assert_eq!(run(&src, &mut workspace, &config).imported_count(), 0);
+
+        fs::write(src.join("pair.jpg"), &whole).unwrap();
+        let done = run(&src, &mut workspace, &config);
+        assert_eq!((done.imported_count(), done.not_joined), (1, vec![]));
+        let stack = |id| {
+            let asset = workspace.asset(id).unwrap();
+            asset.sidecar.stack_membership.get().cloned().flatten()
+        };
+        let ids = workspace.asset_ids();
+        let stacks: Vec<_> = ids.iter().map(|id| stack(id).unwrap().stack_id).collect();
+        assert_eq!(stacks.len(), 2);
+        assert_eq!(stacks[0], stacks[1]);
+    }
+}
+
+/// Only what is whole is named, because a person may delete the damaged file for it. An original that
+/// was cut short or changed in the library is not.
+#[test]
+fn an_original_that_was_cut_short_is_no_whole_copy() {
+    let (lib, src) = (TempDir::new().unwrap(), TempDir::new().unwrap());
+    let mut workspace = fast_workspace(lib.path());
+    let whole = video();
+    let config = ImportConfig::default();
+    let good = src.path().join("a.mp4");
+    fs::write(&good, &whole).unwrap();
+    assert_eq!(run(src.path(), &mut workspace, &config).imported_count(), 1);
+    let original = workspace.original_path(&workspace.asset_ids()[0]).unwrap();
+    let mut permissions = fs::metadata(&original).unwrap().permissions();
+    #[expect(clippy::permissions_set_readonly_false, reason = "a file of the test")]
+    permissions.set_readonly(false);
+    fs::set_permissions(&original, permissions).unwrap();
+
+    // Of the right length with other bytes, no copy is named without the source, before and after a run.
+    let mut rotten = whole.clone();
+    rotten[5_000] ^= 1;
+    let twice = src.path().join("twice.mp4");
+    fs::write(&twice, [&whole[..], &whole].concat()).unwrap();
+    let elsewhere = TempDir::new().unwrap();
+    let away = elsewhere.path().join("a.mp4");
+    fs::rename(&good, &away).unwrap();
+    for bad in [&rotten[..], &whole[..20_000]] {
+        fs::write(&original, bad).unwrap();
+        assert_eq!(suspects(src.path(), &workspace)["twice.mp4"].copy_of, None);
+        let done = run(src.path(), &mut workspace, &config);
+        assert_eq!(done.damaged[&twice].copy_of, None);
+    }
+
+    // With the good file there the import repairs the original, which then is a whole copy.
+    fs::rename(&away, &good).unwrap();
+    let done = run(src.path(), &mut workspace, &config);
+    assert_eq!(fs::read(&original).unwrap(), whole);
+    assert_eq!(done.damaged[&twice].copy_of, asset(&workspace));
+
+    // A longer part of the same video holds all of a shorter one and is not whole either.
+    fs::remove_file(&twice).unwrap();
+    fs::write(&original, &whole[..20_000]).unwrap();
+    fs::write(&good, &whole[..9_000]).unwrap();
+    let done = run(src.path(), &mut workspace, &config);
+    assert_eq!(done.damaged[&good].copy_of, None);
+    fs::write(&original, &whole).unwrap();
+    let done = run(src.path(), &mut workspace, &config);
+    assert_eq!(done.damaged[&good].copy_of, asset(&workspace));
 }

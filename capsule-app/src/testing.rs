@@ -37,7 +37,7 @@ impl Scratch {
     pub(crate) fn photo(&self, name: &str) -> PathBuf {
         let path = self.path(name);
         std::fs::create_dir_all(path.parent().expect("a parent")).expect("a folder");
-        let bytes = [b"\xFF\xD8\xFF ", name.as_bytes()].concat();
+        let bytes = [b"\xFF\xD8\xFF\xD9 ", name.as_bytes()].concat();
         std::fs::write(&path, bytes).expect("a photo");
         path
     }

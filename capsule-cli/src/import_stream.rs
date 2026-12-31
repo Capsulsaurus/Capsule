@@ -11,8 +11,8 @@ use std::cell::RefCell;
 use capsule_core::crypto::hash::Hash32;
 use capsule_core::sidecar::CaptureSource;
 use capsule_library::import::{
-    AssetUploader, CancellationToken, EmptyFile, ImportActionPlan, ImportConfig, ImportOutcome,
-    SourceMetadataIndex, StreamHalt, StreamedState, StreamingError, StreamingEvent,
+    AssetUploader, CancellationToken, DamagedFile, EmptyFile, ImportActionPlan, ImportConfig,
+    ImportOutcome, SourceMetadataIndex, StreamHalt, StreamedState, StreamingError, StreamingEvent,
     StreamingOptions, StreamingReport, UploadHalt, execute_streaming, way_past,
 };
 use capsule_library::library::{ReleaseDecision, StorageVerdict, StorageVerifier, VerifierError};
@@ -28,9 +28,9 @@ use uuid::Uuid;
 use crate::import_report::facts::Facts;
 use crate::import_report::folders::{Filed, FolderReport};
 use crate::import_report::{
-    NOT_JOINED, NotJoinedFile, TextLeft, empty_sentence, not_joined_sentence, original_lost,
-    say_attributes, say_copies, say_empty, say_lost_before, say_put_back, say_set_aside,
-    say_stand_in_dates,
+    DamagedFileLine, NOT_JOINED, NotJoinedFile, TextLeft, damaged_files, damaged_sentence,
+    empty_sentence, not_joined_sentence, original_lost, say_attributes, say_copies, say_damaged,
+    say_empty, say_lost_before, say_put_back, say_set_aside, say_stand_in_dates,
 };
 use crate::remote::{
     self, AssetPushStatus, MoveReleaseSummary, MovedSource, PushOptions, PushRun, RemoteConfig,
@@ -87,6 +87,10 @@ pub enum StreamFileStatus {
     BesideEmpty,
     /// It has no bytes, and is no photo or video by its name. It stays where it is.
     OtherEmpty,
+    /// A photo or video that is damaged. It stays where it is.
+    Damaged,
+    /// A sidecar of such a file, which stays beside it.
+    BesideDamaged,
 }
 
 /// The status and the reason of a file that is empty or belongs to one that is.
@@ -181,6 +185,12 @@ pub struct StreamImportReport {
     pub beside_empty: usize,
     /// Files with no bytes that are no photo or video by their name.
     pub other_empty: usize,
+    /// Photos and videos that are damaged. They stay where they are.
+    pub damaged: usize,
+    /// Sidecars that stay beside such a file, because they belong to it.
+    pub beside_damaged: usize,
+    /// The damaged files, as in the report of an import without `--stream`.
+    pub damaged_files: Vec<DamagedFileLine>,
     /// Exporter sidecars that describe no file of the export.
     pub sidecars_without_pair: usize,
     /// Files `--exclude` left out.
@@ -258,6 +268,13 @@ impl StreamImportReport {
                     (StreamFileStatus::Retained, Some(reason.as_str().to_owned()))
                 }
                 StreamedState::Empty(why) => empty(why),
+                StreamedState::Damaged(why) => {
+                    let status = match why {
+                        DamagedFile::Itself(_) => StreamFileStatus::Damaged,
+                        DamagedFile::Beside(_) => StreamFileStatus::BesideDamaged,
+                    };
+                    (status, Some(why.to_string()))
+                }
                 StreamedState::OriginalPutBack => (StreamFileStatus::OriginalPutBack, None),
                 StreamedState::OriginalLost { why, needs_repair } => (
                     StreamFileStatus::OriginalLost,
@@ -298,6 +315,9 @@ impl StreamImportReport {
             empty: count(StreamFileStatus::Empty),
             beside_empty: count(StreamFileStatus::BesideEmpty),
             other_empty: count(StreamFileStatus::OtherEmpty),
+            damaged: count(StreamFileStatus::Damaged),
+            beside_damaged: count(StreamFileStatus::BesideDamaged),
+            damaged_files: damaged_files(&run.damaged),
             sidecars_without_pair: count(StreamFileStatus::SidecarWithoutPair),
             excluded: count(StreamFileStatus::Excluded),
             links_not_followed: count(StreamFileStatus::LinkNotFollowed),
@@ -379,6 +399,9 @@ impl StreamImportReport {
         if let Some(sentence) = empty_sentence(self.empty) {
             return Some(sentence);
         }
+        if let Some(sentence) = damaged_sentence(self.damaged) {
+            return Some(sentence);
+        }
         if let Some(sentence) = not_joined_sentence(self.not_joined.len()) {
             return Some(sentence);
         }
@@ -441,6 +464,7 @@ pub fn summary_lines(report: &StreamImportReport) -> Vec<String> {
         [],
         "",
     );
+    say_damaged(&mut facts, report.damaged, report.beside_damaged, [], "");
     facts.attention(report.not_joined.len(), NOT_JOINED, NOT_JOINED);
     say_set_aside(
         &mut facts,

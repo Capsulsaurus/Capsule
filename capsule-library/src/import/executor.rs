@@ -38,7 +38,7 @@ use crate::db::rows::{AssetStackRow, StackMemberRow};
 use crate::decoder::SystemDecoder;
 use crate::import::archive::FileTimes;
 use crate::import::attributes;
-use crate::import::empty::{EmptyFile, Filled, without_empty};
+use crate::import::empty::{DamagedFile, Filled, without_unfit};
 use crate::import::enrichment::{Embedded, SourceMetadataIndex, sidecar_enrichment};
 use crate::import::executor_cancellation::CancellationToken;
 use crate::import::folders::Destinations;
@@ -55,9 +55,10 @@ use crate::import::rejoin::{Rejoined, join_apart, recorded_groups, rejoin};
 use crate::import::relocate::steps::{Step, reach};
 use crate::import::relocate::{CannotRelocate, LeftInPlace, volume_for};
 use crate::import::roots::SourceGone;
-use crate::import::sources::{NotRead, Order, Reader, Sources, Taken, shares_copies};
+use crate::import::sources::{NotRead, Order, Reader, Sources, Taken, TakenFile, shares_copies};
 use crate::import::staging::{Kept, ReadError};
 use crate::import::steady::waits_on;
+use crate::import::suspects::RunEnd;
 use crate::library::volume::{
     Trouble, elsewhere_full, no_more_files, readable, shows_room, trouble_of,
 };
@@ -227,7 +228,7 @@ pub(crate) fn execute_batched(
         let files = plan.actions.iter().map(|(c, _)| c.source_paths.len());
         let summary = ImportExecutionSummary {
             stopped: Some(found.into()),
-            not_reached: files.sum::<usize>() + plan.notes.len() + plan.empty.len(),
+            not_reached: files.sum::<usize>() + plan.notes.len() + plan.unfit.len(),
             ..ImportExecutionSummary::default()
         };
         on_event(ImportProgressEvent::ImportCompleted {
@@ -315,7 +316,7 @@ fn run_batches(
         });
         summary.outcomes.push((path.clone(), outcome));
     }
-    for (path, outcome) in record_empty(&mut record, &plan.empty, |path| plan.seen(path)) {
+    for (path, outcome) in record_unfit(&mut record, &plan.unfit, |path| plan.seen(path)) {
         on_event(ImportProgressEvent::SourceNoted {
             path: path.clone(),
             outcome: outcome.clone(),
@@ -391,14 +392,14 @@ fn run_batches(
                     });
 
                     let taken = sources.take(i, candidate, &mut copies);
-                    let (filled, gone) = filled_of(candidate, taken, &decider);
+                    let (filled, gone) = filled_of(candidate, taken, &decider, workspace)?;
                     let mut outcomes =
-                        record_empty(&mut record, &filled.empty, |path| plan.seen(path));
+                        record_unfit(&mut record, &filled.unfit, |path| plan.seen(path));
                     if let Some(left) = filled.candidate.as_deref() {
                         let taken = (filled.files, gone);
                         let mut decided =
                             Decided::of(plan, left, taken, &mut decider, &mut check, workspace)?;
-                        for (path, _) in &filled.empty {
+                        for (path, _) in &filled.unfit {
                             decided.seen.insert(path.clone(), plan.seen(path));
                         }
                         summary.decided.add(&decided.decision, decided.size);
@@ -465,9 +466,12 @@ fn run_batches(
         let files: usize = plan.actions.iter().map(|(c, _)| c.source_paths.len()).sum();
         let files = files - rejoined.len();
         summary.not_reached =
-            (files + plan.notes.len() + plan.empty.len()).saturating_sub(summary.outcomes.len());
+            (files + plan.notes.len() + plan.unfit.len()).saturating_sub(summary.outcomes.len());
         summary.stopped = stopped;
     }
+    let ends = summary.outcomes.iter();
+    let ends = ends.filter_map(|(path, outcome)| Some((path.as_path(), run_end(outcome)?)));
+    summary.damaged = reader.damaged(workspace, &ends.collect());
     on_event(ImportProgressEvent::ImportCompleted {
         summary: summary.clone(),
     });
@@ -481,6 +485,7 @@ fn run_batches(
         put_back = summary.put_back_count(),
         lost_before = summary.decided.lost_before,
         empty = summary.empty_count(),
+        damaged = summary.damaged_count(),
         not_joined = summary.not_joined.len(),
         sidecars_without_pair = summary.sidecar_without_pair_count(),
         // Imported, but with no thumbnail/preview: the first is the expected no-codec gap,
@@ -913,40 +918,65 @@ impl<'a> RunCopies<'a> {
     }
 }
 
-/// `candidate` without its empty files, with what was read of the others ([`Sources::take`]).
+/// `candidate` without its empty and damaged files, with what was read of the others ([`Sources::take`]).
 pub(crate) fn filled_of<'c>(
     candidate: &'c ImportCandidate,
-    (taken, gone): (Vec<Result<Taken, ReadError>>, Option<ImportStop>),
+    (taken, gone): (Vec<TakenFile>, Option<ImportStop>),
     decider: &Decider<'_>,
-) -> (Filled<'c, Result<Taken, ReadError>>, Option<ImportStop>) {
+    workspace: &Workspace,
+) -> rusqlite::Result<(Filled<'c, TakenFile>, Option<ImportStop>)> {
     if gone.is_some() {
         // The next run takes all of it.
         let filled = Filled {
             candidate: Some(Cow::Borrowed(candidate)),
             files: taken,
-            empty: Vec::new(),
+            unfit: Vec::new(),
         };
-        return (filled, gone);
+        return Ok((filled, gone));
     }
-    let seen = |taken: &Result<Taken, ReadError>| taken.as_ref().ok().map(Taken::seen);
-    let filled = without_empty(candidate, taken, seen, |path| decider.is_rejoined(path));
-    (filled, gone)
+    let mut held = HashSet::new();
+    for seen in taken.iter().flatten().map(Taken::seen) {
+        if let Some(hash) = seen.hash.filter(|_| seen.damage.is_some())
+            && decider.is_held(hash, workspace.db())?
+        {
+            held.insert(hash);
+        }
+    }
+    let seen = |taken: &TakenFile| {
+        let seen = taken.as_ref().ok()?.seen();
+        let damage = seen
+            .damage
+            .filter(|_| seen.hash.is_none_or(|hash| !held.contains(&hash)));
+        Some(SeenSource { damage, ..seen })
+    };
+    let filled = without_unfit(candidate, taken, seen, |path| decider.is_rejoined(path));
+    Ok((filled, gone))
 }
 
-/// Record that the `empty` files are not imported, and tell it.
-pub(crate) fn record_empty(
+/// What `outcome` says of its file for the search of whole copies.
+fn run_end(outcome: &ImportOutcome) -> Option<RunEnd> {
+    match outcome {
+        ImportOutcome::Damaged(DamagedFile::Itself(_)) => Some(RunEnd::Damaged),
+        ImportOutcome::Imported { asset_id, .. } | ImportOutcome::OriginalPutBack { asset_id } => {
+            Some(RunEnd::In(*asset_id))
+        }
+        ImportOutcome::DuplicateSkipped { existing_uuid } => {
+            existing_uuid.parse().ok().map(RunEnd::In)
+        }
+        _ => None,
+    }
+}
+
+/// Record that the `unfit` files are not imported, and tell it.
+pub(crate) fn record_unfit(
     record: &mut RunRecorder,
-    empty: &[(PathBuf, EmptyFile)],
+    unfit: &[(PathBuf, ImportOutcome)],
     seen: impl Fn(&Path) -> SeenSource,
 ) -> Vec<(PathBuf, ImportOutcome)> {
-    empty
-        .iter()
-        .map(|(path, why)| {
-            let outcome = ImportOutcome::Empty(why.clone());
-            record.skipped(path, seen(path), &outcome);
-            (path.clone(), outcome)
-        })
-        .collect()
+    for (path, outcome) in unfit {
+        record.skipped(path, seen(path), outcome);
+    }
+    unfit.to_vec()
 }
 
 // ── Per-candidate execution ──────────────────────────────────────────────────
@@ -978,7 +1008,7 @@ impl Decided {
     pub(crate) fn of(
         plan: &ImportActionPlan,
         candidate: &ImportCandidate,
-        (taken, mut gone): (Vec<Result<Taken, ReadError>>, Option<ImportStop>),
+        (taken, mut gone): (Vec<TakenFile>, Option<ImportStop>),
         decider: &mut Decider<'_>,
         check: &mut HeldCheck,
         workspace: &Workspace,

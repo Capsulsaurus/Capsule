@@ -3394,6 +3394,11 @@
     "origin": "machine",
     "source": "bc8da4f707489ba4"
   },
+  "app.import_folders.count.left_damaged": {
+    "message": "Beschädigte Dateien, und was zu ihnen gehört. Sie bleiben, wo sie sind: {count}",
+    "origin": "machine",
+    "source": "978e374e1df7ed62"
+  },
   "app.import_folders.count.links": {
     "message": "Verknüpfungen zu Ordnern, nicht verfolgt: {count}",
     "origin": "machine",

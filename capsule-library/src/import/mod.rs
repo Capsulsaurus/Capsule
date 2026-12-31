@@ -37,7 +37,7 @@ pub use camera::{
 };
 pub use capsule_core::import::*;
 pub use dry_run::{FileForecast, ForesightError, foresee, foresee_relocation};
-pub use empty::EmptyFile;
+pub use empty::{DamagedFile, EmptyFile};
 pub use enrichment::{FAVORITE_RATING, SourceMetadataIndex, sidecar_enrichment};
 pub use exclude::{BadPattern, Exclusions, literally, pattern_of_folder};
 pub use executor::{

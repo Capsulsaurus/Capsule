@@ -3394,6 +3394,11 @@
     "origin": "machine",
     "source": "bc8da4f707489ba4"
   },
+  "app.import_folders.count.left_damaged": {
+    "message": "Archivos dañados y lo que les pertenece. Se quedan donde están: {count}",
+    "origin": "machine",
+    "source": "978e374e1df7ed62"
+  },
   "app.import_folders.count.links": {
     "message": "Enlaces a carpetas, no seguidos: {count}",
     "origin": "machine",

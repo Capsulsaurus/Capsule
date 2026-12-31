@@ -670,6 +670,7 @@
     <string name="app_import_folders_count_failed">Nicht lesbar oder nicht importierbar: %s</string>
     <string name="app_import_folders_count_import_time">Ohne Datum, haben daher die Zeit des Imports: %s</string>
     <string name="app_import_folders_count_imported">Importiert: %s</string>
+    <string name="app_import_folders_count_left_damaged">Beschädigte Dateien, und was zu ihnen gehört. Sie bleiben, wo sie sind: %s</string>
     <string name="app_import_folders_count_links">Verknüpfungen zu Ordnern, nicht verfolgt: %s</string>
     <string name="app_import_folders_count_lost_before">Fotos, die der Bibliothek verloren gingen und als neue hereinkommen, ohne ihr früheres Album, ihre Bearbeitungen und ihre Bewertung: %s</string>
     <string name="app_import_folders_count_no_preview">In einem Format, das Capsule noch nicht anzeigen kann: %s</string>

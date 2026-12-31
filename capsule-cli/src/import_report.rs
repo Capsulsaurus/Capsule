@@ -7,13 +7,15 @@
 //! why: `deferred` is the expected gap a later build backfills (a HEIC, a RAW, a video), while
 //! `decode_failed` is a format this build decodes whose bytes did not.
 
-use std::path::Path;
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
 
 use capsule_core::exif::LeftOut;
+use capsule_core::media::whole::Judgement;
 use capsule_core::sidecar::CaptureSource;
 use capsule_library::import::{
-    EmptyFile, ImportExecutionSummary, ImportOutcome, ImportStop, JoinKind, NotEnoughSpace,
-    NotJoined, way_past,
+    CopyOf, DamagedFile, EmptyFile, ImportExecutionSummary, ImportOutcome, ImportStop, JoinKind,
+    NotEnoughSpace, NotJoined, Suspect, way_past,
 };
 use capsule_library::lifecycle::{DerivativeStatus, StrandedOriginal};
 use serde::Serialize;
@@ -57,6 +59,10 @@ pub enum FileImportStatus {
     BesideEmpty,
     /// It has no bytes, and is no photo or video by its name. It stays where it is.
     OtherEmpty,
+    /// A photo or video that is damaged. It stays where it is, and `error` says what proves it.
+    Damaged,
+    /// A sidecar of such a file, which stays beside it.
+    BesideDamaged,
     /// `--relocate` could not move it, and it stays where it is, untouched; `error` says why.
     LeftInPlace,
     /// `--relocate` moved it, its import failed, and it could not be moved back. It is whole at the
@@ -237,6 +243,81 @@ pub(crate) fn not_joined_sentence(count: usize) -> Option<String> {
     (count > 0).then(|| format!("{count} {NOT_JOINED}."))
 }
 
+/// A damaged file that was not imported.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct DamagedFileLine {
+    /// The source file.
+    pub path: String,
+    /// What proves that it is damaged.
+    pub reason: String,
+    /// The whole file of this import that it is a damaged copy of, if one was found.
+    pub copy_of: Option<String>,
+    /// The same as a photo of the library.
+    pub copy_of_asset: Option<String>,
+}
+
+impl DamagedFileLine {
+    fn has_copy(&self) -> bool {
+        self.copy_of.is_some() || self.copy_of_asset.is_some()
+    }
+}
+
+/// The lines for `damaged`, those without a whole copy first, each sorted by path.
+pub(crate) fn damaged_files(damaged: &BTreeMap<PathBuf, Suspect>) -> Vec<DamagedFileLine> {
+    let mut lines: Vec<DamagedFileLine> = damaged
+        .iter()
+        .filter_map(|(path, suspect)| {
+            let Judgement::Damaged(damage) = suspect.judgement else {
+                return None;
+            };
+            let (copy_of, copy_of_asset) = match &suspect.copy_of {
+                Some(CopyOf::File(path)) => (Some(path.display().to_string()), None),
+                Some(CopyOf::Asset(id)) => (None, Some(id.clone())),
+                None => (None, None),
+            };
+            Some(DamagedFileLine {
+                path: path.display().to_string(),
+                reason: damage.to_string(),
+                copy_of,
+                copy_of_asset,
+            })
+        })
+        .collect();
+    lines.sort_by_key(DamagedFileLine::has_copy);
+    lines
+}
+
+/// The titles of the two lists of damaged files.
+pub(crate) const DAMAGED_ALONE: &str =
+    "Damaged, and no whole copy was found, neither here nor by this name in the library:";
+pub(crate) const DAMAGED_COPIED: &str = "Damaged, and there is a whole copy:";
+
+/// How a whole copy is named, which is a file or an asset.
+pub(crate) fn whole_copy(file: Option<&str>, asset: Option<&str>) -> Option<String> {
+    let asset = asset.map(|id| format!("asset {id} in the library"));
+    file.map(ToOwned::to_owned).or(asset)
+}
+
+/// The damaged files as a person reads them.
+pub(crate) fn damaged_lines(files: &[DamagedFileLine]) -> Vec<String> {
+    let mut lines = Vec::new();
+    for (title, has_copy) in [(DAMAGED_ALONE, false), (DAMAGED_COPIED, true)] {
+        let mut files = files
+            .iter()
+            .filter(|file| file.has_copy() == has_copy)
+            .peekable();
+        if files.peek().is_some() {
+            lines.push(title.to_owned());
+        }
+        lines.extend(files.map(|file| {
+            let copy = whole_copy(file.copy_of.as_deref(), file.copy_of_asset.as_deref());
+            let copy = copy.map_or_default(|copy| format!("; the whole copy is {copy}"));
+            format!("- {} ({}{copy})", file.path, file.reason)
+        }));
+    }
+    lines
+}
+
 /// The outcome of a `capsule import` run.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
 pub struct ImportReport {
@@ -273,6 +354,10 @@ pub struct ImportReport {
     /// Files with no bytes that are no photo or video by their name, such as `.nomedia`. They stay
     /// where they are, and nothing is missing.
     pub other_empty: usize,
+    /// Photos and videos that are damaged. They stay where they are.
+    pub damaged: usize,
+    /// Sidecars that stay beside such a file, because they belong to it.
+    pub beside_damaged: usize,
     /// Exporter metadata sidecars that describe no file of the export. Not errors: no photo is
     /// missing, but a caption, favourite or location reached none.
     pub sidecars_without_pair: usize,
@@ -316,6 +401,8 @@ pub struct ImportReport {
     pub stranded: Vec<StrandedFile>,
     /// Files that are in the library but not with the photo beside them. Each is in `outcomes` too.
     pub not_joined: Vec<NotJoinedFile>,
+    /// The damaged files, those of which no whole copy was found first. Each is in `outcomes` too.
+    pub damaged_files: Vec<DamagedFileLine>,
     /// One entry per source file the run reached, sorted by path.
     pub outcomes: Vec<FileImportOutcome>,
 }
@@ -349,6 +436,9 @@ impl ImportReport {
             empty: summary.empty_count(),
             beside_empty: summary.beside_empty_count(),
             other_empty: summary.other_empty_count(),
+            damaged: summary.damaged_count(),
+            beside_damaged: summary.beside_damaged_count(),
+            damaged_files: damaged_files(&summary.damaged),
             sidecars_without_pair: summary.sidecar_without_pair_count(),
             excluded: summary.excluded_count(),
             links_not_followed: summary.link_not_followed_count(),
@@ -416,6 +506,7 @@ impl ImportReport {
             ));
         }
         parts.extend(empty_sentence(self.empty));
+        parts.extend(damaged_sentence(self.damaged));
         parts.extend(stranded_sentence(self.stranded.len()));
         parts.extend(not_joined_sentence(self.not_joined.len()));
         let to_go = self.not_reached;
@@ -482,6 +573,16 @@ impl ImportReport {
 pub(crate) fn empty_sentence(count: usize) -> Option<String> {
     (count > 0).then(|| {
         format!("{count} file(s) are empty, probably failed copies, and were not imported.")
+    })
+}
+
+/// Say how many damaged files were not imported, if there are any.
+pub(crate) fn damaged_sentence(count: usize) -> Option<String> {
+    (count > 0).then(|| {
+        format!(
+            "{count} photo(s) or video(s) are damaged and were not imported; '--include-damaged' \
+             imports them as they are."
+        )
     })
 }
 
@@ -641,6 +742,13 @@ fn file_outcome(path: &Path, outcome: &ImportOutcome) -> FileImportOutcome {
             };
             line.error = Some(why.to_string());
         }
+        ImportOutcome::Damaged(why) => {
+            line.status = match why {
+                DamagedFile::Itself(_) => FileImportStatus::Damaged,
+                DamagedFile::Beside(_) => FileImportStatus::BesideDamaged,
+            };
+            line.error = Some(why.to_string());
+        }
         ImportOutcome::NotPutBack(stranded) => {
             line.status = FileImportStatus::NotPutBack;
             line.error = Some(not_put_back(stranded));
@@ -753,6 +861,7 @@ fn summary(report: &ImportReport, names: bool) -> Vec<String> {
         at(FileImportStatus::Empty),
         IN_THE_RECORD,
     );
+    say_damaged(&mut facts, report.damaged, report.beside_damaged, [], "");
     facts.attention(
         report.left_in_place,
         "could not be moved in place and is where it was",
@@ -885,6 +994,28 @@ pub(crate) fn say_empty<'p>(
         beside,
         "belongs to an empty file and stays beside it",
         "belong to an empty file and stay beside it",
+    );
+}
+
+/// Say how many files are damaged and how many belong to one.
+pub(crate) fn say_damaged<'p>(
+    facts: &mut Facts,
+    damaged: usize,
+    beside: usize,
+    paths: impl IntoIterator<Item = &'p str>,
+    rest_in: &'static str,
+) {
+    facts.attention(
+        damaged,
+        "is damaged, is listed above, and stays where it is; '--include-damaged' imports it as it is",
+        "are damaged, are listed above, and stay where they are; '--include-damaged' imports them \
+         as they are",
+    );
+    facts.named(paths, rest_in);
+    facts.attention(
+        beside,
+        "belongs to a damaged file and stays beside it",
+        "belong to a damaged file and stay beside it",
     );
 }
 

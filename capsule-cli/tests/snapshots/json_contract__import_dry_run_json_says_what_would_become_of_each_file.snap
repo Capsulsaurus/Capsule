@@ -5,6 +5,7 @@ expression: "redact_asset_ids(&run(&scratch,\n&[\"import\", path(&source), \"--l
 status: 0
 --- stdout ---
 {
+  "beside_damaged": 0,
   "beside_empty": 0,
   "by_extension": [
     {
@@ -23,6 +24,7 @@ status: 0
   "candidates": 2,
   "cannot_tell": 0,
   "damaged": 0,
+  "damaged_included": 0,
   "damaged_without_copy": 0,
   "dated_by_filesystem": 1,
   "derivatives_deferred": 0,

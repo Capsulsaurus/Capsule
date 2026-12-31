@@ -27,8 +27,8 @@ impl Scene {
         for (name, size) in [("loose.jpg", 10), ("Trip/a.jpg", 20), ("Trip/clip.mov", 30)] {
             let path = scratch.path().join("new").join(name);
             std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-            let mut photo = b"\xFF\xD8\xFF".to_vec();
-            photo.extend(name.bytes().cycle().take(size - 3));
+            let mut photo = b"\xFF\xD8\xFF\xD9".to_vec();
+            photo.extend(name.bytes().cycle().take(size - 4));
             std::fs::write(path, photo).unwrap();
         }
         let path = scratch.path().join("Library");

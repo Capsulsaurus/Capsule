@@ -28,7 +28,7 @@ pub const HEAD: u64 = 4 * 1024;
 const START: usize = 64;
 
 /// What proves that a file is damaged.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Damage {
     /// The file ends before its container does. `missing` is by how many bytes, where it says so.
     CutShort {
@@ -76,6 +76,22 @@ impl fmt::Display for Damage {
                 )
             }
         }
+    }
+}
+
+impl Damage {
+    /// Whether `text`, a reason that was written down, is that of a damage.
+    #[must_use]
+    pub fn is_told_by(text: &str) -> bool {
+        [
+            "cut short: ",
+            "it has no index: ",
+            "the index of its pictures is missing",
+            "its start is lost: ",
+            "written twice: ",
+        ]
+        .iter()
+        .any(|start| text.starts_with(start))
     }
 }
 
@@ -374,7 +390,8 @@ impl Passed {
         if self.len == 0 || self.only_zeros {
             return Ok(Judgement::Sound);
         }
-        if self.twice.is_some() {
+        // Of bytes that are no known format it says nothing that half of them is like the other.
+        if self.twice.is_some() && self.starts_like_media() {
             let half = self.len / 2;
             return Ok(Judgement::Damaged(Damage::WrittenTwice { half }));
         }
@@ -419,7 +436,8 @@ impl Passed {
             b"\xFF\x4F\xFF\x51",
             b"FLV",
         ];
-        StillFormat::from_bytes(&self.start).is_some()
+        matches!(self.shape, Shape::Jpeg(_) | Shape::Boxes(_) | Shape::Tiff)
+            || StillFormat::from_bytes(&self.start).is_some()
             // Every RAW that is nearly a TIFF: ORF, RW2, CRW and the big one.
             || self.start.starts_with(b"II")
             || self.start.starts_with(b"MM")

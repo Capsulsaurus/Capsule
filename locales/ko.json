@@ -3394,6 +3394,11 @@
     "origin": "machine",
     "source": "bc8da4f707489ba4"
   },
+  "app.import_folders.count.left_damaged": {
+    "message": "손상된 파일과 그에 딸린 파일. 원래 위치에 그대로 둡니다: {count}",
+    "origin": "machine",
+    "source": "978e374e1df7ed62"
+  },
   "app.import_folders.count.links": {
     "message": "폴더 링크(따라가지 않음): {count}",
     "origin": "machine",

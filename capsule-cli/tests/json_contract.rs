@@ -617,7 +617,7 @@ fn import_json_reports_every_file_and_its_deferred_derivatives() {
     let source = scratch.0.join("source");
     std::fs::create_dir_all(&source).expect("create source dir");
     let mut heic = vec![0, 0, 0, 0x18];
-    heic.extend_from_slice(b"ftypheic\0\0\0\0heicmif1");
+    heic.extend_from_slice(b"ftypheic\0\0\0\0heicmif1\0\0\0\x0Cmeta\0\0\0\0");
     std::fs::write(source.join("iphone.heic"), heic).expect("write heic");
     let mut mp4 = vec![0, 0, 0, 0x18];
     mp4.extend_from_slice(b"ftypmp42\0\0\0\0mp42isom");
@@ -3328,7 +3328,7 @@ fn an_album_is_created_and_imported_into() {
     let album = created["album_id"].as_str().expect("an id");
 
     let photo = scratch.0.join("fjord.jpg");
-    std::fs::write(&photo, b"\xFF\xD8\xFF a fjord").expect("a photo");
+    std::fs::write(&photo, b"\xFF\xD8\xFF\xD9 a fjord").expect("a photo");
     let args = |album: &str| -> Vec<String> {
         [
             "import",

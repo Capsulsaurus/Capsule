@@ -91,10 +91,12 @@ To run any of this from a script, see [](/reference/cli/#in-a-script).
 - The dry run also lists photos and videos that are damaged, such as one that a failed copy cut short or wrote
   twice into one file. It says why, and names the whole copy if it finds one. Look first at those under
   `Damaged, and no whole copy was found`, because the source may have the only one. A file under
-  `Perhaps damaged` is often fine. **For now the import takes damaged files like any other.** To keep the
-  list, add `--json` and write it to a file:
+  `Perhaps damaged` is often fine, and is imported. To keep the list, add `--json` and write it to a file:
   `capsule import <SOURCE> --library <LIBRARY> --dry-run --json > dry-run.json`. Each such file has a `verdict`
   and a `verdict_reason` there.
+- An import leaves damaged photos and videos where they are, and its report lists them in the same way. Before
+  you delete one, make sure that you have the whole photo or video. If you want the damaged files in the library
+  as they are, for example because nothing better exists, add `--include-damaged`.
 - `--exclude '*.mov'` leaves files out, and can be given more than once. `'@eaDir'` leaves out every folder of
   that name with all it holds, and `'2019/raw'` that one folder below the source. Keep the quotes. An
   absolute path, such as `'/mnt/drive/old/'`, matches capital and small letters exactly; everything else does not

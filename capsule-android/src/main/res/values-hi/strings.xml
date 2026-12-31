@@ -670,6 +670,7 @@
     <string name="app_import_folders_count_failed">पढ़ी या इंपोर्ट नहीं हो सकीं: %s</string>
     <string name="app_import_folders_count_import_time">बिना तारीख, इसलिए इंपोर्ट का समय मिला: %s</string>
     <string name="app_import_folders_count_imported">इंपोर्ट हुईं: %s</string>
+    <string name="app_import_folders_count_left_damaged">क्षतिग्रस्त फ़ाइलें और उनसे जुड़ी फ़ाइलें। वे अपनी जगह पर रहती हैं: %s</string>
     <string name="app_import_folders_count_links">फ़ोल्डर के लिंक, जो नहीं खोले गए: %s</string>
     <string name="app_import_folders_count_lost_before">फ़ोटो जो लाइब्रेरी से खो गई थीं और नई फ़ोटो के रूप में आती हैं, अपने पुराने एल्बम, संपादन और रेटिंग के बिना: %s</string>
     <string name="app_import_folders_count_no_preview">ऐसे फ़ॉर्मैट में, जिसे Capsule अभी नहीं दिखा सकता: %s</string>

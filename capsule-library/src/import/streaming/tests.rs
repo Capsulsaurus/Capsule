@@ -5,6 +5,7 @@ use std::path::Path;
 use capsule_core::crypto::hash::Hash32;
 use capsule_core::crypto::primitives::Argon2Params;
 use capsule_core::domain::ImportMode;
+use capsule_core::media::whole::Damage;
 use capsule_core::metadata::AssetType;
 use capsule_core::sidecar::CullFlag;
 use jiff::Timestamp;
@@ -1112,14 +1113,15 @@ fn a_streamed_run_stops_when_its_source_is_gone_and_refuses_a_changed_file() {
 
 /// An empty file is not uploaded in place of a photo, nor a duplicate of another empty one.
 #[test]
-fn a_streamed_run_leaves_empty_files_and_streams_those_beside_them() {
+fn a_streamed_run_leaves_empty_and_damaged_files_and_streams_those_beside_them() {
     let (src, lib_dir) = (TempDir::new().unwrap(), TempDir::new().unwrap());
     let mut ws = signed_workspace(lib_dir.path());
-    let files: [(&str, &[u8]); 4] = [
+    let files: [(&str, &[u8]); 5] = [
         ("a.jpg", b""),
         ("a.arw", b"raw"),
         ("b.mp4", b""),
         ("c.heic", &[0; 9000]),
+        ("d.mp4", b"\0\0\0\x10ftypisom\0\0\0\0\0\0\0\x63mdat"),
     ];
     write_newest_first(src.path(), &files);
     let report = stream(&mut ws, src.path());
@@ -1136,8 +1138,11 @@ fn a_streamed_run_leaves_empty_files_and_streams_those_beside_them() {
         state("c.heic"),
         StreamedState::Empty(EmptyFile::OnlyZeros(9000))
     );
+    let unfinished = DamagedFile::Itself(Damage::Unfinished);
+    assert_eq!(state("d.mp4"), StreamedState::Damaged(unfinished));
+    assert!(report.damaged.contains_key(&src.path().join("d.mp4")));
     assert_eq!(state("a.arw"), StreamedState::Released);
-    assert_eq!(report.outcomes.len(), 4);
+    assert_eq!(report.outcomes.len(), 5);
     assert_eq!(ws.asset_ids().len(), 1);
     assert!(src.path().join("b.mp4").exists());
 }

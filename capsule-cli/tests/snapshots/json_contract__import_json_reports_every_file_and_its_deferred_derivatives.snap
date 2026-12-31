@@ -6,8 +6,11 @@ status: 0
 --- stdout ---
 {
   "attributes_not_taken": 0,
+  "beside_damaged": 0,
   "beside_empty": 0,
   "candidates": 4,
+  "damaged": 0,
+  "damaged_files": [],
   "dated_by_filesystem": 3,
   "derivatives_decode_failed": 0,
   "derivatives_deferred": 2,
@@ -87,7 +90,7 @@ status: 0
   ],
   "pictures_not_written": 0,
   "planned": 3,
-  "planned_bytes": 65,
+  "planned_bytes": 77,
   "previews_to_make": 0,
   "relocated": 0,
   "schema": 1,

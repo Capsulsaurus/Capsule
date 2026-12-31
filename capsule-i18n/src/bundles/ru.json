@@ -678,6 +678,7 @@
   "app.import_folders.count.failed": "Не удалось прочитать или импортировать: {count}",
   "app.import_folders.count.import_time": "Без даты, поэтому получили время импорта: {count}",
   "app.import_folders.count.imported": "Импортировано: {count}",
+  "app.import_folders.count.left_damaged": "Повреждённые файлы и то, что к ним относится. Они остаются на месте: {count}",
   "app.import_folders.count.links": "Ссылки на папки, не открывались: {count}",
   "app.import_folders.count.lost_before": "Фото, утраченные медиатекой, которые добавляются как новые, без прежних альбома, правок и оценки: {count}",
   "app.import_folders.count.no_preview": "В формате, который Capsule пока не показывает: {count}",

@@ -149,8 +149,13 @@ pub struct DryRunReport {
     pub beside_empty: usize,
     /// Files with no bytes that are no photo or video by their name. They would stay where they are.
     pub other_empty: usize,
-    /// Photos and videos that are damaged. An import takes them as it takes any other.
+    /// Photos and videos that are damaged. They would stay where they are, unless `--include-damaged`
+    /// takes them.
     pub damaged: usize,
+    /// Those of them that would be imported all the same.
+    pub damaged_included: usize,
+    /// Sidecars that would stay beside a damaged file, because they belong to it.
+    pub beside_damaged: usize,
     /// Those of them of which no whole copy was found.
     pub damaged_without_copy: usize,
     /// Photos and videos of which it cannot be told whether they are damaged.
@@ -273,6 +278,8 @@ impl DryRunReport {
         report.empty = skipped.empty_count();
         report.beside_empty = skipped.beside_empty_count();
         report.other_empty = skipped.other_empty_count();
+        report.damaged = skipped.damaged_count();
+        report.beside_damaged = skipped.beside_damaged_count();
         report.sidecars_without_pair = skipped.sidecar_without_pair_count();
         report.excluded = skipped.excluded_count();
         report.links_not_followed = skipped.link_not_followed_count();
@@ -281,7 +288,7 @@ impl DryRunReport {
         report
     }
 
-    /// Say of the files that would be imported which of them are not plainly sound.
+    /// Say which of the files that would be imported, or stay because of it, are not plainly sound.
     pub fn judge(&mut self, suspects: &BTreeMap<PathBuf, Suspect>) {
         let by_path: BTreeMap<String, &Suspect> = suspects
             .iter()
@@ -289,7 +296,9 @@ impl DryRunReport {
             .collect();
         for file in &mut self.outcomes {
             let suspect = by_path.get(&file.path);
-            let Some(suspect) = suspect.filter(|_| file.status == DryRunStatus::WouldImport) else {
+            let is_included = file.status == DryRunStatus::WouldImport;
+            let is_left = file.status == DryRunStatus::Not(FileImportStatus::Damaged);
+            let Some(suspect) = suspect.filter(|_| is_included || is_left) else {
                 continue;
             };
             let verdict = suspect.judgement.verdict().into();
@@ -306,7 +315,8 @@ impl DryRunReport {
             }
             self.cannot_tell += usize::from(verdict == FileVerdict::CannotTell);
             if verdict == FileVerdict::Damaged {
-                self.damaged += 1;
+                self.damaged += usize::from(is_included);
+                self.damaged_included += usize::from(is_included);
                 self.damaged_without_copy += usize::from(suspect.copy_of.is_none());
             }
         }
@@ -316,9 +326,8 @@ impl DryRunReport {
     /// the ones to look at before a source is cleared.
     fn render_verdicts(&self, out: &mut String) {
         let copy = |file: &DryRunFile| {
-            let asset = file.damaged_copy_of_asset.as_ref();
-            let asset = asset.map(|id| format!("asset {id} in the library"));
-            file.damaged_copy_of.clone().or(asset)
+            let asset = file.damaged_copy_of_asset.as_deref();
+            super::whole_copy(file.damaged_copy_of.as_deref(), asset)
         };
         let damaged = |file: &&DryRunFile| file.verdict == Some(FileVerdict::Damaged);
         let files = || self.outcomes.iter();
@@ -334,11 +343,8 @@ impl DryRunReport {
             .filter(|file| file.verdict == Some(FileVerdict::CannotTell))
             .collect();
         for (title, files) in [
-            (
-                "Damaged, and no whole copy was found, neither here nor by this name in the library:",
-                alone,
-            ),
-            ("Damaged, and there is a whole copy:", copied),
+            (super::DAMAGED_ALONE, alone),
+            (super::DAMAGED_COPIED, copied),
             (
                 "Perhaps damaged. Some sound files are like this too:",
                 unsure,
@@ -424,8 +430,15 @@ impl DryRunReport {
             at(FileImportStatus::Empty),
             ABOVE,
         );
+        super::say_damaged(
+            &mut facts,
+            self.damaged - self.damaged_included,
+            self.beside_damaged,
+            at(FileImportStatus::Damaged),
+            ABOVE,
+        );
         facts.attention(
-            self.damaged,
+            self.damaged_included,
             "is damaged, is listed above, and would be imported as it is",
             "are damaged, are listed above, and would be imported as they are",
         );
@@ -475,7 +488,10 @@ impl DryRunReport {
         let mut out = String::new();
         for file in &self.outcomes {
             let why = match file.status {
-                DryRunStatus::WouldImport => continue,
+                // Those are listed below, with their whole copies.
+                DryRunStatus::WouldImport | DryRunStatus::Not(FileImportStatus::Damaged) => {
+                    continue;
+                }
                 DryRunStatus::Not(FileImportStatus::Duplicate) if file.error.is_none() => {
                     super::HELD
                 }
@@ -489,6 +505,7 @@ impl DryRunReport {
                     FileImportStatus::LeftInPlace
                     | FileImportStatus::Empty
                     | FileImportStatus::BesideEmpty
+                    | FileImportStatus::BesideDamaged
                     | FileImportStatus::OtherEmpty,
                 ) => "would stay where it is",
                 DryRunStatus::Not(_) => "not imported",
@@ -561,6 +578,7 @@ pub(crate) struct Request {
     pub(crate) relocate: bool,
     pub(crate) force: bool,
     pub(crate) skip_unchanged: bool,
+    pub(crate) include_damaged: bool,
     pub(crate) no_previews: bool,
     pub(crate) passphrase_stdin: bool,
     pub(crate) progress: ProgressArg,
@@ -697,6 +715,7 @@ pub(crate) fn run(request: Request) -> Result<()> {
         import_mode: crate::import_mode(request.r#move, request.relocate),
         previews: crate::when_previews(request.no_previews),
         force_reimport_duplicates: request.force,
+        include_damaged: request.include_damaged,
         known: if request.skip_unchanged {
             ImportRecords::of(&request.library)
                 .known_sources()
