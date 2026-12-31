@@ -122,7 +122,7 @@ A golden library is a whole library, committed as an earlier build wrote it, wit
 
 :::rules[The pinned library]{complete}
 
-L1. The pin starts with library version 4, whose formats the owner approved on 2026-12-30 ([#1919](https://github.com/Capsulsaurus/Capsule/issues/1919)). Versions 1 to 3 were those of test builds and are not pinned: they are refused (:rule[L3]), and nothing converts them. A change of the layout raises the library version, so that no build misreads or cleans up a library in another layout.
+L1. The pin starts with library version 4, whose formats, listed above, the owner approved on 2026-12-30. The steps from there to real photos are in [#1919](https://github.com/Capsulsaurus/Capsule/issues/1919). Versions 1 to 3 were those of test builds and are not pinned: they are refused (:rule[L3]), and nothing converts them. A change of the layout raises the library version, so that no build misreads or cleans up a library in another layout.
 
 L2. A change after which a library in a pinned format would be refused, or read with anything missing, ships in the same pull request with a migration from every pinned format. A new optional key needs none, because an older file only lacks it.
 
