@@ -26,6 +26,10 @@ const SLIDE: f64 = 1.01;
 /// How far a swipe has to go for another photo, in the window's units.
 const SWIPE: f64 = 80.0;
 
+/// How far a drag goes before it is one, in the window's units. Below that it is the trembling of a
+/// click, which a drag would take away from a double click.
+const DRAG: f64 = 8.0;
+
 /// How long a step of a button or a key takes, in milliseconds. The system's setting for less motion
 /// takes it away.
 const GLIDE: u32 = 200;
@@ -223,6 +227,12 @@ impl Canvas {
     /// How many pixels the picture has that is drawn. None of them where there is none.
     pub(super) fn drawn(&self) -> (u32, u32) {
         self.imp().drawn.get()
+    }
+
+    /// Where its upper left corner is, before that is laid out.
+    #[cfg(test)]
+    pub(super) fn corner(&self) -> (f64, f64) {
+        self.imp().view.get().corner()
     }
 
     /// How many pixels of the screen the photo takes along its longer side, once a step is over.
@@ -489,7 +499,8 @@ impl Canvas {
     /// A drag moves a photo that is larger than the window. With a finger on a whole one it is a swipe.
     fn connect_drag(&self) -> gtk4::GestureDrag {
         let drag = gtk4::GestureDrag::new();
-        let last = Rc::new(Cell::new((0.0, 0.0)));
+        // Where the photo followed it to, once it is a drag.
+        let last = Rc::new(Cell::new(None));
         // The first finger may stand for the mouse, and then it has that device and no sequence.
         let is_finger = |drag: &gtk4::GestureDrag| {
             use gdk::EventType::{TouchBegin, TouchEnd, TouchUpdate};
@@ -499,18 +510,21 @@ impl Canvas {
         drag.connect_drag_begin(glib::clone!(
             #[strong]
             last,
-            move |_, _, _| last.set((0.0, 0.0))
+            move |_, _, _| last.set(None)
         ));
         drag.connect_drag_update(glib::clone!(
             #[weak(rename_to = canvas)]
             self,
             move |drag, x, y| {
-                let from = last.replace((x, y));
+                if last.get().is_none() && x.hypot(y) <= DRAG {
+                    return;
+                }
                 if !canvas.is_whole() {
+                    let from = last.replace(Some((x, y))).unwrap_or_default();
                     drag.set_state(gtk4::EventSequenceState::Claimed);
                     canvas.halt();
                     canvas.change(|view| view.pan(x - from.0, y - from.1));
-                } else if is_finger(drag) && x.abs() > 8.0 && x.abs() > y.abs() {
+                } else if is_finger(drag) && x.abs() > y.abs() {
                     // Before the page around it takes this for the way back.
                     drag.set_state(gtk4::EventSequenceState::Claimed);
                 }

@@ -557,7 +557,11 @@ fn a_drag_moves_a_zoomed_photo_and_no_further_than_its_edge() {
     viewer.canvas.pinched(2.0, None);
     app.wait_until(|| corner(&viewer).0 < -100.0);
     let before = corner(&viewer);
+    let still = viewer.canvas.corner();
     drag.emit_by_name::<()>("drag-begin", &[&5.0, &5.0]);
+    // A click that trembles is no drag, and a drag has the photo under it from its start.
+    drag.emit_by_name::<()>("drag-update", &[&3.0, &-2.0]);
+    assert_eq!(viewer.canvas.corner(), still);
     drag.emit_by_name::<()>("drag-update", &[&30.0, &0.0]);
     drag.emit_by_name::<()>("drag-update", &[&60.0, &0.0]);
     app.wait_until(|| (corner(&viewer).0 - before.0 - 60.0).abs() < 1.0);
