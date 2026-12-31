@@ -6,7 +6,9 @@
 use std::path::Path;
 
 use capsule_app::open::Credential;
-use capsule_app::remember::{self, COST, Item, KeyStore, KeyStoreError, NotOpened, Remembered};
+use capsule_app::remember::{
+    self, COST, Item, KeyStore, NotOpened, NotRemembered, Notes, Remembered,
+};
 use capsule_core::crypto::CryptoError;
 use capsule_core::crypto::pwkdf::UnlockKey;
 use capsule_library::library::{GatedView, LocalAuthError, LocalAuthGate};
@@ -52,10 +54,11 @@ impl Person for Terminal {
     }
 }
 
-/// The key store of this computer, and whether it may ask the person to unlock it.
+/// The key store of this computer, whether it may ask the person to unlock it, and the notes about it.
 struct Keys {
     store: Option<Box<dyn KeyStore>>,
     asks: bool,
+    notes: Notes,
 }
 
 impl Keys {
@@ -64,12 +67,13 @@ impl Keys {
         Self {
             store: remember::system(),
             asks: ask::can_ask() && on_own_screen(&is_set),
+            notes: Notes::of_this_user(),
         }
     }
 
     fn remembered(&self) -> Option<Remembered<'_>> {
         let store = self.store.as_deref()?;
-        Some(Remembered::new(store, self.asks))
+        Some(Remembered::new(store, self.asks, &self.notes))
     }
 
     fn or_refused(&self) -> Result<Remembered<'_>> {
@@ -137,7 +141,9 @@ fn unlock_from(
             Ok(key) => return Ok(Unlock::Key(key)),
             Err(why) => {
                 is_outdated = why == NotOpened::DoesNotFit;
-                if let Some(line) = reason(&why, library, person.is_there()) {
+                if let Some(line) =
+                    reason(&why, library, remembered.is_noted(id), person.is_there())
+                {
                     person.say(&line);
                 }
             }
@@ -151,8 +157,9 @@ fn unlock_from(
 }
 
 /// What is said before the passphrase is asked for. Of a library that is not remembered, a person
-/// learns that it can be.
-fn reason(why: &NotOpened, library: &Path, is_there: bool) -> Option<String> {
+/// learns that it can be. That the key store does not answer concerns only who let it remember this
+/// library, which is what `is_noted` tells. For the others it is in the log.
+fn reason(why: &NotOpened, library: &Path, is_noted: bool, is_there: bool) -> Option<String> {
     match why {
         NotOpened::NotRemembered => is_there.then(|| {
             format!(
@@ -166,10 +173,12 @@ fn reason(why: &NotOpened, library: &Path, is_there: bool) -> Option<String> {
              needed."
                 .to_owned(),
         ),
-        NotOpened::KeyStore(why) => Some(format!(
-            "This computer can't look up whether it remembers this library: {why}. Its passphrase is \
-             needed."
-        )),
+        NotOpened::KeyStore(why) => is_noted.then(|| {
+            format!(
+                "This computer remembers this library, but can't open it now: {why}. Its passphrase \
+                 is needed."
+            )
+        }),
     }
 }
 
@@ -179,7 +188,7 @@ pub(crate) fn offer_to_replace(ws: &Workspace, unlock: &Unlock) {
     let is_json = crate::cli::wants_json(std::env::args_os());
     let keys = Keys::of_this_computer();
     if let Err(error) = replace_if_wanted(ws, unlock, is_json, &keys, &mut Terminal) {
-        eprintln!("{}", format!("Nothing was replaced: {error}").yellow());
+        eprintln!("{}", error.to_string().yellow());
     }
 }
 
@@ -205,13 +214,13 @@ fn replace_if_wanted(
     }
     if person.agrees("Replace it, so that this computer opens the library again?")? {
         let key = Workspace::unlock_key(ws.root(), passphrase.as_bytes())?;
-        keep(&remembered, ws, &key)?;
+        keep(&remembered, ws, &key).map_err(not_kept)?;
         person.say("This computer remembers the library.");
     }
     Ok(())
 }
 
-fn keep(remembered: &Remembered<'_>, ws: &Workspace, key: &UnlockKey) -> Result<(), KeyStoreError> {
+fn keep(remembered: &Remembered<'_>, ws: &Workspace, key: &UnlockKey) -> Result<(), NotRemembered> {
     let today = ZonedDateTime::now().date();
     remembered.remember(ws.device_id(), ws.library_name(), key, today)
 }
@@ -233,6 +242,11 @@ pub(crate) struct Gate {
 }
 
 impl Gate {
+    /// Whether the passphrase was given in this run, so that [`open`](Self::open) asks nobody.
+    pub(crate) fn is_passed(&self) -> bool {
+        self.is_passed
+    }
+
     /// The gate of a library that `unlock` opened.
     pub(crate) fn of(unlock: &Unlock) -> Self {
         Self {
@@ -312,7 +326,9 @@ fn remember_with(
     let remembered = keys.or_refused()?;
     let id = library_id(library)?;
     // Before the passphrase is typed for nothing.
-    remembered.can_be_asked(id).map_err(not_kept)?;
+    remembered
+        .can_be_asked(id)
+        .map_err(|why| not_kept(NotRemembered::Nothing(why)))?;
     if !stdin {
         person.say(COST);
     }
@@ -327,11 +343,15 @@ fn remember_with(
     })
 }
 
-fn not_kept(why: KeyStoreError) -> eyre::Report {
-    of_kind(
-        Kind::Failed,
-        format!("This computer can't remember the library: {why}."),
-    )
+fn not_kept(why: NotRemembered) -> eyre::Report {
+    let message = match why {
+        NotRemembered::Nothing(why) => format!("This computer can't remember the library: {why}."),
+        NotRemembered::Unsure(why) => format!(
+            "This computer may remember the library now, but not all went well: {why}. `capsule \
+             library forget` ends that."
+        ),
+    };
+    of_kind(Kind::Failed, message)
 }
 
 /// The id of the library at `library`, which must have been used.

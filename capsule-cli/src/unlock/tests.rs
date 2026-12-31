@@ -2,6 +2,7 @@ use std::collections::VecDeque;
 use std::path::PathBuf;
 use std::sync::Arc;
 
+use capsule_app::remember::KeyStoreError;
 use capsule_app::remember::testing::MockKeyStore;
 use capsule_core::crypto::primitives::Argon2Params;
 use tempfile::TempDir;
@@ -91,6 +92,7 @@ fn setting() -> Setting {
     let keys = Keys {
         store: Some(Box::new(Shared(store.clone()))),
         asks: false,
+        notes: Notes::new(dir.path().join("notes")),
     };
     Setting {
         _dir: dir,
@@ -177,6 +179,14 @@ fn the_prompt_says_why_it_comes_and_mentions_remembering() {
         KeyStoreError::TimedOut,
         KeyStoreError::Refused("a reason".to_owned()),
     ] {
+        // Who never let the computer remember this library reads nothing of its key store.
+        setting.store.state().down = Some(why.clone());
+        let mut person = typing(&[PASSPHRASE]);
+        setting.unlock(false, &mut person).unwrap();
+        assert!(person.heard.is_empty(), "{:?}", person.heard);
+
+        setting.store.state().down = None;
+        setting.remember();
         setting.store.state().down = Some(why.clone());
         let mut person = typing(&[PASSPHRASE]);
         let unlock = setting.unlock(false, &mut person).unwrap();
@@ -187,6 +197,8 @@ fn the_prompt_says_why_it_comes_and_mentions_remembering() {
             "{:?}",
             person.heard
         );
+        setting.store.state().down = None;
+        forget_with(&Which::Id(setting.id()), &setting.keys).unwrap();
     }
 }
 
@@ -258,6 +270,13 @@ fn remembering_says_what_it_costs_and_takes_only_the_right_passphrase() {
     assert_eq!(listed.len(), 1);
     assert!(line_of(&listed[0]).starts_with(&setting.id().to_string()));
 
+    // The key is stored beside an old one that stays: the person learns that it may be there.
+    let stuck = setting.store.add(setting.id(), &[7; 32]);
+    setting.store.state().stuck = vec![stuck];
+    setting.store.state().adds_beside = true;
+    let refused = remember(&mut typing(&[PASSPHRASE])).unwrap_err();
+    assert!(refused.to_string().contains("may remember"), "{refused}");
+
     // The passphrase is not asked for when it would be for nothing.
     setting.store.state().down = Some(KeyStoreError::Absent);
     let refused = remember(&mut Scripted::default()).unwrap_err();
@@ -265,6 +284,8 @@ fn remembering_says_what_it_costs_and_takes_only_the_right_passphrase() {
         refused.to_string().contains("no key store answers"),
         "{refused}"
     );
+    let refused = list_with(&setting.keys).unwrap_err();
+    assert!(refused.to_string().contains("no key store answers"));
 }
 
 #[test]

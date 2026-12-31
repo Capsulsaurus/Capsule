@@ -4,12 +4,16 @@
 //! What is remembered is the library's [`UnlockKey`], in the key store of the system, which is reached
 //! through a [`KeyStore`]. An item of it is found by the library's id
 //! ([`Workspace::library_id`](capsule_library::lifecycle::Workspace::library_id)) and by nothing else.
-//! Nothing here writes a file, and neither a key nor anything made of it is logged.
+//! No key is written to a file, and neither a key nor anything made of it is logged. [`Notes`] keeps
+//! the ids alone.
 
+use std::path::PathBuf;
 use std::time::Duration;
+use std::{fs, io};
 
 use capsule_core::crypto::pwkdf::UnlockKey;
 use capsule_library::lifecycle::LifecycleError;
+use directories::ProjectDirs;
 use jiff::civil::Date;
 use serde::Serialize;
 use thiserror::Error;
@@ -119,6 +123,17 @@ pub fn system() -> Option<Box<dyn KeyStore>> {
     None
 }
 
+/// Why a library is not remembered, or perhaps is.
+#[derive(Debug, Clone, PartialEq, Eq, Error)]
+pub enum NotRemembered {
+    /// Nothing was stored.
+    #[error(transparent)]
+    Nothing(KeyStoreError),
+    /// The key may be stored, and an older one beside it. [`Remembered::forget`] ends that.
+    #[error(transparent)]
+    Unsure(KeyStoreError),
+}
+
 /// Why a library was not opened with a key the key store has.
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
 pub enum NotOpened {
@@ -133,19 +148,74 @@ pub enum NotOpened {
     KeyStore(#[from] KeyStoreError),
 }
 
+/// Which libraries this user let the computer remember: an empty file for each, named by its id. When
+/// the key store does not answer, this alone tells whom that concerns. A note that is lost or stale
+/// costs or adds that one notice and nothing else, so no failure to keep it is one of the caller.
+#[derive(Debug, Clone)]
+pub struct Notes(Option<PathBuf>);
+
+impl Notes {
+    /// Those in the folder `dir`.
+    #[must_use]
+    pub fn new(dir: impl Into<PathBuf>) -> Self {
+        Self(Some(dir.into()))
+    }
+
+    /// Those of this user, whichever client asks. Empty on a system that has no place for them.
+    #[must_use]
+    pub fn of_this_user() -> Self {
+        let dirs = ProjectDirs::from("com", "Capsule", "Capsule CLI");
+        Self(dirs.map(|dirs| dirs.data_dir().join("remembered")))
+    }
+
+    fn path(&self, library: Uuid) -> Option<PathBuf> {
+        Some(self.0.as_ref()?.join(library.to_string()))
+    }
+
+    fn has(&self, library: Uuid) -> bool {
+        self.path(library).is_some_and(|path| path.exists())
+    }
+
+    fn add(&self, library: Uuid) {
+        let Some((dir, path)) = self.0.as_ref().zip(self.path(library)) else {
+            return;
+        };
+        if let Err(error) = fs::create_dir_all(dir).and_then(|()| fs::write(path, [])) {
+            tracing::warn!(%error, "that the library is remembered is not noted");
+        }
+    }
+
+    fn remove(&self, library: Uuid) {
+        let removed = self.path(library).map(fs::remove_file);
+        if let Some(Err(error)) = removed
+            && error.kind() != io::ErrorKind::NotFound
+        {
+            tracing::warn!(%error, "the note of a remembered library is not removed");
+        }
+    }
+}
+
 /// The items a computer has of libraries.
 #[derive(Clone, Copy)]
 pub struct Remembered<'a> {
     store: &'a dyn KeyStore,
     /// Whether the key store may ask the person to unlock it.
     asks: bool,
+    notes: &'a Notes,
 }
 
 impl<'a> Remembered<'a> {
-    /// Those in `store`, which may ask the person to unlock it only with `asks`.
+    /// Those in `store`, which may ask the person to unlock it only with `asks`, and the `notes` about
+    /// them.
     #[must_use]
-    pub fn new(store: &'a dyn KeyStore, asks: bool) -> Self {
-        Self { store, asks }
+    pub fn new(store: &'a dyn KeyStore, asks: bool, notes: &'a Notes) -> Self {
+        Self { store, asks, notes }
+    }
+
+    /// Whether `library` was remembered here, as far as the notes tell. It asks no key store.
+    #[must_use]
+    pub fn is_noted(&self, library: Uuid) -> bool {
+        self.notes.has(library)
     }
 
     /// The first key the store has for `library` that `fits` it.
@@ -209,7 +279,7 @@ impl<'a> Remembered<'a> {
     ///
     /// # Errors
     ///
-    /// [`KeyStoreError`]. The new item can then be there beside an old one that could not be deleted.
+    /// [`NotRemembered`]. It is noted as remembered when it may be.
     #[tracing::instrument(skip_all, fields(library = %library))]
     pub fn remember(
         &self,
@@ -217,9 +287,28 @@ impl<'a> Remembered<'a> {
         name: &str,
         key: &UnlockKey,
         today: Date,
-    ) -> Result<(), KeyStoreError> {
+    ) -> Result<(), NotRemembered> {
         let label = label(name, library, today);
-        self.unlocked(None, |store| store.put(library, &label, key.as_bytes()))?;
+        let put = self.unlocked(None, |store| store.put(library, &label, key.as_bytes()));
+        put.map_err(|why| match why {
+            // The person can still say yes to a question that nobody waits for any more.
+            KeyStoreError::TimedOut => {
+                self.notes.add(library);
+                NotRemembered::Unsure(why)
+            }
+            why => NotRemembered::Nothing(why),
+        })?;
+        self.notes.add(library);
+        self.leave_only(library, key).map_err(|why| {
+            tracing::warn!(%why, "the key is stored, and it is not known that it is the only one");
+            NotRemembered::Unsure(why)
+        })?;
+        tracing::info!("the library is remembered");
+        Ok(())
+    }
+
+    /// See that the item of `library` with `key` is there, and delete the others.
+    fn leave_only(&self, library: Uuid, key: &UnlockKey) -> Result<(), KeyStoreError> {
         // A store may add in place of one item of several, or of none. Only one is left, and none goes
         // before the new one is seen to be there.
         let mut items = self.store.items(Some(library))?;
@@ -234,7 +323,6 @@ impl<'a> Remembered<'a> {
         for item in &items {
             self.store.delete(item)?;
         }
-        tracing::info!("the library is remembered");
         Ok(())
     }
 
@@ -262,6 +350,7 @@ impl<'a> Remembered<'a> {
         if !self.store.items(Some(library))?.is_empty() {
             return Err(KeyStoreError::Refused("it kept the key".to_owned()));
         }
+        self.notes.remove(library);
         tracing::info!(items = items.len(), "the library is forgotten");
         Ok(items.len())
     }

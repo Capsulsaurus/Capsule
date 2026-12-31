@@ -772,8 +772,21 @@ async fn dispatch(command: Commands) -> Result<()> {
                 json,
             } => {
                 use tui::library::catalogue;
-                let ws = open_workspace(&library, passphrase_stdin)?;
+                let (ws, gate) = open_gated(&library, passphrase_stdin)?;
                 let mut listing = catalogue::listing(&catalogue::collect(&ws), view.into());
+                if !gate.is_passed() {
+                    let ids = ws.asset_ids().into_iter();
+                    let gated = ids
+                        .filter(|id| ws.is_hidden(id) || ws.is_trashed(id))
+                        .collect();
+                    let left_out = listing.leave_out(&gated);
+                    if left_out > 0 {
+                        eprintln!(
+                            "Left out: {left_out} photos that are hidden or in the trash. \
+                             --passphrase-stdin takes the passphrase and lists them too."
+                        );
+                    }
+                }
                 let place = LocationQuery::new(bbox, near);
                 if let Some(place) = place {
                     listing.keep(&ws.assets_at(place)?);
@@ -1065,7 +1078,10 @@ async fn dispatch(command: Commands) -> Result<()> {
             passphrase_stdin,
             json,
         } => {
-            let ws = open_workspace(&library, passphrase_stdin)?;
+            let (ws, gate) = open_gated(&library, passphrase_stdin)?;
+            // It writes every original of the scope, and which of them are hidden is not known before
+            // the server's records are read.
+            gate.open(&ws)?;
             let scope = match (album, asset) {
                 (Some(album), _) => restore::RestoreScope::Album(album),
                 (None, Some(asset)) => restore::RestoreScope::Asset(asset),
@@ -3445,8 +3461,11 @@ async fn export_command(command: ExportCommands) -> Result<()> {
             run_export(&ws, &plan, &library, run).await
         }
         ExportCommands::Resume { job, library, run } => {
-            let ws = open_workspace(&library.library, library.passphrase_stdin)?;
+            let (ws, gate) = open_gated(&library.library, library.passphrase_stdin)?;
             let plan = ws.export_plan(&job)?;
+            if plan.options.include_hidden {
+                gate.open(&ws)?;
+            }
             let existing = plan.destination.ancestors().find(|path| path.is_dir());
             let free = existing.and_then(|path| available_bytes(path).ok());
             for warning in export::warnings(&plan, free) {
