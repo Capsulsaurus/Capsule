@@ -13,12 +13,12 @@ Capsule · Import · Signed in
 │  Library                                                                               │
 │  Library passphrase                                                                    │
 │                                                                                        │
-│Done: 3 imported, 0 duplicate(s), 2 error(s).                                           │
+│Done:                                                                                   │
+│  3 files were imported                                                                 │
+│Needs attention:                                                                        │
+│  2 could not be read or imported                                                       │
 │✗ /photos/bad-0.jpg: permission denied                                                  │
 │✗ /photos/bad-1.jpg: permission denied                                                  │
 │Imported assets stay on this device until they are pushed: press p.                     │
-│                                                                                        │
-│Scriptable: `capsule import PATH… --library PATH [--provider takeout] --json`.          │
-│                                                                                        │
 └────────────────────────────────────────────────────────────────────────────────────────┘
 a Add a source  x Remove a source  k Switch kind  e Run the import  p Push  q Quit  ? Show

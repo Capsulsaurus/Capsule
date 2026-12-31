@@ -37,7 +37,8 @@ async fn a_streaming_import_that_is_interrupted_stops_and_the_next_goes_on() {
             "--stream",
             text(&photos),
         ];
-        let is_released = |line: &str| line.contains("uploaded and released");
+        let is_released =
+            |line: &str| line.starts_with('✓') && line.contains("uploaded and released");
 
         let mut child = machine.spawn(&args);
         let stderr = logs(&mut child);

@@ -41,10 +41,14 @@ is a newer one, such as an automatic one, `zfs rollback` refuses and names `-r`,
 **2. Try the smallest folder.** You choose the passphrase here. Write it down, because nobody can reset it.
 
 ```sh
-capsule import ./2019 --library ./library --relocate --dry-run   # changes nothing; good: "0 unreadable"
-capsule import ./2019 --library ./library --relocate             # good: "0 error(s)"
+capsule import ./2019 --library ./library --relocate --dry-run   # changes nothing; read "Needs attention:"
+capsule import ./2019 --library ./library --relocate             # good: "Done:", the same numbers
 capsule library check --content --library ./library              # good: "0 problem(s) found"
 ```
+
+Both imports list under `Needs attention:` what to look at. A file that
+could not be read is not in the library. An empty photo or video is not either: it is probably a failed copy and stays
+where it is. Look for a whole one on the phone or in a backup, put it at the same place, and import again.
 
 **3. Import the rest.** Close programs that use the files, and stop sync tools. Name the folders beside `library`, not the
 one around it.
@@ -52,7 +56,7 @@ one around it.
 ```sh
 capsule import ./2020 --library ./library --relocate             # takes several folders at once too
 capsule library check --content --library ./library              # reads every photo back
-find . -path ./library -prune -o -type f -print                  # what stayed behind, such as duplicates
+find . -path ./library -prune -o -type f -print                  # what stayed behind, such as copies and empty files
 capsule library previews --library ./library                     # makes the previews that are missing, if any
 ```
 

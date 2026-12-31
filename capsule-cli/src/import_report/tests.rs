@@ -1,7 +1,7 @@
 use std::path::PathBuf;
 
 use capsule_core::exif::LeftOut;
-use capsule_library::import::{NotEnoughSpace, PlanCounts, SourceGone};
+use capsule_library::import::{EmptyFile, NotEnoughSpace, PlanCounts, SourceGone};
 use capsule_library::library::LibraryGone;
 use uuid::Uuid;
 
@@ -41,6 +41,10 @@ fn ran(outcomes: Vec<(PathBuf, ImportOutcome)>) -> ImportExecutionSummary {
         },
         ..ImportExecutionSummary::default()
     }
+}
+
+fn summary_line(report: &ImportReport) -> String {
+    summary_lines(report).join("\n")
 }
 
 /// What lets a stranded original go back is said of what is there now: its place is taken, or the
@@ -84,9 +88,8 @@ fn the_report_names_the_photos_without_a_preview_yet() {
     let named: Vec<bool> = report.outcomes.iter().map(|o| o.preview_to_make).collect();
     assert_eq!(named, [true, false]);
     assert!(
-        summary_line(&report).contains(
-            "1 with a thumbnail and no preview yet; 'capsule library previews' makes them."
-        )
+        summary_line(&report)
+            .contains("1 has a thumbnail and no preview yet; 'capsule library previews' makes it")
     );
 }
 
@@ -118,9 +121,9 @@ fn the_report_names_the_photos_whose_pictures_could_not_be_written() {
     );
     let line = summary_line(&report);
     assert!(
-        line.contains("1 imported whole, but their thumbnails or previews could not be written")
+        line.contains("1 was imported whole, but its thumbnail or preview could not be written")
     );
-    assert!(line.contains("'capsule library previews' makes them"));
+    assert!(line.contains("'capsule library previews' makes it"));
     assert!(!line.contains("no preview yet"), "{line}");
 }
 
@@ -145,8 +148,8 @@ fn the_report_names_the_embedded_text_that_was_not_taken() {
     assert_eq!(json["outcomes"][1]["not_taken"], serde_json::json!([]));
     assert_eq!(
         summary_line(&report),
-        "Done: 2 imported, 0 duplicate(s), 0 error(s). 1 with a caption, keyword or rating that \
-         was not all taken; their originals keep it."
+        "Done:\n  2 files were imported\nNeeds attention:\n  1 has a caption, keyword or rating \
+         that was not all taken; its original keeps it"
     );
 }
 
@@ -173,8 +176,8 @@ fn the_report_names_the_attributes_that_were_not_taken() {
     );
     assert_eq!(
         summary_line(&report),
-        "Done: 2 imported, 0 duplicate(s), 0 error(s). 1 with extended attributes, such as a file \
-         manager's tags, that the library does not have; '--json' names them."
+        "Done:\n  2 files were imported\nNeeds attention:\n  1 has extended attributes, such as a \
+         file manager's tags, that the library does not have; '--json' names them"
     );
 }
 
@@ -223,9 +226,9 @@ fn the_report_names_the_files_that_do_not_say_when_they_were_taken() {
     );
     assert_eq!(
         summary_line(&report),
-        "Done: 6 imported, 0 duplicate(s), 0 error(s). 2 that do not say when they were taken are \
-         dated by their file; 'capsule repair capture-time' lists them. 1 without any usable date \
-         got the time of the import; 'capsule repair capture-time' lists them."
+        "Done:\n  6 files were imported\nNeeds attention:\n  \
+         2 do not say when they were taken and are dated by their file; 'capsule repair capture-time' lists them\n  \
+         1 has no usable date and got the time of the import; 'capsule repair capture-time' lists it"
     );
 }
 
@@ -242,8 +245,8 @@ fn a_packet_that_was_not_read_is_counted_apart() {
     assert_eq!(report.outcomes[0].not_taken, ["xmp"]);
     assert_eq!(
         summary_line(&report),
-        "Done: 1 imported, 0 duplicate(s), 0 error(s). 1 with XMP metadata that was not read and \
-         may hold a caption, keywords or a rating; their originals keep it."
+        "Done:\n  1 file was imported\nNeeds attention:\n  1 has XMP metadata that was not read and \
+         may hold a caption, keywords or a rating; its original keeps it"
     );
 }
 
@@ -367,8 +370,9 @@ fn the_summary_line_names_deferred_and_failed_derivatives() {
     let report = ImportReport::new(7, 7, &summary());
     assert_eq!(
         summary_line(&report),
-        "Done: 5 imported, 1 duplicate(s), 1 error(s). 2 without previews until a build has \
-         their codec. 1 in a supported format did not decode; their originals are kept."
+        "Done:\n  5 files were imported\n  1 is a byte-for-byte copy of a file in the library or earlier in \
+         this import, and stays where it is\n  2 have no previews until a build has their codec\n\
+         Needs attention:\n  1 could not be read or imported\n  1 in a supported format did not decode; its original is kept"
     );
 
     let clean = ImportReport::new(
@@ -382,9 +386,91 @@ fn the_summary_line_names_deferred_and_failed_derivatives() {
     );
     assert_eq!(
         summary_line(&clean),
-        "Done: 1 imported, 0 duplicate(s), 0 error(s)."
+        "Done:\n  1 file was imported\nNothing needs attention."
     );
     assert_eq!(clean.left_undone(), None);
+}
+
+/// A phone puts a `.nomedia` in many folders. It is listed, and a run is not partial for it.
+#[test]
+fn an_empty_file_that_is_no_photo_is_nothing_to_look_at() {
+    let nomedia = ImportOutcome::Empty(EmptyFile::OtherNoBytes);
+    let summary = ran(vec![
+        imported("/src/photo.jpg", DerivativeStatus::Decoded, 0),
+        ("/src/.nomedia".into(), nomedia),
+    ]);
+    let report = ImportReport::new(2, 2, &summary);
+    assert_eq!((report.empty, report.other_empty), (0, 1));
+    assert_eq!(report.left_undone(), None);
+    let said = summary_line(&report);
+    assert!(
+        said.contains("  1 is empty (0 bytes) and by its name no photo"),
+        "{said}"
+    );
+    assert!(said.ends_with("Nothing needs attention."), "{said}");
+    let line = &serde_json::to_value(&report).unwrap()["outcomes"][0];
+    assert_eq!(line["status"], "other_empty");
+}
+
+/// Issue #2106: a file that a failed copy left is no duplicate and no success, and has a status of its
+/// own.
+#[test]
+fn an_empty_file_is_counted_and_listed_as_that() {
+    let empty = |name: &str, why| (PathBuf::from(name), ImportOutcome::Empty(why));
+    let summary = ran(vec![
+        imported("/src/photo.jpg", DerivativeStatus::Decoded, 0),
+        empty("/src/a.heic", EmptyFile::NoBytes),
+        empty("/src/a.xmp", EmptyFile::Beside("/src/a.heic".into())),
+        empty("/src/b.mp4", EmptyFile::OnlyZeros(9)),
+    ]);
+    let report = ImportReport::new(3, 4, &summary);
+    assert_eq!(
+        (report.empty, report.beside_empty, report.other_empty),
+        (2, 1, 0)
+    );
+    assert_eq!((report.duplicates, report.errors), (0, 0));
+    let json = serde_json::to_value(&report).expect("the report serializes");
+    let line = |at: usize| {
+        let line = &json["outcomes"][at];
+        (
+            line["status"].as_str().unwrap(),
+            line["error"].as_str().unwrap(),
+        )
+    };
+    assert_eq!(
+        line(0),
+        ("empty", "empty (0 bytes), probably a failed copy")
+    );
+    assert_eq!(
+        line(1),
+        (
+            "beside_empty",
+            "it belongs to /src/a.heic, which is empty, and stays beside it"
+        )
+    );
+    assert_eq!(
+        line(2),
+        (
+            "empty",
+            "all of its 9 bytes are zero, probably a failed copy"
+        )
+    );
+    let said = summary_line(&report);
+    let (_, attention) = said
+        .split_once("Needs attention:")
+        .expect("it needs a look");
+    assert!(
+        attention.contains("2 are empty (0 bytes, or only zero bytes)"),
+        "{said}"
+    );
+    assert!(attention.contains("1 belongs to an empty file"), "{said}");
+    let failure = report.shortfall().expect("it is partial");
+    assert_eq!(failure.kind, Kind::Partial);
+    assert!(
+        failure.message.contains("2 file(s) are empty"),
+        "{}",
+        failure.message
+    );
 }
 
 /// A dead disk that nothing was read of cannot be known as one. The run says what it may be.

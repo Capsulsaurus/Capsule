@@ -659,6 +659,8 @@
     <string name="app_import_folders_count_by_file">С датой своего файла, так как время съёмки в них не указано: %s</string>
     <string name="app_import_folders_count_damaged">Импортировано, но изображение не читается: %s</string>
     <string name="app_import_folders_count_duplicates">Уже в медиатеке или повторяются в папках: %s</string>
+    <string name="app_import_folders_count_empty">Пустые файлы, вероятно неудачные копии, и связанные с ними файлы. Они остаются на месте: %s</string>
+    <string name="app_import_folders_count_empty_other">Пустые файлы, которые, судя по имени, не фото и не видео. Они остаются на месте: %s</string>
     <string name="app_import_folders_count_excluded">Исключено по вашему выбору: %s</string>
     <string name="app_import_folders_count_failed">Не удалось прочитать или импортировать: %s</string>
     <string name="app_import_folders_count_import_time">Без даты, поэтому получили время импорта: %s</string>

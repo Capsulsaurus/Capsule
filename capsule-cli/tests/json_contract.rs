@@ -589,8 +589,8 @@ fn redact_asset_ids(text: &str) -> String {
 }
 
 /// Every file is kept whatever the build can decode (issue #695): a HEIC, a video, a document
-/// and a zero-byte file all import, and the report says which arrived without derivatives and
-/// why.
+/// all import, and the report says which arrived without derivatives and why. A zero-byte file is
+/// no original, and is listed as what it is (issue #2106).
 #[test]
 fn import_json_reports_every_file_and_its_deferred_derivatives() {
     let scratch = Scratch::new();
@@ -619,10 +619,33 @@ fn import_json_reports_every_file_and_its_deferred_derivatives() {
     )));
 }
 
-/// A source that cannot be read plans nothing, and the report still names it as a failed file
-/// and counts it as an error rather than claiming an empty success.
+/// A source of which nothing can be read plans nothing, and the report still names the file and counts
+/// it as an error rather than claiming an empty success.
+#[cfg(unix)]
 #[test]
 fn import_json_reports_an_unreadable_source_when_nothing_is_planned() {
+    let scratch = Scratch::new();
+    library(&scratch, 0);
+    let source = scratch.0.join("source");
+    std::fs::create_dir_all(&source).expect("create source dir");
+    std::os::unix::fs::symlink("nothing", source.join("broken.jpg")).expect("link");
+    insta::assert_snapshot!(run(
+        &scratch,
+        &[
+            "import",
+            path(&source),
+            "--library",
+            path(&scratch.library()),
+            "--passphrase-stdin",
+            "--json",
+        ],
+    ));
+}
+
+/// A source that is not there ends the import before the passphrase is read, and the error has each
+/// wrong path in fields (issue #2106).
+#[test]
+fn import_json_names_each_wrong_path_in_fields() {
     let scratch = Scratch::new();
     library(&scratch, 0);
     let missing = scratch.0.join("not-there");

@@ -16,9 +16,9 @@ use capsule_core::domain::ImportMode;
 use capsule_core::drop::LinkCaps;
 use capsule_library::file_metadata::FileMetadata;
 use capsule_library::import::{
-    CannotRelocate, DefaultAlbumContext, Exclusions, ExportFound, ForeignExports, ImportConfig,
-    ImportOutcome, ImportProgressEvent, ImportRecords, ImportStop, KnownSources, ScanResult,
-    SourceAdapter, SourceMetadataIndex, TakeoutAdapter, execute_with_source_metadata, plan,
+    DefaultAlbumContext, Exclusions, ExportFound, ForeignExports, ImportConfig, ImportOutcome,
+    ImportProgressEvent, ImportRecords, ImportStop, KnownSources, ScanResult, SourceAdapter,
+    SourceMetadataIndex, TakeoutAdapter, execute_with_source_metadata, plan,
     scan_paths_with_records,
 };
 use capsule_library::library::{Library, LibraryError, available_bytes, open_library};
@@ -81,6 +81,7 @@ mod failure;
 pub mod federation;
 pub mod foreign_export;
 pub mod i18n;
+mod import_paths;
 pub mod import_report;
 pub mod import_run;
 mod import_stop;
@@ -383,7 +384,7 @@ async fn import_streaming(
             println!("{}", line.yellow());
         }
         print_folders(report.folder_albums.as_ref());
-        println!("{}", import_stream::summary_line(report).green());
+        print_summary(&import_stream::summary_lines(report));
         print_not_joined(&report.not_joined);
         if let Some(moved) = &report.moved_duplicates {
             println!("{}", remote::move_release_line(moved).green());
@@ -392,6 +393,17 @@ async fn import_streaming(
             }
         }
     })
+}
+
+/// Print the summary of an import, whose first line says how it ended.
+fn print_summary(lines: &[String]) {
+    for (at, line) in lines.iter().enumerate() {
+        match line.as_str() {
+            _ if at == 0 => println!("{}", line.green()),
+            import_report::NEEDS_ATTENTION => println!("{}", line.yellow()),
+            line => println!("{line}"),
+        }
+    }
 }
 
 /// Name each file that an import could not put with the photo beside it.
@@ -437,13 +449,16 @@ fn progress_line(path: &Path, outcome: &ImportOutcome) -> ColoredString {
                 line.green()
             }
         }
-        ImportOutcome::DuplicateSkipped { .. } => format!("= {msg} (duplicate)").yellow(),
+        ImportOutcome::DuplicateSkipped { .. } => {
+            format!("= {msg} ({})", import_report::HELD).yellow()
+        }
         ImportOutcome::CopySkipped { of } => {
             format!("= {msg} ({})", import_report::copy_of(of)).yellow()
         }
         ImportOutcome::LeftInPlace(reason) => {
             format!("? {msg} (stays where it is: {reason})").yellow()
         }
+        ImportOutcome::Empty(why) => format!("? {msg} (not imported: {why})").yellow(),
         ImportOutcome::NotPutBack(stranded) => {
             format!("✗ {msg} ({})", import_report::not_put_back(stranded)).red()
         }
@@ -802,7 +817,8 @@ async fn dispatch(command: Commands) -> Result<()> {
             // With `--json` stdout carries exactly one document, the report, so every progress
             // line below is for a person only.
             let human = !json;
-            // Before the passphrase is asked for.
+            // Before the passphrase is asked for, and before the scan, which can take long.
+            import_paths::check(&paths, &library, relocate)?;
             let exclusions = Exclusions::new(&exclude).map_err(|e| usage(e.to_string()))?;
             let foreign = if as_files {
                 ForeignExports::AsFiles
@@ -827,10 +843,6 @@ async fn dispatch(command: Commands) -> Result<()> {
                     passphrase_stdin,
                     json,
                 });
-            }
-            if relocate {
-                // Before the scan, which takes long for the sources this is for.
-                check_relocation(&paths, &library)?;
             }
             if human {
                 println!(
@@ -968,9 +980,8 @@ async fn dispatch(command: Commands) -> Result<()> {
                 print_folders(report.folder_albums.as_ref());
                 if nothing {
                     println!("{}", "Nothing to import.".yellow());
-                } else {
-                    println!("{}", import_report::summary_line(report).green());
                 }
+                print_summary(&import_report::summary_lines(report));
                 print_not_joined(&report.not_joined);
             });
 
@@ -1905,6 +1916,7 @@ async fn refuse_password_if_disabled(remote: &remote::RemoteConfig) -> Result<bo
             kind: Kind::Refused,
             code: Some(capsule_i18n::error_codes::AUTH_PASSWORD_DISABLED.to_owned()),
             message: password_disabled_refusal(),
+            details: None,
         }));
     }
     Ok(disabled)
@@ -3375,14 +3387,6 @@ fn stranded_notice(stranded: &StrandedOriginal) -> String {
         stranded.why,
         import_report::way_back(stranded)
     )
-}
-
-/// Refuse `--relocate` for `paths` that could not be moved into `library` in place.
-fn check_relocation(paths: &[PathBuf], library: &Path) -> Result<()> {
-    capsule_library::import::check_relocation(paths, library).map_err(|error| match error {
-        CannotRelocate::Io { .. } => eyre!("Looking at the source and the library failed: {error}"),
-        refused => usage(format!("--relocate: {refused}.")),
-    })
 }
 
 /// How an import with these flags, which exclude each other, takes its files.

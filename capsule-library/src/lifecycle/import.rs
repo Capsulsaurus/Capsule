@@ -922,6 +922,7 @@ impl ReadSource {
             stat,
             times,
             copy,
+            ..
         } = staged;
         let copy = copy?;
         let ext = original_ending(src);

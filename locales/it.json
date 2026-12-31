@@ -3329,6 +3329,16 @@
     "origin": "machine",
     "source": "1e78f15a36f6f3d9"
   },
+  "app.import_folders.count.empty": {
+    "message": "File vuoti, probabilmente copie non riuscite, e i file associati. Restano dove sono: {count}",
+    "origin": "machine",
+    "source": "f3713f7eda01eaad"
+  },
+  "app.import_folders.count.empty_other": {
+    "message": "File vuoti che, dal nome, non sono foto né video. Restano dove sono: {count}",
+    "origin": "machine",
+    "source": "78a86c24b469ce69"
+  },
   "app.import_folders.count.excluded": {
     "message": "Esclusi come richiesto: {count}",
     "origin": "machine",

@@ -13,6 +13,7 @@ use capsule_core::crypto::hash::{Hash32, Sha256Hasher, hash_bytes};
 use uuid::Uuid;
 
 use crate::import::archive::{FileTimes, SourceFile, SourceStat};
+use crate::import::empty::ZeroWatch;
 use crate::import::relocate::{InPlace, LeftInPlace, Volume};
 use crate::library::available_bytes;
 use crate::library::volume::faults;
@@ -47,6 +48,8 @@ pub(crate) enum ReadError {
 #[derive(Debug)]
 pub(crate) struct StagedSource {
     pub(crate) hash: Hash32,
+    /// Whether it has bytes and each of them is zero.
+    pub(crate) only_zeros: bool,
     /// The file as it was when it was opened.
     pub(crate) stat: SourceStat,
     pub(crate) times: FileTimes,
@@ -136,6 +139,7 @@ impl Staging {
             Err(io::Error::other("no copy was asked for"))
         };
         let mut hasher = Sha256Hasher::new();
+        let mut zeros = ZeroWatch::new();
         let mut buffer = vec![0; BUFFER];
         let mut len = 0;
         loop {
@@ -151,6 +155,7 @@ impl Staging {
             };
             len += read as u64;
             hasher.update(&buffer[..read]);
+            zeros.see(&buffer[..read]);
             if let Ok((_, out)) = &mut copy
                 && let Err(error) = out.write_all(&buffer[..read])
             {
@@ -174,6 +179,7 @@ impl Staging {
         );
         Ok(Some(StagedSource {
             hash: hasher.finalize(),
+            only_zeros: zeros.only_zeros(),
             stat,
             times,
             copy: copy.map(|(copy, _)| Kept::Copy(copy)),
@@ -212,8 +218,11 @@ impl Staging {
         let len = bytes.len() as u64;
         let (copy, mut file) = self.create(len)?;
         file.write_all(bytes)?;
+        let mut zeros = ZeroWatch::new();
+        zeros.see(bytes);
         Ok(StagedSource {
             hash: hash_bytes(bytes),
+            only_zeros: zeros.only_zeros(),
             stat: SourceStat {
                 len,
                 modified: None,
