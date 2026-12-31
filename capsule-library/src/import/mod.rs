@@ -6,6 +6,7 @@ pub(crate) mod archive;
 pub(crate) mod attributes;
 pub(crate) mod camera;
 pub(crate) mod dry_run;
+pub(crate) mod empty;
 pub(crate) mod enrichment;
 pub(crate) mod exclude;
 pub(crate) mod executor;
@@ -33,6 +34,7 @@ pub use camera::{
 };
 pub use capsule_core::import::*;
 pub use dry_run::{FileForecast, ForesightError, foresee, foresee_relocation};
+pub use empty::EmptyFile;
 pub use enrichment::{FAVORITE_RATING, SourceMetadataIndex, sidecar_enrichment};
 pub use exclude::{BadPattern, Exclusions, literally, pattern_of_folder};
 pub use executor::{

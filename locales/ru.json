@@ -3364,6 +3364,16 @@
     "origin": "machine",
     "source": "1e78f15a36f6f3d9"
   },
+  "app.import_folders.count.empty": {
+    "message": "Пустые файлы, вероятно неудачные копии, и связанные с ними файлы. Они остаются на месте: {count}",
+    "origin": "machine",
+    "source": "f3713f7eda01eaad"
+  },
+  "app.import_folders.count.empty_other": {
+    "message": "Пустые файлы, которые, судя по имени, не фото и не видео. Они остаются на месте: {count}",
+    "origin": "machine",
+    "source": "78a86c24b469ce69"
+  },
   "app.import_folders.count.excluded": {
     "message": "Исключено по вашему выбору: {count}",
     "origin": "machine",

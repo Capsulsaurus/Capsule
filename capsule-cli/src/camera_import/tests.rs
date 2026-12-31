@@ -361,10 +361,7 @@ fn the_summary_names_every_object_left_on_the_camera() {
             .any(|l| l.contains("DSC00002.JPG") && l.contains("refused"))
     );
     assert!(lines.iter().any(|l| l.contains("run the import again")));
-    assert_eq!(
-        lines.last().unwrap(),
-        &import_report::summary_line(&report.import)
-    );
+    assert!(lines.ends_with(&import_report::summary_lines(&report.import)));
 
     report.import.not_joined = vec![import_report::NotJoinedFile {
         path: "/lib/x/DSC00001.ARW".into(),

@@ -3364,6 +3364,16 @@
     "origin": "machine",
     "source": "1e78f15a36f6f3d9"
   },
+  "app.import_folders.count.empty": {
+    "message": "빈 파일(복사 실패로 추정)과 관련 파일. 원래 위치에 그대로 둡니다: {count}",
+    "origin": "machine",
+    "source": "f3713f7eda01eaad"
+  },
+  "app.import_folders.count.empty_other": {
+    "message": "이름으로 보아 사진이나 동영상이 아닌 빈 파일. 원래 위치에 그대로 둡니다: {count}",
+    "origin": "machine",
+    "source": "78a86c24b469ce69"
+  },
   "app.import_folders.count.excluded": {
     "message": "요청에 따라 제외됨: {count}",
     "origin": "machine",

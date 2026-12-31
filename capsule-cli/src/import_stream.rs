@@ -7,12 +7,11 @@
 //! not, so the window runs on a blocking section of a multi-thread runtime.
 
 use std::cell::RefCell;
-use std::fmt::Write as _;
 
 use capsule_core::crypto::hash::Hash32;
 use capsule_core::sidecar::CaptureSource;
 use capsule_library::import::{
-    AssetUploader, CancellationToken, ImportActionPlan, ImportConfig, ImportOutcome,
+    AssetUploader, CancellationToken, EmptyFile, ImportActionPlan, ImportConfig, ImportOutcome,
     SourceMetadataIndex, StreamHalt, StreamedState, StreamingError, StreamingEvent,
     StreamingOptions, StreamingReport, UploadHalt, execute_streaming, way_past,
 };
@@ -26,9 +25,11 @@ use thiserror::Error;
 use tokio::runtime::Handle;
 use uuid::Uuid;
 
+use crate::import_report::facts::Facts;
 use crate::import_report::folders::{Filed, FolderReport};
 use crate::import_report::{
-    NotJoinedFile, TextLeft, attributes_left, not_joined_sentence, stand_in_dates,
+    NOT_JOINED, NotJoinedFile, TextLeft, empty_sentence, not_joined_sentence, say_attributes,
+    say_copies, say_empty, say_set_aside, say_stand_in_dates,
 };
 use crate::remote::{
     self, AssetPushStatus, MoveReleaseSummary, MovedSource, PushOptions, PushRun, RemoteConfig,
@@ -75,6 +76,22 @@ pub enum StreamFileStatus {
     Excluded,
     /// A symbolic link to a folder. Nothing behind it was looked at.
     LinkNotFollowed,
+    /// It has no bytes, or only zero bytes, and is probably a failed copy. It stays where it is.
+    Empty,
+    /// A sidecar of such a file, which stays beside it.
+    BesideEmpty,
+    /// It has no bytes, and is no photo or video by its name. It stays where it is.
+    OtherEmpty,
+}
+
+/// The status and the reason of a file that is empty or belongs to one that is.
+fn empty(why: &EmptyFile) -> (StreamFileStatus, Option<String>) {
+    let status = match why {
+        EmptyFile::NoBytes | EmptyFile::OnlyZeros(_) => StreamFileStatus::Empty,
+        EmptyFile::Beside(_) => StreamFileStatus::BesideEmpty,
+        EmptyFile::OtherNoBytes => StreamFileStatus::OtherEmpty,
+    };
+    (status, Some(why.to_string()))
 }
 
 /// One source file's line of the report.
@@ -147,6 +164,12 @@ pub struct StreamImportReport {
     pub duplicates: usize,
     /// Files that could not be read or committed.
     pub errors: usize,
+    /// Files with no bytes, or with only zero bytes, counted as without `--stream`.
+    pub empty: usize,
+    /// Sidecars that stay beside such a file, because they belong to it.
+    pub beside_empty: usize,
+    /// Files with no bytes that are no photo or video by their name.
+    pub other_empty: usize,
     /// Exporter sidecars that describe no file of the export.
     pub sidecars_without_pair: usize,
     /// Files `--exclude` left out.
@@ -223,6 +246,7 @@ impl StreamImportReport {
                 StreamedState::Retained(reason) => {
                     (StreamFileStatus::Retained, Some(reason.as_str().to_owned()))
                 }
+                StreamedState::Empty(why) => empty(why),
                 StreamedState::UploadHalted => (StreamFileStatus::UploadPaused, detail.clone()),
                 StreamedState::ImportFailed(reason) => {
                     (StreamFileStatus::Failed, Some(reason.clone()))
@@ -253,6 +277,9 @@ impl StreamImportReport {
             retained: count(StreamFileStatus::Retained) + count(StreamFileStatus::UploadPaused),
             duplicates: count(StreamFileStatus::Duplicate),
             errors: count(StreamFileStatus::Failed),
+            empty: count(StreamFileStatus::Empty),
+            beside_empty: count(StreamFileStatus::BesideEmpty),
+            other_empty: count(StreamFileStatus::OtherEmpty),
             sidecars_without_pair: count(StreamFileStatus::SidecarWithoutPair),
             excluded: count(StreamFileStatus::Excluded),
             links_not_followed: count(StreamFileStatus::LinkNotFollowed),
@@ -331,6 +358,9 @@ impl StreamImportReport {
                 "the sources the library already held were kept, because {error}"
             ));
         }
+        if let Some(sentence) = empty_sentence(self.empty) {
+            return Some(sentence);
+        }
         if let Some(sentence) = not_joined_sentence(self.not_joined.len()) {
             return Some(sentence);
         }
@@ -348,36 +378,64 @@ impl StreamImportReport {
     }
 }
 
-/// The closing line a person reads.
+/// The summary a person reads.
 #[must_use]
-pub fn summary_line(report: &StreamImportReport) -> String {
-    let mut line = format!(
-        "Done: {} imported and released, {} kept on this device, {} duplicate(s), {} error(s).",
-        report.released, report.retained, report.duplicates, report.errors
+pub fn summary_lines(report: &StreamImportReport) -> Vec<String> {
+    let mut facts = Facts::default();
+    facts.total(
+        report.released,
+        "file was imported, uploaded and released from this device",
+        "files were imported, uploaded and released from this device",
     );
-    if report.released_earlier + report.kept_earlier > 0 {
-        let _ = write!(
-            line,
-            " Of an earlier run's originals, {} released, {} still kept.",
-            report.released_earlier, report.kept_earlier
-        );
-    }
-    for sentence in crate::import_report::set_aside(report.excluded, report.links_not_followed) {
-        let _ = write!(line, " {sentence}");
-    }
-    if let Some(sentence) = not_joined_sentence(report.not_joined.len()) {
-        let _ = write!(line, " {sentence}");
-    }
+    facts.plain(
+        report.released_earlier,
+        "original of an earlier run was released",
+        "originals of an earlier run were released",
+    );
+    say_copies(&mut facts, report.duplicates);
+    facts.plain(
+        report.excluded,
+        "was left out by --exclude",
+        "were left out by --exclude",
+    );
+    facts.attention(
+        report.retained,
+        "was imported and is kept on this device",
+        "were imported and are kept on this device",
+    );
+    facts.attention(
+        report.kept_earlier,
+        "original of an earlier run is still kept",
+        "originals of an earlier run are still kept",
+    );
+    facts.attention(
+        report.errors,
+        "could not be read or imported",
+        "could not be read or imported",
+    );
+    say_empty(
+        &mut facts,
+        report.empty,
+        report.beside_empty,
+        report.other_empty,
+    );
+    facts.attention(report.not_joined.len(), NOT_JOINED, NOT_JOINED);
+    say_set_aside(
+        &mut facts,
+        report.sidecars_without_pair,
+        report.links_not_followed,
+    );
     let text = TextLeft {
         not_taken: report.text_not_taken,
         not_read: report.xmp_not_read,
     };
-    let dates = stand_in_dates(report.dated_by_filesystem, report.undated);
-    let attributes = attributes_left(report.attributes_not_taken);
-    for sentence in text.sentences().chain(attributes).chain(dates) {
-        let _ = write!(line, " {sentence}");
-    }
-    line
+    text.say(&mut facts);
+    say_attributes(&mut facts, report.attributes_not_taken);
+    say_stand_in_dates(&mut facts, report.dated_by_filesystem, report.undated);
+    let ended = report.paused.is_none();
+    let mut lines = vec![if ended { "Done:" } else { "Stopped:" }.to_owned()];
+    lines.extend(facts.lines(ended));
+    lines
 }
 
 /// The server behind the window: pushes the file in flight, then answers the release gate from

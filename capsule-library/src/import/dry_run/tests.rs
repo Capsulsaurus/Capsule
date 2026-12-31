@@ -32,6 +32,8 @@ fn word(outcome: &ImportOutcome) -> &'static str {
         ImportOutcome::Imported { .. } => "imported",
         ImportOutcome::DuplicateSkipped { .. } | ImportOutcome::CopySkipped { .. } => "duplicate",
         ImportOutcome::CorruptUnreadable(_) => "unreadable",
+        ImportOutcome::Empty(why) if why.is_beside() => "beside an empty file",
+        ImportOutcome::Empty(_) => "empty",
         other => panic!("{other:?}"),
     }
 }
@@ -53,6 +55,13 @@ fn the_forecast_is_what_the_import_then_does() {
         ("clip.mp4", b"video"),
         ("notes.txt", b"text"),
         ("empty", b""),
+        ("cut.heic", b""),
+        ("cut.mp4", b""),
+        ("blank.jpg", &[0; 5000]),
+        ("alone.jpg", b""),
+        ("alone.xmp", b"<alone/>"),
+        ("raw left.jpg", b""),
+        ("raw left.arw", b"the raw"),
     ] {
         fs::write(src.path().join(name), bytes).unwrap();
     }
@@ -61,7 +70,7 @@ fn the_forecast_is_what_the_import_then_does() {
     let member = scan
         .candidates
         .iter()
-        .find(|c| c.source_paths.len() == 2)
+        .find(|c| c.primary_path().ends_with("half.jpg"))
         .and_then(|c| c.source_paths.iter().find(|p| *p != c.primary_path()));
     fs::remove_file(member.unwrap()).unwrap();
     let config = ImportConfig::default();
@@ -122,9 +131,13 @@ fn the_forecast_is_what_the_import_then_does() {
         "imported",
         "duplicate",
         "unreadable",
+        "empty",
+        "beside an empty file",
     ] {
         assert!(done.iter().any(|(_, was)| *was == wanted), "no {wanted}");
     }
+    let empty = done.iter().filter(|(_, was)| *was == "empty");
+    assert_eq!(empty.count(), 6);
 }
 
 /// Pipeline S11 in the forecast: a file that cannot be read is one file, and a source that went

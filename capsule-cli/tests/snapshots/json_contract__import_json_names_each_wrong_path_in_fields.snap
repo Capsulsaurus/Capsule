@@ -1,0 +1,9 @@
+---
+source: capsule-cli/tests/json_contract.rs
+expression: "run(&scratch,\n&[\"import\", path(&missing), \"--library\", path(&scratch.library()),\n\"--passphrase-stdin\", \"--json\",],)"
+---
+status: 2
+--- stdout ---
+
+--- stderr ---
+{"error":{"code":null,"details":{"library":"[SCRATCH]/library","next_step":"Check the spelling of what to import, and that its disk is connected.","paths":[{"absolute":"[SCRATCH]/not-there","given_as":"source","path":"[SCRATCH]/not-there","problem":"not_found","reason":"there is nothing at this path"}],"sources":["[SCRATCH]/not-there"]},"exit_status":2,"kind":"usage","message":"Nothing was imported, because a path is wrong:\n  \"[SCRATCH]/not-there\" (taken as a folder or file to import): there is nothing at this path\nCheck the spelling of what to import, and that its disk is connected."},"schema":1}

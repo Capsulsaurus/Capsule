@@ -672,6 +672,8 @@
   "app.import_folders.count.by_file": "[Ðåţéð ƀý ţĥéîŕ ƒîļé, ƀéçåûšé ţĥéý ðö ñöţ šåý ŵĥéñ ţĥéý ŵéŕé ţåķéñ: {count} one two three four five]",
   "app.import_folders.count.damaged": "[Îɱþöŕţéð, ƀûţ ţĥé þîçţûŕé çåñ'ţ ƀé ŕéåð: {count} one two three]",
   "app.import_folders.count.duplicates": "[Åļŕéåðý îñ ţĥé ļîƀŕåŕý, öŕ ţŵîçé îñ ţĥé ƒöļðéŕš: {count} one two three four]",
+  "app.import_folders.count.empty": "[Éɱþţý ƒîļéš, þŕöƀåƀļý ƒåîļéð çöþîéš, åñð ţĥéîŕ šîðéçåŕš. Ţĥéý šţåý ŵĥéŕé ţĥéý åŕé: {count} one two three four five six]",
+  "app.import_folders.count.empty_other": "[Éɱþţý ƒîļéš ţĥåţ åŕé ñö þĥöţöš öŕ ṽîðéöš ƀý ţĥéîŕ ñåɱéš. Ţĥéý šţåý ŵĥéŕé ţĥéý åŕé: {count} one two three four five six]",
   "app.import_folders.count.excluded": "[Ļéƒţ öûţ åš ýöû åšķéð: {count} one two]",
   "app.import_folders.count.failed": "[Çöûļð ñöţ ƀé ŕéåð öŕ îɱþöŕţéð: {count} one two three]",
   "app.import_folders.count.import_time": "[Ŵîţĥöûţ å ðåţé, šö ţĥéý ĝöţ ţĥé ţîɱé öƒ ţĥé îɱþöŕţ: {count} one two three four]",

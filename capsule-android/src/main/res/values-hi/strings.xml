@@ -664,6 +664,8 @@
     <string name="app_import_folders_count_by_file">फ़ाइल की तारीख वाली, क्योंकि इनमें खींचे जाने का समय नहीं है: %s</string>
     <string name="app_import_folders_count_damaged">इंपोर्ट हुईं, पर चित्र पढ़ा नहीं जा सकता: %s</string>
     <string name="app_import_folders_count_duplicates">पहले से लाइब्रेरी में, या फ़ोल्डर में दो बार: %s</string>
+    <string name="app_import_folders_count_empty">खाली फ़ाइलें, शायद अधूरी कॉपी, और उनसे जुड़ी फ़ाइलें। वे अपनी जगह पर रहती हैं: %s</string>
+    <string name="app_import_folders_count_empty_other">खाली फ़ाइलें, जो नाम से फ़ोटो या वीडियो नहीं हैं। वे अपनी जगह पर रहती हैं: %s</string>
     <string name="app_import_folders_count_excluded">आपके कहने पर छोड़ी गईं: %s</string>
     <string name="app_import_folders_count_failed">पढ़ी या इंपोर्ट नहीं हो सकीं: %s</string>
     <string name="app_import_folders_count_import_time">बिना तारीख, इसलिए इंपोर्ट का समय मिला: %s</string>

@@ -3364,6 +3364,16 @@
     "origin": "machine",
     "source": "1e78f15a36f6f3d9"
   },
+  "app.import_folders.count.empty": {
+    "message": "Fichiers vides, sans doute des copies ratées, et leurs fichiers associés. Ils restent à leur place : {count}",
+    "origin": "machine",
+    "source": "f3713f7eda01eaad"
+  },
+  "app.import_folders.count.empty_other": {
+    "message": "Fichiers vides qui, d’après leur nom, ne sont ni des photos ni des vidéos. Ils restent à leur place : {count}",
+    "origin": "machine",
+    "source": "78a86c24b469ce69"
+  },
   "app.import_folders.count.excluded": {
     "message": "Exclus à votre demande : {count}",
     "origin": "machine",

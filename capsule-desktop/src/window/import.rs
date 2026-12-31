@@ -873,14 +873,17 @@ impl Importer {
         let changed = self.say("changed");
         let failed = summary.outcomes.iter().filter_map(|(path, outcome)| {
             let why = match outcome {
-                ImportOutcome::CorruptUnreadable(why) | ImportOutcome::PermissionDenied(why) => why,
-                ImportOutcome::ChangedSincePlan => &changed,
+                ImportOutcome::CorruptUnreadable(why) | ImportOutcome::PermissionDenied(why) => {
+                    why.clone()
+                }
+                ImportOutcome::Empty(why) => why.to_string(),
+                ImportOutcome::ChangedSincePlan => changed.clone(),
                 _ => return None,
             };
             Some((path, why))
         });
         self.draw_group("not_imported", failed, |(path, why)| {
-            row(&path.display().to_string(), why)
+            row(&path.display().to_string(), &why)
         });
         self.draw_group("not_joined", summary.not_joined.iter(), |file| {
             row(&file.path.display().to_string(), &file.reason)

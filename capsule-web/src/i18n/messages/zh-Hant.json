@@ -672,6 +672,8 @@
   "app.import_folders.count.by_file": "沒有拍攝時間，使用檔案日期：{count}",
   "app.import_folders.count.damaged": "已匯入，但無法讀取影像：{count}",
   "app.import_folders.count.duplicates": "圖庫中已有或檔案夾中重複：{count}",
+  "app.import_folders.count.empty": "空檔案（可能是複製失敗）及其附屬檔案，保留在原處：{count}",
+  "app.import_folders.count.empty_other": "從名稱看不是照片或影片的空檔案，保留在原處：{count}",
   "app.import_folders.count.excluded": "依你的要求排除：{count}",
   "app.import_folders.count.failed": "無法讀取或匯入：{count}",
   "app.import_folders.count.import_time": "沒有日期，已使用匯入時間：{count}",

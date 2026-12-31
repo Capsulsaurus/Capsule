@@ -664,6 +664,8 @@
     <string name="app_import_folders_count_by_file">Dated by their file, because they do not say when they were taken: %s</string>
     <string name="app_import_folders_count_damaged">Imported, but the picture can\'t be read: %s</string>
     <string name="app_import_folders_count_duplicates">Already in the library, or twice in the folders: %s</string>
+    <string name="app_import_folders_count_empty">Empty files, probably failed copies, and their sidecars. They stay where they are: %s</string>
+    <string name="app_import_folders_count_empty_other">Empty files that are no photos or videos by their names. They stay where they are: %s</string>
     <string name="app_import_folders_count_excluded">Left out as you asked: %s</string>
     <string name="app_import_folders_count_failed">Could not be read or imported: %s</string>
     <string name="app_import_folders_count_import_time">Without a date, so they got the time of the import: %s</string>

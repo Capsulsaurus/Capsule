@@ -1,4 +1,4 @@
-use capsule_library::import::ImportOutcome;
+use capsule_library::import::{EmptyFile, ImportOutcome};
 
 use super::*;
 
@@ -31,6 +31,10 @@ fn report() -> DryRunReport {
         (
             "/s/link".into(),
             FileForecast::Skip(ImportOutcome::LinkNotFollowed),
+        ),
+        (
+            "/s/cut.mp4".into(),
+            FileForecast::Skip(ImportOutcome::Empty(EmptyFile::NoBytes)),
         ),
         would_import("/s/b/2.JPG", 10, CaptureSource::Embedded, false),
         would_import("/s/a/1.jpg", 20, CaptureSource::Exporter, false),
@@ -80,7 +84,7 @@ fn every_file_is_tallied_once_and_the_largest_come_first() {
         (report.links_not_followed, report.derivatives_deferred),
         (1, 1)
     );
-    assert_eq!(report.outcomes.len(), 8);
+    assert_eq!(report.outcomes.len(), 9);
 }
 
 #[test]
@@ -89,16 +93,27 @@ fn a_person_reads_every_file_that_stays_out_and_the_totals() {
         report().render(),
         "- /s/bad.jpg (unreadable: no)\n\
          - /s/clip.mov (left out by --exclude)\n\
-         - /s/copy.jpg (duplicate: the same bytes as /s/a/1.jpg)\n\
+         - /s/copy.jpg (a copy: the same bytes as /s/a/1.jpg)\n\
+         - /s/cut.mp4 (would stay where it is: empty (0 bytes), probably a failed copy)\n\
          - /s/link (not imported: a link to a folder, which is not followed; name the folder \
          itself to import it)\n\
          By extension:\n  heic: 1 file(s), 100 B\n  (none): 1 file(s), 30 B\n  \
          jpg: 2 file(s), 30 B\n\
          By folder:\n  /s/a: 2 file(s), 120 B\n  /s: 1 file(s), 30 B\n  \
          /s/b: 1 file(s), 10 B\n\
-         Would import 4 file(s), 160 B. 1 duplicate(s), 1 unreadable. 1 left out by --exclude. \
-         1 link(s) to a folder not followed. 1 that do not say when they were taken, which would be \
-         dated by their file. 1 without any usable date, which would get the time of the import. 1 without previews until a build has their codec. Nothing was imported. \
-         This dry run read the source by itself; the import reads it again.\n"
+         This was a dry run, and nothing was imported:\n  \
+         4 files (160 B) would be imported\n  \
+         1 is a byte-for-byte copy of a file in the library or earlier in this import, and would \
+         stay where it is\n  \
+         1 is left out by --exclude\n  \
+         1 would have no previews until a build has its codec\n\
+         Needs attention:\n  \
+         1 cannot be read\n  \
+         1 is empty (0 bytes, or only zero bytes), probably a failed copy, and stays where it is; \
+         look for a whole one\n  \
+         1 link to a folder is not followed; name the folder itself to import it\n  \
+         1 does not say when it was taken and would be dated by its file\n  \
+         1 has no usable date and would get the time of the import\n\
+         The dry run read the source by itself, and the import reads it again.\n"
     );
 }

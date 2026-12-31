@@ -56843,6 +56843,170 @@
         }
       }
     },
+    "app.import_folders.count.empty": {
+      "localizations": {
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ملفات فارغة، يرجّح أنها نسخ فاشلة، مع الملفات المرتبطة بها. تبقى في مكانها: %@"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Leere Dateien, wohl misslungene Kopien, und ihre Begleitdateien. Sie bleiben, wo sie sind: %@"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Empty files, probably failed copies, and their sidecars. They stay where they are: %@"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Archivos vacíos, probablemente copias fallidas, y sus archivos asociados. Se quedan donde están: %@"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Fichiers vides, sans doute des copies ratées, et leurs fichiers associés. Ils restent à leur place : %@"
+          }
+        },
+        "hi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "खाली फ़ाइलें, शायद अधूरी कॉपी, और उनसे जुड़ी फ़ाइलें। वे अपनी जगह पर रहती हैं: %@"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "File vuoti, probabilmente copie non riuscite, e i file associati. Restano dove sono: %@"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "空のファイル（コピーの失敗と思われます）とその付属ファイル。元の場所に残ります: %@"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "빈 파일(복사 실패로 추정)과 관련 파일. 원래 위치에 그대로 둡니다: %@"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Arquivos vazios, provavelmente cópias com falha, e os arquivos associados. Ficam onde estão: %@"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Пустые файлы, вероятно неудачные копии, и связанные с ними файлы. Они остаются на месте: %@"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "空文件（可能是复制失败）及其附属文件，保留在原处：%@"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "空檔案（可能是複製失敗）及其附屬檔案，保留在原處：%@"
+          }
+        }
+      }
+    },
+    "app.import_folders.count.empty_other": {
+      "localizations": {
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ملفات فارغة ليست صورًا أو مقاطع فيديو بحسب أسمائها. تبقى في مكانها: %@"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Leere Dateien, die dem Namen nach keine Fotos oder Videos sind. Sie bleiben, wo sie sind: %@"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Empty files that are no photos or videos by their names. They stay where they are: %@"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Archivos vacíos que, por su nombre, no son fotos ni vídeos. Se quedan donde están: %@"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Fichiers vides qui, d’après leur nom, ne sont ni des photos ni des vidéos. Ils restent à leur place : %@"
+          }
+        },
+        "hi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "खाली फ़ाइलें, जो नाम से फ़ोटो या वीडियो नहीं हैं। वे अपनी जगह पर रहती हैं: %@"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "File vuoti che, dal nome, non sono foto né video. Restano dove sono: %@"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "名前からは写真でも動画でもない空のファイル。元の場所に残ります: %@"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "이름으로 보아 사진이나 동영상이 아닌 빈 파일. 원래 위치에 그대로 둡니다: %@"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Arquivos vazios que, pelo nome, não são fotos nem vídeos. Ficam onde estão: %@"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Пустые файлы, которые, судя по имени, не фото и не видео. Они остаются на месте: %@"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "从名称看不是照片或视频的空文件，保留在原处：%@"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "從名稱看不是照片或影片的空檔案，保留在原處：%@"
+          }
+        }
+      }
+    },
     "app.import_folders.count.excluded": {
       "localizations": {
         "ar": {

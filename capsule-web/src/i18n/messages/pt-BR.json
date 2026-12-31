@@ -672,6 +672,8 @@
   "app.import_folders.count.by_file": "Com a data do arquivo, porque não informam quando foram feitos: {count}",
   "app.import_folders.count.damaged": "Importados, mas a imagem não pode ser lida: {count}",
   "app.import_folders.count.duplicates": "Já na biblioteca ou repetidos nas pastas: {count}",
+  "app.import_folders.count.empty": "Arquivos vazios, provavelmente cópias com falha, e os arquivos associados. Ficam onde estão: {count}",
+  "app.import_folders.count.empty_other": "Arquivos vazios que, pelo nome, não são fotos nem vídeos. Ficam onde estão: {count}",
   "app.import_folders.count.excluded": "Deixados de fora como você pediu: {count}",
   "app.import_folders.count.failed": "Não puderam ser lidos ou importados: {count}",
   "app.import_folders.count.import_time": "Sem data, então receberam a hora da importação: {count}",
