@@ -41,6 +41,8 @@ mod imp {
         pub(super) stars: gtk::Label,
         /// How many photos a stack has.
         pub(super) members: gtk::Label,
+        /// The sign of a stack, before its number.
+        pub(super) stack: gtk::Image,
     }
 
     #[glib::object_subclass]
@@ -59,10 +61,12 @@ mod imp {
                 self.picture.upcast_ref::<gtk::Widget>(),
                 self.icon.upcast_ref(),
                 self.flag.upcast_ref(),
+                self.stack.upcast_ref(),
             ];
             for picture in pictures {
                 picture.set_accessible_role(gtk::AccessibleRole::Presentation);
             }
+            self.stack.set_icon_name(Some("edit-copy-symbolic"));
             self.icon.set_pixel_size(48);
             self.icon.add_css_class("dim-label");
             let layers = gtk::Overlay::new();
@@ -74,6 +78,7 @@ mod imp {
             self.signs.set_css_classes(&["osd", "caption"]);
             self.signs.append(&self.flag);
             self.signs.append(&self.stars);
+            self.signs.append(&self.stack);
             self.signs.append(&self.members);
             layers.add_overlay(&self.signs);
             layers.set_size_request(super::SIDE, super::SIDE);
@@ -139,8 +144,9 @@ impl Tile {
         parts.flag.set_visible(sign.is_some());
         parts.stars.set_label(&"★".repeat(stars.into()));
         parts.stars.set_visible(stars > 0);
-        parts.members.set_label(&format!("⧉ {members}"));
+        parts.members.set_label(&members.to_string());
         parts.members.set_visible(members > 0);
+        parts.stack.set_visible(members > 0);
         let is_given = sign.is_some() || stars > 0 || members > 0;
         parts.signs.set_visible(is_given);
         let is_rejected = flag == CullFlag::Reject;

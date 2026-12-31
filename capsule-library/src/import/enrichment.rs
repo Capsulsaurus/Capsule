@@ -64,8 +64,8 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use capsule_core::domain::{GpsDatum, MemberRole};
+use capsule_core::sidecar::CaptureSource;
 use capsule_core::sidecar::sidecar_v1::{Gps, GpsSource};
-use capsule_core::sidecar::{CaptureSource, MAX_CAPTION_BYTES};
 
 use crate::exif::{ExifExtract, ResolvedCapture, resolve_timezone};
 use crate::import::importers::{ExtractedImport, ExtractedMetadata, FoldSource, GeoPoint};
@@ -247,7 +247,7 @@ pub fn sidecar_enrichment(metadata: &ExtractedMetadata) -> Option<SidecarEnrichm
         capture_time_user: metadata.taken_time_correction,
         gps: metadata.gps.as_ref().map(fix),
         gps_users: metadata.gps_users.iter().map(fix).collect(),
-        caption: metadata.description.as_deref().map(bounded_caption),
+        caption: metadata.description.clone(),
         rating: metadata
             .rating
             .or(metadata.favorite.then_some(FAVORITE_RATING)),
@@ -256,24 +256,6 @@ pub fn sidecar_enrichment(metadata: &ExtractedMetadata) -> Option<SidecarEnrichm
         original_filename: metadata.original_filename.clone(),
     };
     (enrichment != SidecarEnrichment::default()).then_some(enrichment)
-}
-
-/// Truncate a description to [`MAX_CAPTION_BYTES`] on a character boundary, rather than drop it:
-/// the sidecar is a copy, and the exporter's own JSON remains the untruncated record.
-fn bounded_caption(text: &str) -> String {
-    if text.len() <= MAX_CAPTION_BYTES {
-        return text.to_string();
-    }
-    let mut end = MAX_CAPTION_BYTES;
-    while !text.is_char_boundary(end) {
-        end -= 1;
-    }
-    tracing::warn!(
-        source_bytes = text.len(),
-        kept_bytes = end,
-        "import: exporter description exceeds the sidecar caption bound; truncated"
-    );
-    text[..end].to_string()
 }
 
 // ── Tests ────────────────────────────────────────────────────────────────────

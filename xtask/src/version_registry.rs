@@ -714,6 +714,11 @@ const NOT_A_SCHEME: &[(&str, &str, &str)] = &[
     ),
     ("SCHEMA", "capsule-cli/src/cli/mod.rs", "a clap argument id"),
     (
+        "SCHEMA",
+        "capsule-app/src/remember.rs",
+        "the name of the key store's items, which never changes",
+    ),
+    (
         "CLIENT_BUILD",
         "capsule-sdk/src/net/negotiation.rs",
         "the workspace version, which has a row",

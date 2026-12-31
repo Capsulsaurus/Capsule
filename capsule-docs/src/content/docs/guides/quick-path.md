@@ -62,11 +62,11 @@ capsule library previews --library ./library                     # makes the pre
 
 **4. Cull in the Linux app**, which you
 [build from source](https://github.com/Capsulsaurus/Capsule/blob/master/capsule-desktop/README.md): `capsule-desktop
-/tank/photos/library`. `P` picks, `X` rejects, `U` takes the flag away, `Ctrl+Z` takes back. `Ctrl+Backspace` lists the
-rejects, and once more moves them to the trash. You can restore them for 30 days. Only `capsule trash empty` deletes.
-A RAW and its JPEG are one stack and get the flag together. Open the stack to reject one of them.
+/tank/photos/library`. `P` picks, `X` rejects, `U` takes the flag away, `Ctrl+Z` takes back. `Ctrl+Backspace` shows the
+rejects on a page of their own, and there it moves them to the trash. `Escape` goes back. You can restore them for 30 days. Only `capsule trash empty` deletes.
+A RAW and its JPEG are one stack and get the flag together. Press `Show 2 Versions` to reject one of them.
 
-**5. Edit on another computer.** Close the app, and send the picks to a folder that the other computer can write to.
+**5. Edit on another computer.** Close the library in the app (`Ctrl+W`), and send the picks to a folder that the other computer can write to.
 
 ```sh
 capsule edit-folder send /tank/edit --library ./library --search is:pick

@@ -326,7 +326,10 @@ fn spawn_at(scratch: &Scratch, args: &[&str], rust_log: &str, endpoint: &str) ->
         .env("XDG_CONFIG_HOME", home.join("config"))
         .env("XDG_DATA_HOME", home.join("data"))
         .env("XDG_CACHE_HOME", home.join("cache"))
+        .env("XDG_STATE_HOME", home.join("state"))
         .env("CAPSULE_ENDPOINT", endpoint)
+        // Whether the machine has a decoder for HEIC would change what an import reports.
+        .env("CAPSULE_HEIC", "off")
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -359,14 +362,29 @@ fn run_at(scratch: &Scratch, args: &[&str], endpoint: &str) -> String {
     render(scratch, &spawn_at(scratch, args, "off", endpoint)).replace(endpoint, "[SERVER]")
 }
 
+/// `stderr` without the path of the run's log, which is another one each time. That a failure names it
+/// is `run_log.rs`'s to test.
+fn without_log(stderr: &str) -> String {
+    let lines = stderr
+        .lines()
+        .filter(|line| !line.starts_with("The log of this run is "))
+        .map(|line| match line.split_once(r#","log":""#) {
+            Some((before, after)) => {
+                let (_, after) = after.split_once('"').expect("the path ends");
+                format!("{before}{after}")
+            }
+            None => line.to_owned(),
+        });
+    lines.collect::<Vec<_>>().join("\n").trim_end().to_owned()
+}
+
 /// A finished run as the snapshot sees it: its exit status, stdout and stderr, scratch paths
-/// redacted.
+/// redacted and the log's left out.
 fn render(scratch: &Scratch, out: &Output) -> String {
     let redact = |text: &[u8]| {
         strip_ansi(&String::from_utf8_lossy(text)).replace(path(&scratch.0), "[SCRATCH]")
     };
-    let stderr = redact(&out.stderr);
-    let stderr = stderr.trim_end();
+    let stderr = without_log(&redact(&out.stderr));
     format!(
         "status: {}\n--- stdout ---\n{}\n--- stderr ---\n{stderr}\n",
         out.status

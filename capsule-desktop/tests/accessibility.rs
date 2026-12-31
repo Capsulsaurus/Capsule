@@ -290,14 +290,21 @@ impl App {
     }
 
     /// The culling bar while `can` are the verbs that would do something, beside the flags and stars.
-    fn bar(&self, can: &[Verb], sweep: &str) -> Vec<String> {
+    /// `sweep` is what the last button says, where there is one.
+    fn bar(&self, can: &[Verb], sweep: Option<&str>) -> Vec<String> {
         let mut bar: Vec<_> = [Verb::Pick, Verb::Neutral, Verb::Reject]
             .map(|verb| button(&self.strings.verb(verb)))
             .into();
         bar.extend(menu(&self.get("app.culling.stars.give"), false));
-        let others = [Verb::ExpandStack, Verb::CollapseStack, Verb::Undo];
-        bar.extend(others.map(|verb| button_if(can.contains(&verb), &self.strings.verb(verb))));
-        bar.push(button(&self.get(sweep)));
+        if can.contains(&Verb::ExpandStack) {
+            bar.push(button(&self.strings.show_versions(2)));
+        }
+        if can.contains(&Verb::CollapseStack) {
+            bar.push(button(&self.strings.verb(Verb::CollapseStack)));
+        }
+        let undo = self.strings.verb(Verb::Undo);
+        bar.push(button_if(can.contains(&Verb::Undo), &undo));
+        bar.extend(sweep.map(button));
         bar
     }
 
@@ -332,15 +339,8 @@ impl App {
         assert_eq!(controls(widget), expected);
     }
 
-    /// What libadwaita calls the button that leads back, in the language of the system.
     fn back(&self) -> String {
-        let buttons = self.shown::<gtk4::Button>().into_iter();
-        let mut buttons = buttons.filter(|button| {
-            let parent = button.parent().map(|parent| parent.type_());
-            parent.is_some_and(|parent| parent.name() == "AdwBackButton")
-        });
-        let button = buttons.next().expect("the way back");
-        name(button.upcast_ref())
+        self.get("common.back")
     }
 
     fn question(&self) -> adw::Dialog {
@@ -408,11 +408,15 @@ fn every_control_of_the_grid_and_its_bar_has_a_role_a_name_and_a_state() {
         let sidebar = app.get("app.viewer.sidebar");
         all.push(line(AccessibleRole::ToggleButton, &sidebar, "", "pressed"));
         all.extend(menu(&app.get("app.culling.filter.title"), false));
-        all.push(button(&app.get("app.culling.shortcuts")));
+        let close = app.get("app.open_library.close");
+        let hint = app.get("app.open_library.close.hint");
+        all.push(line(AccessibleRole::Button, &close, &hint, ""));
+        all.extend(menu(&app.get("app.main_menu"), false));
         all.extend(bar);
         all
     };
-    let review = "app.culling.action.review";
+    let review = app.get("app.culling.action.review");
+    let review = Some(review.as_str());
     let page = app.shown::<adw::ToolbarView>().remove(0);
     let undecided = stack(GroupCullState::Mixed);
     let expected = grid([&none, &none, &undecided], 0, app.bar(&[], review));
@@ -466,7 +470,6 @@ fn every_control_of_the_grid_and_its_bar_has_a_role_a_name_and_a_state() {
         row(&format!("{month} 4")),
         button(&app.get("app.import_folders.open")),
         button(&app.get("app.edit_folder.open")),
-        button(&app.get("app.open_library.close")),
     ];
     app.wait_for_controls(&side, &expected);
 }
@@ -499,8 +502,11 @@ fn every_choice_of_stars_and_of_the_filter_is_told_with_what_is_chosen() {
         app.opened(title),
         filter(&app.get("app.culling.filter.any"))
     );
-    // The rejects are asked for, and there are none.
-    app.key_with(Key::BackSpace, CONTROL);
+    // The rejects are chosen, and there are none.
+    let button = app.menu_button(title);
+    button.popup();
+    app.shown::<adw::ComboRow>()[0].set_selected(3);
+    button.popdown();
     app.wait_for(&app.get("app.culling.empty.title"));
     assert_eq!(
         app.opened(title),
@@ -537,7 +543,8 @@ fn every_control_of_one_photo_is_told_and_where_the_user_came_to_is_announced() 
 
     let photo = app.name_of("app.media.photo", 0, 0, 2);
     let clip = app.name_of("app.media.video", 1, 1, 2);
-    let review = "app.culling.action.review";
+    let review = app.get("app.culling.action.review");
+    let review = Some(review.as_str());
     // The buttons below the photo, of which those in `can` can be pressed.
     let below = |bar: Vec<String>, can: &[&str]| {
         let keys = [
@@ -549,10 +556,17 @@ fn every_control_of_one_photo_is_told_and_where_the_user_came_to_is_announced() 
             "zoom_actual",
             "zoom_in",
         ];
+        // Only a video is for a player.
+        let keys = keys
+            .into_iter()
+            .filter(|key| *key != "player.open" || can.contains(key));
         let buttons =
             keys.map(|key| button_if(can.contains(&key), &app.get(&format!("app.viewer.{key}"))));
-        let back = button(&app.back());
-        let all = bar.into_iter().chain(buttons).chain([back]);
+        let head = [
+            button(&app.get("app.viewer.back")),
+            plain(AccessibleRole::ToggleButton, &app.get("app.viewer.details")),
+        ];
+        let all = bar.into_iter().chain(buttons).chain(head);
         all.collect::<Vec<_>>()
     };
     let shown = |given: &str, bar: Vec<String>, can: &[&str]| {
@@ -575,10 +589,12 @@ fn every_control_of_one_photo_is_told_and_where_the_user_came_to_is_announced() 
     let video = app.strings.unreadable(&Unreadable::Video);
     app.wait_for(&video);
     let picked = app.strings.flag(CullFlag::Pick);
-    let expected = below(
+    // The clip has the keys, and why it is not shown is said as it comes.
+    let mut expected = vec![line(AccessibleRole::Img, &clip, &none, "")];
+    expected.extend(below(
         app.bar(&[Verb::Undo], review),
         &["previous_photo", "player.open"],
-    );
+    ));
     app.wait_for_controls(&page, &expected);
     assert_eq!(announced(), [picked.clone(), arrival(&none, &clip), video]);
 
@@ -631,11 +647,33 @@ fn the_question_before_a_sweep_and_the_word_after_it_are_told() {
     app.wait_for(&app.photos(2));
     app.key(Key::x);
     app.key_with(Key::BackSpace, CONTROL);
-    app.wait_for(&[app.photos(1), app.strings.flag(CullFlag::Reject)].join(" · "));
-    // From the list of the rejects, the button sweeps.
-    let bar = app.bar(&[Verb::Undo], "app.culling.action.sweep");
-    let found = controls(app.shown::<adw::ToolbarView>()[0].upcast_ref());
-    assert!(found.ends_with(&bar), "{found:?}");
+    let title = app.get("app.culling.review.title");
+    app.wait_for(&title);
+    // The page of the rejects has a way back and its own button for the sweep, and no filter.
+    let photo = app.name_of("app.media.photo", 0, 0, 1);
+    let rejected = app.strings.flag(CullFlag::Reject);
+    let hint = app.get("app.open_library.close.hint");
+    let mut expected = vec![
+        plain(AccessibleRole::Grid, &title),
+        line(AccessibleRole::GridCell, &photo, &rejected, "selected"),
+        line(
+            AccessibleRole::ToggleButton,
+            &app.get("app.viewer.sidebar"),
+            "",
+            "pressed",
+        ),
+        button(&app.get("app.viewer.back")),
+        line(
+            AccessibleRole::Button,
+            &app.get("app.open_library.close"),
+            &hint,
+            "",
+        ),
+    ];
+    expected.extend(menu(&app.get("app.main_menu"), false));
+    expected.push(button(&app.strings.sweep_these(1)));
+    expected.extend(app.bar(&[Verb::Undo], None));
+    app.wait_for_controls(&app.shown::<adw::ToolbarView>()[0], &expected);
 
     app.key_with(Key::BackSpace, CONTROL);
     let question = app.strings.sweep(1);
@@ -712,11 +750,14 @@ fn the_list_of_the_keys_names_each_with_its_key() {
         (verb(Verb::CollapseStack), Key::c, bare),
         (verb(Verb::Undo), Key::z, CONTROL),
         (verb(Verb::Sweep), Key::BackSpace, CONTROL),
+        (app.get("app.viewer.details"), Key::i, bare),
         (app.get("app.viewer.player.open"), Key::o, bare),
         (app.get("app.viewer.zoom_actual"), Key::_1, CONTROL),
         (app.get("app.viewer.zoom_fit"), Key::_0, CONTROL),
         (app.get("app.viewer.zoom_in"), Key::plus, bare),
         (app.get("app.viewer.zoom_out"), Key::minus, bare),
+        (app.get("common.back"), Key::Escape, bare),
+        (app.get("app.open_library.close"), Key::w, CONTROL),
         (app.get("app.culling.shortcuts"), Key::question, CONTROL),
     ];
     let expected = expected.map(|(name, key, held)| {
@@ -725,6 +766,33 @@ fn the_list_of_the_keys_names_each_with_its_key() {
     });
     assert_eq!(entries(list.upcast_ref()), expected);
     list.close();
+}
+
+/// The panel beside a photo: each fact is a row with a name, and what it says.
+#[gtk4::test]
+fn the_details_of_a_photo_are_told_by_name() {
+    let scratch = TempDir::new().unwrap();
+    let path = filled(scratch.path(), &["one.png"], write_photo);
+    let app = App::open(&path);
+    app.wait_for(&app.photos(1));
+    app.grid().emit_by_name::<()>("activate", &[&0u32]);
+    app.wait_until("the page", || app.shown::<gtk4::GridView>().is_empty());
+    app.key(Key::i);
+    app.wait_for("one.png");
+    let found = controls(app.page().upcast_ref());
+    for (key, value) in [
+        ("file_name", "one.png"),
+        ("type", "image/png"),
+        ("dimensions", "2000 × 1000"),
+    ] {
+        let name = app.get(&format!("app.viewer.info.{key}"));
+        let row = found.iter().find(|line| line.contains(&name));
+        let row = row.unwrap_or_else(|| panic!("no {name:?} in {found:#?}"));
+        assert!(row.contains(value), "{row}");
+    }
+    let toggle = app.get("app.viewer.details");
+    let pressed = line(AccessibleRole::ToggleButton, &toggle, "", "pressed");
+    assert!(found.contains(&pressed), "{found:#?}");
 }
 
 /// The import's page, with the folder it was given and one pattern, before and after a check.

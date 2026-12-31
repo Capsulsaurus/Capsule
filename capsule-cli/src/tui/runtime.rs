@@ -26,6 +26,7 @@ use super::ports::{Ports, perform};
 use super::state::{Action, AppState, Effect, Screen, canonical_library};
 use super::transfer::{FRAME_INTERVAL, Feed};
 use super::view::render_with;
+use crate::crash::of_task;
 
 /// Run the TUI until it quits or `events` ends, drawing on `terminal`. Returns the final state.
 ///
@@ -146,11 +147,11 @@ fn spawn_effects<P: Ports>(
             let action = match work.await {
                 Ok(action) => action,
                 Err(e) => {
-                    tracing::error!(target: "capsule_cli::tui", ?effect, error = %e, panicked = e.is_panic(), "effect task did not finish");
+                    tracing::error!(target: "capsule_cli::tui", ?effect, error = of_task(&e), panicked = e.is_panic(), "effect task did not finish");
                     effect.clone().failed(if e.is_panic() {
                         "the task panicked; see the TUI log".to_owned()
                     } else {
-                        format!("the task did not finish: {e}")
+                        format!("the task did not finish: {}", of_task(&e))
                     })
                 }
             };

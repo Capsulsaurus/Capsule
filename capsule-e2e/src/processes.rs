@@ -379,6 +379,7 @@ impl Cli {
             .env("XDG_CONFIG_HOME", home.join("config"))
             .env("XDG_DATA_HOME", home.join("data"))
             .env("XDG_CACHE_HOME", home.join("cache"))
+            .env("XDG_STATE_HOME", home.join("state"))
             .env("NO_COLOR", "1")
             // Off unless asked for: the CLI writes its log lines to stdout (#793), which puts
             // them inside the one JSON document `--json` prints there.

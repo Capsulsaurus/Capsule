@@ -626,3 +626,26 @@ fn share_link_unknown_scope_is_unavailable() {
         SharingError::ScopeUnavailable,
     );
 }
+
+#[test]
+fn a_link_tells_beforehand_that_it_gives_out_a_hidden_photo() {
+    let lib = TempDir::new().unwrap();
+    let mut ws = fast_workspace(lib.path());
+    let (album, asset) = imported_asset(&mut ws, b"\xFF\xD8\xFF hide me");
+    let scopes = [ShareScope::Album(album), ShareScope::Asset(asset)];
+    assert!(!scopes.iter().any(|&scope| ws.shares_hidden(scope)));
+    ws.set_hidden(&asset, true).unwrap();
+    assert!(scopes.iter().all(|&scope| ws.shares_hidden(scope)));
+    // So does a link to a file that is attached to the hidden photo.
+    let path = lib.path().with_extension("edit.jpg");
+    fs::write(&path, b"\xFF\xD8\xFF an edit").unwrap();
+    let file = ws.import_asset(album, &path).unwrap();
+    fs::remove_file(&path).unwrap();
+    assert!(!ws.shares_hidden(ShareScope::Asset(file)));
+    ws.set_attachment(&file, Some(asset)).unwrap();
+    assert!(!ws.is_hidden(&file) && ws.shares_hidden(ShareScope::Asset(file)));
+    ws.soft_delete(&file, 30).unwrap();
+    // A link covers nothing in the trash.
+    ws.soft_delete(&asset, 30).unwrap();
+    assert!(!scopes.iter().any(|&scope| ws.shares_hidden(scope)));
+}

@@ -106,14 +106,13 @@ fn start(home: &Path, args: &[&str], passphrase_stdin: bool) -> Child {
         .args(args)
         // Colour codes would make the stdout assertions brittle; the CLI honours NO_COLOR.
         .env("NO_COLOR", "1")
-        // The binary's fmt subscriber writes to stdout and defaults to DEBUG in a debug build,
-        // which would interleave log lines into the output under assertion here.
         .env("RUST_LOG", "off")
         .env("LC_ALL", "en_US.UTF-8")
         .env("HOME", home)
         .env("XDG_CONFIG_HOME", home.join("config"))
         .env("XDG_DATA_HOME", home.join("data"))
         .env("XDG_CACHE_HOME", home.join("cache"))
+        .env("XDG_STATE_HOME", home.join("state"))
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -537,7 +536,8 @@ fn library_rebuild_reconstructs_the_index_in_a_new_process() {
 #[test]
 fn import_move_without_a_server_keeps_the_source_and_says_so() {
     let fx = fixture();
-    let out = fx.run(
+    let ran = spawn(
+        &fx.home,
         &[
             "import",
             path(&fx.source),
@@ -549,13 +549,20 @@ fn import_move_without_a_server_keeps_the_source_and_says_so() {
         true,
     );
 
+    assert!(ran.status.success());
+    let (out, told) = (
+        String::from_utf8_lossy(&ran.stdout),
+        String::from_utf8_lossy(&ran.stderr),
+    );
     assert!(
         out.contains("Done:\n  1 file was imported\n"),
         "stdout:\n{out}"
     );
     assert!(
-        out.contains("Kept 1 source files: --move deletes a source only once the server holds it."),
-        "stdout:\n{out}"
+        told.contains(
+            "Kept 1 source files: --move deletes a source only once the server holds it."
+        ),
+        "stderr:\n{told}"
     );
     assert_eq!(
         std::fs::read(fx.source.join("photo.jpg")).expect("the source is still there"),

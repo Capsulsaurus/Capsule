@@ -30,7 +30,9 @@ use capsule_library::import::{
     SourceMetadataIndex, execute_beside, plan, scan_paths_with_records,
 };
 use capsule_library::library::LibraryGone;
-use capsule_library::lifecycle::{BULK_CAP, LifecycleError, Workspace};
+use capsule_library::lifecycle::{
+    BULK_CAP, LifecycleError, MissingDerivatives, MissingEvent, Workspace,
+};
 use thiserror::Error;
 use uuid::Uuid;
 
@@ -57,11 +59,11 @@ pub enum WriteError {
 #[error("the library session has ended")]
 pub struct Ended;
 
-/// Why an import or a run of an edit folder did not start.
+/// Why an import, a run of an edit folder or the making of pictures did not start.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Error)]
 pub enum ImportRefused {
-    /// One of the two is running.
-    #[error("an import or an edit folder is at work already")]
+    /// One of them is running.
+    #[error("an import, an edit folder or the making of pictures is at work already")]
     Running,
     /// The session is over.
     #[error(transparent)]
@@ -194,6 +196,15 @@ pub enum Event {
     },
     /// Of an edit folder.
     EditFolder(edit_folder::Told),
+    /// How far the making of missing pictures is.
+    PicturesProgress(MissingEvent),
+    /// The making of missing pictures is over, and another job can start.
+    PicturesMade {
+        /// What was made and what was not, or what stopped it. What was made before stays.
+        outcome: Result<MissingDerivatives, LifecycleError>,
+        /// Whether it was cancelled.
+        cancelled: bool,
+    },
     /// The session is over and the library closed. The last event, sent after a crash of the thread
     /// too: a write without an outcome by now was not reported saved.
     Ended,
@@ -209,6 +220,7 @@ enum Job {
     Import(Box<Import>, CancellationToken),
     Planned(Box<Result<Planned, ImportFailure>>, CancellationToken),
     EditFolder(edit_folder::Run, CancellationToken),
+    MakePictures(CancellationToken),
     Close,
 }
 
@@ -230,7 +242,7 @@ struct Planned {
     config: ImportConfig,
 }
 
-/// The token of the import or the edit folder that runs.
+/// The token of the import, the edit folder or the making of pictures that runs.
 type Running = Arc<Mutex<Option<CancellationToken>>>;
 
 fn lock(running: &Running) -> MutexGuard<'_, Option<CancellationToken>> {
@@ -240,7 +252,7 @@ fn lock(running: &Running) -> MutexGuard<'_, Option<CancellationToken>> {
 
 /// An open library, and the thread that owns it.
 ///
-/// Dropping it cancels an import or a run of an edit folder, writes what was asked before, and waits for that.
+/// Dropping it cancels an import, a run of an edit folder or the making of pictures, writes what was asked before, and waits for that.
 pub struct Session {
     jobs: Sender<Job>,
     running: Running,
@@ -360,6 +372,16 @@ impl Session {
         self.begin(|token| Job::EditFolder(run, token))
     }
 
+    /// Make the thumbnails and previews the library does not have, as `capsule library previews`
+    /// does, while the session goes on. Not beside an import or an edit folder; the token stops it.
+    ///
+    /// # Errors
+    ///
+    /// [`ImportRefused`].
+    pub fn make_pictures(&self) -> Result<CancellationToken, ImportRefused> {
+        self.begin(Job::MakePictures)
+    }
+
     fn begin(
         &self,
         job: impl FnOnce(CancellationToken) -> Job,
@@ -467,6 +489,23 @@ impl Worker {
                     // Before the event, so that a client that hears it can start the next.
                     lock(&running).take();
                     emit(Event::EditFolder(edit_folder::Told::Done(done)));
+                }
+                Job::MakePictures(token) => {
+                    let mut beside = Beside {
+                        desk: &mut desk,
+                        emit,
+                    };
+                    let tell = |far| emit(Event::PicturesProgress(far));
+                    let outcome = ws.make_missing_beside(&mut beside, &token, tell);
+                    if let Err(error) = &outcome {
+                        tracing::error!(%error, "session: the missing pictures were not made");
+                    }
+                    // Before the event, so that a client that hears it can start the next.
+                    lock(&running).take();
+                    emit(Event::PicturesMade {
+                        outcome,
+                        cancelled: token.is_cancelled(),
+                    });
                 }
                 job => desk.serve(job, &mut ws, emit),
             }
@@ -709,8 +748,8 @@ impl Desk {
             Job::Sweep(asked) => emit(sweep(ws, &asked, self.cap_if(asked.confirmed))),
             Job::Run(task) => task(ws),
             Job::Close => self.closing = true,
-            // `Session::begin` lets one through at a time, and `Worker::run` takes all three.
-            Job::Import(..) | Job::Planned(..) | Job::EditFolder(..) => {
+            // `Session::begin` lets one through at a time, and `Worker::run` takes all of them.
+            Job::Import(..) | Job::Planned(..) | Job::EditFolder(..) | Job::MakePictures(..) => {
                 tracing::error!("session: a run inside another was left out");
             }
         }

@@ -1,5 +1,5 @@
-//! The page of one photo: the picture, or why there is none, and how to go on, to zoom and
-//! to cull.
+//! The page of one photo: the picture, or why there is none, how to go on, to zoom and to cull, and
+//! what is known of the photo.
 //!
 //! It draws what [`super::Gallery`] tells it to and decides nothing.
 
@@ -12,11 +12,15 @@ use capsule_app::preview::PreviewImage;
 use gtk4::prelude::*;
 use gtk4::{Align, glib};
 use libadwaita as adw;
+use libadwaita::prelude::*;
+use uuid::Uuid;
 
-use super::super::{notice, page, show_notice};
-use super::bar::Bar;
+use super::super::{notice, page_with_bar, show_notice};
+use super::bar::{Bar, content, labelled};
+use super::facts;
 use super::tile::texture;
 use crate::browse::Step;
+use crate::details::Group;
 use crate::pictures::Key;
 use crate::strings::Strings;
 use crate::zoom::Zoom;
@@ -30,12 +34,15 @@ pub(super) enum Ask {
     Zoom(Zoom),
     Closer,
     Farther,
+    /// Show or hide what is known of the photo.
+    Details,
 }
 
 /// The page's parts.
 #[derive(Debug)]
 pub(super) struct Viewer {
     pub(super) page: adw::NavigationPage,
+    /// Around the stack and not only the picture, so that something has the keys at every photo.
     pub(super) scroller: gtk4::ScrolledWindow,
     /// The picture, the reason or the spinner.
     stack: gtk4::Stack,
@@ -60,6 +67,13 @@ pub(super) struct Viewer {
     pub(super) asked: Cell<Option<Instant>>,
     /// The texture's pixels are kept by the texture, and its size is asked of this.
     drawn: RefCell<Option<PreviewImage>>,
+    /// The photo, and what is known of it at its side.
+    pub(super) split: adw::OverlaySplitView,
+    facts: gtk4::Box,
+    /// The photo that the panel is filled for.
+    pub(super) detailed: Cell<Option<Uuid>>,
+    /// What a group without rows says.
+    nothing: String,
 }
 
 const PICTURE: &str = "picture";
@@ -70,12 +84,6 @@ impl Viewer {
     pub(super) fn new(strings: &Strings, title: &str) -> Self {
         let picture = gtk4::Picture::builder()
             .accessible_role(gtk4::AccessibleRole::Presentation)
-            .build();
-        // It has the keys, so to a screen reader it is the photo.
-        let scroller = gtk4::ScrolledWindow::builder()
-            .child(&picture)
-            .focusable(true)
-            .accessible_role(gtk4::AccessibleRole::Img)
             .build();
         let refusal = adw::StatusPage::builder()
             .icon_name("image-missing-symbolic")
@@ -89,13 +97,28 @@ impl Viewer {
             .height_request(32)
             .build();
         name(&waiting, &strings.get("common.loading"));
-        let stack = gtk4::Stack::builder().vexpand(true).build();
-        stack.add_named(&scroller, Some(PICTURE));
+        // As large as what it shows: a large picture is not to make room around the reason.
+        let stack = gtk4::Stack::builder()
+            .hhomogeneous(false)
+            .vhomogeneous(false)
+            .build();
+        stack.add_named(&picture, Some(PICTURE));
         stack.add_named(&refusal, Some(REFUSAL));
         stack.add_named(&waiting, Some(WAITING));
+        // It has the keys, so to a screen reader it is the photo.
+        let scroller = gtk4::ScrolledWindow::builder()
+            .child(&stack)
+            .vexpand(true)
+            .focusable(true)
+            .accessible_role(gtk4::AccessibleRole::Img)
+            .build();
 
-        let button = |icon: &str, key: &str| {
+        let button = |icon: &str, key: &str, ask: Ask| {
             let label = strings.get(key);
+            if matches!(ask, Ask::Play | Ask::Zoom(_)) {
+                return labelled(icon, &label);
+            }
+            // An arrow, a plus and a minus say it by themselves.
             let button = gtk4::Button::builder()
                 .icon_name(icon)
                 .tooltip_text(&label)
@@ -133,8 +156,12 @@ impl Viewer {
             ),
             ("zoom-in-symbolic", "app.viewer.zoom_in", Ask::Closer),
         ];
-        let buttons = buttons.map(|(icon, key, ask)| (button(icon, key), ask));
-        let position = gtk4::Label::builder().css_classes(["numeric"]).build();
+        let buttons = buttons.map(|(icon, key, ask)| (button(icon, key, ask), ask));
+        let position = gtk4::Label::builder()
+            .css_classes(["numeric"])
+            .margin_start(12)
+            .margin_end(12)
+            .build();
         let bar = gtk4::CenterBox::new();
         bar.add_css_class("toolbar");
         let [steps, zooms] = [(); 2].map(|()| gtk4::Box::new(gtk4::Orientation::Horizontal, 6));
@@ -153,14 +180,63 @@ impl Viewer {
         let trouble = notice();
         let culling = Bar::new(strings);
         let body = gtk4::Box::new(gtk4::Orientation::Vertical, 0);
-        body.append(&stack);
+        body.append(&scroller);
         body.append(&trouble);
         let player = notice();
         body.append(&player);
         body.append(&culling.root);
         body.append(&bar);
+
+        let facts = gtk4::Box::new(gtk4::Orientation::Vertical, 18);
+        for side in ["margin-start", "margin-end", "margin-top", "margin-bottom"] {
+            facts.set_property(side, 12);
+        }
+        let side = gtk4::ScrolledWindow::builder()
+            .hscrollbar_policy(gtk4::PolicyType::Never)
+            .child(&facts)
+            .build();
+        let bin = |child: &gtk4::Widget| {
+            // The least that libadwaita makes a window for.
+            adw::BreakpointBin::builder()
+                .width_request(360)
+                .height_request(200)
+                .child(child)
+                .build()
+        };
+        // Beside the panel there is less room for the buttons, which then go below each other.
+        let photo = bin(body.upcast_ref());
+        let narrow = breakpoint(850.0);
+        let below = gtk4::Orientation::Vertical.to_value();
+        narrow.add_setter(&culling.groups, "orientation", Some(&below));
+        photo.add_breakpoint(narrow);
+        let split = adw::OverlaySplitView::builder()
+            .content(&photo)
+            .sidebar(&side)
+            .sidebar_position(gtk4::PackType::End)
+            .show_sidebar(false)
+            .build();
+        // In a narrow window the panel goes over the photo.
+        let view = bin(split.upcast_ref());
+        let narrow = breakpoint(700.0);
+        narrow.add_setter(&split, "collapsed", Some(&true.to_value()));
+        view.add_breakpoint(narrow);
+
+        let back = strings.get("app.viewer.back");
+        let (page, header) = page_with_bar(Some(&back), None, title, &view);
+        let label = strings.get("app.viewer.details");
+        let toggle = gtk4::ToggleButton::builder()
+            .child(&content("document-properties-symbolic", &label))
+            .tooltip_text(&label)
+            .build();
+        name(&toggle, &label);
+        split
+            .bind_property("show-sidebar", &toggle, "active")
+            .bidirectional()
+            .sync_create()
+            .build();
+        header.pack_end(&toggle);
         Self {
-            page: page(None, title, &body),
+            page,
             scroller,
             stack,
             picture,
@@ -175,6 +251,10 @@ impl Viewer {
             wanted: Cell::default(),
             asked: Cell::default(),
             drawn: RefCell::default(),
+            split,
+            facts,
+            detailed: Cell::default(),
+            nothing: strings.get("app.viewer.details.none"),
         }
     }
 
@@ -204,6 +284,19 @@ impl Viewer {
         self.position.set_label(position);
         for (button, ask) in &self.buttons {
             button.set_sensitive(can(*ask));
+            if *ask == Ask::Play {
+                button.set_visible(can(*ask));
+            }
+        }
+    }
+
+    /// Fill the panel.
+    pub(super) fn tell(&self, groups: &[Group]) {
+        while let Some(old) = self.facts.first_child() {
+            self.facts.remove(&old);
+        }
+        for group in groups {
+            self.facts.append(&facts::draw(group, &self.nothing));
         }
     }
 
@@ -337,6 +430,15 @@ impl Viewer {
         });
         self.scroller.add_controller(click);
     }
+}
+
+/// The width up to which a window is narrow, in units that grow with the text.
+pub(super) fn breakpoint(width: f64) -> adw::Breakpoint {
+    adw::Breakpoint::new(adw::BreakpointCondition::new_length(
+        adw::BreakpointConditionLengthType::MaxWidth,
+        width,
+        adw::LengthUnit::Sp,
+    ))
 }
 
 /// Where the middle of the window is on a side of the picture, from 0 to 1.

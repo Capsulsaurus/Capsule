@@ -35,6 +35,7 @@ use jiff::Timestamp;
 use uuid::Uuid;
 
 use crate::db::rows::{AssetStackRow, StackMemberRow};
+use crate::decoder::SystemDecoder;
 use crate::import::archive::FileTimes;
 use crate::import::attributes;
 use crate::import::empty::{DamagedFile, Filled, without_unfit};
@@ -504,7 +505,7 @@ fn has_preview(path: &Path, config: &ImportConfig) -> bool {
     config.previews == Previews::Now
         && extension
             .and_then(|ext| StillFormat::from_extension(&ext))
-            .is_some_and(StillFormat::is_decodable)
+            .is_some_and(SystemDecoder::reads)
 }
 
 /// What the preview of the file at `path` is likely to take. A photo of few pixels has a small one or
@@ -2082,6 +2083,9 @@ pub(crate) fn persist_stack(
     // member rows already indexed.
     let db = workspace.db();
     db.with_transaction(|| {
+        // Where the index refused a row, a held photo that joined has had the stack written already
+        // (`Workspace::settle_index`).
+        db.delete_stack(stack_id)?;
         db.insert_stack(&stack_row)?;
         insert_members(workspace, stack_id, 0, imported, now)
     })?;

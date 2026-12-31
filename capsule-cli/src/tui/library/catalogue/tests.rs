@@ -430,6 +430,40 @@ fn the_albums_and_stacks_listings_carry_labels_and_contents() {
     );
 }
 
+/// What `capsule library list` prints of a library that no passphrase was given for: no id of a
+/// photo that is hidden or in the trash.
+#[test]
+fn hidden_and_trashed_ids_can_be_left_out_of_albums_and_stacks() {
+    let mut fx = Fixture::with_assets(4);
+    let [hidden, trashed, shown, alone] = [fx.ids[0], fx.ids[1], fx.ids[2], fx.ids[3]];
+    let (mixed, all_gated) = (Uuid::now_v7(), Uuid::now_v7());
+    fx.stack(mixed, shown, StackRole::Primary);
+    fx.stack(mixed, trashed, StackRole::Member);
+    fx.stack(all_gated, hidden, StackRole::Primary);
+    fx.ws.set_hidden(&hidden, true).expect("hide");
+    fx.ws.soft_delete(&trashed, 30).expect("delete");
+    let catalogue = collect(&fx.ws);
+    let gated = HashSet::from([hidden, trashed]);
+    let left = |view| {
+        let mut listing = listing(&catalogue, view);
+        let left_out = listing.leave_out(&gated);
+        let json = serde_json::to_string(&listing).expect("serialise");
+        for id in &gated {
+            assert!(!json.contains(&id.to_string()), "{json}");
+        }
+        assert!(json.contains(&shown.to_string()));
+        (left_out, json)
+    };
+
+    assert_eq!(left(ListView::Timeline).0, 0);
+    let (left_out, json) = left(ListView::Albums);
+    assert_eq!(left_out, 1, "an album lists nothing of the trash as it is");
+    assert!(json.contains(&alone.to_string()));
+    let (left_out, json) = left(ListView::Stacks);
+    assert_eq!(left_out, 2);
+    assert!(!json.contains(&all_gated.to_string()), "an empty stack");
+}
+
 /// An unreadable label record lists as `null` labels beside the reason, never as no labels.
 #[test]
 fn an_unreadable_label_record_lists_its_reason() {

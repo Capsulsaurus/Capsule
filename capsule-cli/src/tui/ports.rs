@@ -29,6 +29,7 @@ use super::restore::{RestoreAction, RestoreEffect, RestoreRequest};
 use super::share::{CreateLinkRequest, IssuedLink, ShareAction, ShareEffect};
 use super::state::{Action, Effect, SessionSummary};
 use super::sync::{SyncAction, SyncEffect, SyncRequest};
+use crate::crash::of_task;
 use crate::import_report::ImportReport;
 use crate::printable;
 use crate::remote::{self, PushSummary, RemoteConfig, SyncSummary};
@@ -673,7 +674,7 @@ fn joined(error: &tokio::task::JoinError) -> String {
     if error.is_cancelled() {
         PROVIDER_CANCELLED.to_owned()
     } else {
-        tracing::error!(target: "capsule_cli::tui", %error, "identity-provider sign-in task panicked");
+        tracing::error!(target: "capsule_cli::tui", error = of_task(error), "identity-provider sign-in task panicked");
         "the sign-in task panicked; see the TUI log".to_owned()
     }
 }
@@ -768,7 +769,7 @@ where
     let handle = tokio::runtime::Handle::current();
     tokio::task::spawn_blocking(move || handle.block_on(work()))
         .await
-        .map_err(|e| format!("the task did not finish: {e}"))?
+        .map_err(|e| format!("the task did not finish: {}", of_task(&e)))?
 }
 
 impl Ports for LocalPorts {
@@ -792,7 +793,7 @@ impl Ports for LocalPorts {
             AuthStatus::check(&SessionStore::new(path), jiff::Timestamp::now())
         })
         .await
-        .map_err(|e| format!("the session read did not finish: {e}"))?
+        .map_err(|e| format!("the session read did not finish: {}", of_task(&e)))?
         .map_err(|e| format!("could not read the session: {e}"))?;
         Ok(if status.signed_in {
             SessionSummary::SignedIn {
@@ -1051,18 +1052,18 @@ impl Ports for LocalPorts {
         if self.picker.is_none() {
             return Err(NO_IMAGE_PROTOCOL.to_owned());
         }
-        super::library::previewable(&request.ext)?;
         tokio::task::spawn_blocking(move || {
+            super::library::previewable(&request.ext)?;
             let bytes = std::fs::read(&request.original)
                 .map_err(|e| format!("could not read the original: {e}"))?;
             super::library::decode_preview(
-                &capsule_core::media::RawshiftDecoder,
+                &capsule_library::decoder::SystemDecoder,
                 original_of(&request, &bytes),
                 PREVIEW_EDGE,
             )
         })
         .await
-        .map_err(|e| format!("the preview decode did not finish: {e}"))?
+        .map_err(|e| format!("the preview decode did not finish: {}", of_task(&e)))?
     }
 
     async fn encode_preview(&self, request: EncodeRequest) -> Result<EncodedPreview, String> {
@@ -1073,7 +1074,7 @@ impl Ports for LocalPorts {
         // off the async workers, behind the encode's own unwind guard.
         tokio::task::spawn_blocking(move || super::library::encode_preview(&picker, request))
             .await
-            .map_err(|e| format!("the preview encode did not finish: {e}"))?
+            .map_err(|e| format!("the preview encode did not finish: {}", of_task(&e)))?
     }
 
     fn image_picker(&self) -> Option<Picker> {
@@ -1103,19 +1104,19 @@ impl Ports for LocalPorts {
     }
 
     async fn region_preview(&self, request: PreviewRequest) -> Result<PreviewImage, String> {
-        super::library::previewable(&request.ext)?;
         tokio::task::spawn_blocking(move || {
+            super::library::previewable(&request.ext)?;
             let bytes = std::fs::read(&request.original)
                 .map_err(|e| format!("could not read the original: {e}"))?;
             super::library::decode_preview_from(
-                &capsule_core::media::RawshiftDecoder,
+                &capsule_library::decoder::SystemDecoder,
                 None,
                 original_of(&request, &bytes),
                 REGION_PREVIEW_EDGE,
             )
         })
         .await
-        .map_err(|e| format!("the preview decode did not finish: {e}"))?
+        .map_err(|e| format!("the preview decode did not finish: {}", of_task(&e)))?
     }
 }
 

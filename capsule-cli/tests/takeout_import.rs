@@ -117,6 +117,7 @@ fn spawn_in(folder: &Path, home: &Path, args: &[&str]) -> Output {
         .env("XDG_CONFIG_HOME", home.join("config"))
         .env("XDG_DATA_HOME", home.join("data"))
         .env("XDG_CACHE_HOME", home.join("cache"))
+        .env("XDG_STATE_HOME", home.join("state"))
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -355,7 +356,11 @@ impl Fixture {
             args.push("--as-files");
         }
         args.extend_from_slice(&["--library", path(library), "--passphrase-stdin"]);
-        capsule(&self.home, &args)
+        let out = spawn(&self.home, &args);
+        let said = [out.stderr, out.stdout].concat();
+        let said = String::from_utf8_lossy(&said).into_owned();
+        assert!(out.status.success(), "capsule {args:?} failed:\n{said}");
+        said
     }
 }
 
@@ -426,7 +431,7 @@ fn a_takeout_export_imports_through_the_cli_with_its_exporter_metadata() {
     // Six candidates over seven files: the edited/original pair is *one* candidate.
     assert!(
         out.contains("Found 6 candidate(s) (7 file(s) total)."),
-        "the adapter must collapse the edited pair and pair every sidecar\nstdout:\n{out}"
+        "the adapter must collapse the edited pair and pair every sidecar\nsaid:\n{out}"
     );
     assert!(
         out.contains("Done:\n  7 files were imported\n"),
@@ -619,7 +624,7 @@ fn a_provider_import_announces_its_adapter_and_a_plain_one_does_not() {
     assert!(out.contains(notice), "stdout:\n{out}");
 
     for line in ["Scanning source files…", "Importing…"] {
-        assert!(out.contains(line), "{line:?} missing from stdout:\n{out}");
+        assert!(out.contains(line), "{line:?} missing from:\n{out}");
     }
 
     // A plain filesystem import takes the other arm, so it must NOT claim a provider.

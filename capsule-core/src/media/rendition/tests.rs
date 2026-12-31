@@ -1,4 +1,5 @@
 use super::*;
+use crate::media::RawshiftDecoder;
 use crate::media::tests::exif;
 
 /// A wide frame, dark on the left and light on the right, encoded with everything a source can
@@ -59,7 +60,14 @@ fn a_rendition_is_upright_and_carries_the_profile_and_nothing_else() {
     assert!(holds(&original, b"SECRET-CAMERA"));
     assert!(holds(&original, b"SECRET-XMP"));
     for format in [RenditionFormat::Jpeg { quality: 90 }, RenditionFormat::Png] {
-        let made = render_still(&original, "jpg", format, RenditionSize::Full).unwrap();
+        let made = render_still(
+            &RawshiftDecoder,
+            &original,
+            "jpg",
+            format,
+            RenditionSize::Full,
+        )
+        .unwrap();
         assert!(!holds(&made, b"SECRET"), "{format:?}");
         let kind = detect_standard_format(&made).unwrap();
         let metadata = read_standard_image_metadata(&made, kind);
@@ -81,7 +89,14 @@ fn a_size_reduces_and_never_enlarges() {
         (RenditionSize::LongEdge(4000), (64, 32)),
         (RenditionSize::Height(4000), (64, 32)),
     ] {
-        let made = render_still(&original, "png", RenditionFormat::Png, size).unwrap();
+        let made = render_still(
+            &RawshiftDecoder,
+            &original,
+            "png",
+            RenditionFormat::Png,
+            size,
+        )
+        .unwrap();
         let decoded = RawshiftDecoder.decode(&made, "png").unwrap();
         assert_eq!((decoded.width(), decoded.height()), expected, "{size:?}");
     }
@@ -90,10 +105,28 @@ fn a_size_reduces_and_never_enlarges() {
 #[test]
 fn what_cannot_be_rendered_is_an_error() {
     let png = RenditionFormat::Png;
-    assert!(render_still(b"not a picture", "jpg", png, RenditionSize::Full).is_err());
+    assert!(
+        render_still(
+            &RawshiftDecoder,
+            b"not a picture",
+            "jpg",
+            png,
+            RenditionSize::Full
+        )
+        .is_err()
+    );
     let jxl = RenditionFormat::Jxl { quality: 90 };
     // Its colours would be read as sRGB.
-    assert!(render_still(&source(png, 1), "png", jxl, RenditionSize::Full).is_err());
+    assert!(
+        render_still(
+            &RawshiftDecoder,
+            &source(png, 1),
+            "png",
+            jxl,
+            RenditionSize::Full
+        )
+        .is_err()
+    );
 }
 
 /// A profile of `space` with `tags` after a description that mentions sRGB.
@@ -215,7 +248,7 @@ fn a_grey_profile_is_not_put_into_an_rgb_rendition() {
     let grey = |curve| {
         let icc = icc_of(b"GRAY", &[(b"kTRC", curve)]);
         let photo = encode(&frame, png, Some(&icc)).unwrap();
-        render_still(&photo, "png", png, RenditionSize::Full).map(|made| {
+        render_still(&RawshiftDecoder, &photo, "png", png, RenditionSize::Full).map(|made| {
             let kind = detect_standard_format(&made).unwrap();
             (icc, read_standard_image_metadata(&made, kind).icc_profile)
         })

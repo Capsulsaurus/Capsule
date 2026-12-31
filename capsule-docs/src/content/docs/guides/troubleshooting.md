@@ -23,23 +23,42 @@ give the output of `git rev-parse --short HEAD` in the checkout it was built fro
 
 ### Logs
 
-The CLI and the server write logs to **stderr**. Stdout carries only what a command prints, and
-under `--json` that is a single JSON document, so you can capture each one separately:
+Each run of `capsule`, and each start of the Linux app, writes a log file of its own. A command that fails
+prints the path of its file last. All of them are kept for a year, so the log of an import from last spring
+is still there:
 
 ```sh
-RUST_LOG=debug capsule push --library ~/Photos.capsule 2> capsule.log
+ls ~/.local/state/capsule/logs/cli        # the commands
+ls ~/.local/state/capsule/logs/tui        # the screens of a bare `capsule`
+ls ~/.local/state/capsule/logs/desktop    # the Linux app
 ```
 
-- `RUST_LOG` sets how much is logged. By default a release build of the CLI logs only warnings and
-  errors, because its own lines say what it did, and `RUST_LOG=info` adds each step. A release build of
-  the server logs at `info`. A debug build of either logs at `debug`. Use `RUST_LOG=debug` when you
-  reproduce a problem, and `RUST_LOG=trace` only when asked: it is very large.
-- The server's log format is set by `LOG_FORMAT`: `pretty` by default in debug builds, `json` in
-  release builds ([](/development/local-development/#logs)).
-- The full-screen TUI (a bare `capsule` in a terminal) cannot log to the screen it draws on, so it
-  writes `tui.log` to the CLI's cache directory, which `capsule status` prints as its Cache
-  Directory. `RUST_LOG` sets how much goes in there too. The file is overwritten each session, so copy
-  it before you start the TUI again.
+On macOS they are in `~/Library/Logs/Capsule`. `capsule status` prints the folder as its Log Directory. A
+name has the start time, in UTC, and there is a folder for each month. Each line is a JSON object, which `jq` reads. This prints what went wrong in one run:
+
+```sh
+jq 'select(.level == "WARN" or .level == "ERROR")' ~/.local/state/capsule/logs/cli/2026-12/cli-20261230T101530Z-*.jsonl
+```
+
+And this finds the runs that had trouble with one photo. `capsule imports find` says which run imported it.
+
+```sh
+grep -rl 'IMG_2041' ~/.local/state/capsule/logs/cli
+```
+
+- The terminal shows what a command says, and no log. `--verbose` shows the log on stderr as well.
+- The file always has the main steps, a few kilobytes for an import of any size. `RUST_LOG=debug` in front
+  of a command adds each small one, and shows them on stderr too. Use it when you reproduce a problem. It
+  takes about 6 KB for each photo that is imported, which is 2 GB for 300,000. Use `RUST_LOG=trace` only
+  when asked.
+- "This run writes no log" and "The log of this run is incomplete" mean that the folder could not be
+  written to, or that its disk is full. The command does its work all the same.
+- "Capsule stopped because of a fault of its own" is a bug and not your mistake. Please report it with the
+  log. "Capsule had a fault of its own, and went on" is one too: the rest of the work was done.
+- You can delete any of these files: no client reads them. `capsule reset` leaves them.
+- The server logs to **stderr**, at `info` in a release build and at `debug` in a debug build.
+  `LOG_FORMAT` sets its format: `pretty` by default in debug builds, `json` in release builds
+  ([](/development/local-development/#logs)).
 - `--json` output is the most precise record of what a command did, because it reports each asset's
   outcome. Attach it when a command reports failures. The exit status and the last line of stderr
   say what kind of failure it was ([](/reference/cli/#in-a-script)).
@@ -55,9 +74,10 @@ files for now, the line says why and until when, and the transfer goes on by its
 it and why, and which protocol versions your server takes. In the TUI, F12 shows the same page live. It
 names your server and no photo.
 
-**Redact before you share.** Remove passphrases, recovery secrets, tokens, keys, server addresses
-and personal file paths. Never paste a library passphrase or a recovery secret anywhere, including
-a private report.
+**Redact before you share.** A log has the paths and names of your files, the ids of your photos and the
+address of your server. It has no key, passphrase, token or caption. Remove server addresses and personal
+file paths, and look for passphrases, recovery secrets, tokens and keys in what you copied from the
+terminal. Never paste a library passphrase or a recovery secret anywhere, including a private report.
 
 ## The server
 
@@ -176,6 +196,47 @@ could be checked.
 - **Capture times are wrong.** `capsule repair capture-time` reports every asset whose signed
   capture time disagrees with the original's EXIF, and `--apply` corrects them. Each correction is
   a permanent signed record, so run it without `--apply` first.
+
+### HEIC photos have no pictures
+
+A phone's HEIC photos are HEVC video frames, and Capsule has no decoder for those. On Linux it uses one of your system: the
+graphics card's, or the library of FFmpeg 7, 8 or 9. Without one the originals are imported whole, and have no thumbnail and
+no preview. Ask what is there:
+
+```sh
+capsule decoders              # says what it found, and where it looked
+capsule decoders IMG_0001.HEIC   # also reads one photo, and needs no library
+```
+
+Run it where Capsule runs. **A toolbox or another container has libraries of its own**, so what is installed on the computer
+does not count inside, and the other way round. The library is what counts, not the program: a single `ffmpeg` file that lists
+an HEVC decoder is of no use here.
+
+- **Fedora Workstation.** Fedora's own FFmpeg leaves HEVC out. Add [RPM Fusion](https://rpmfusion.org/Configuration), then
+  its library:
+
+  ```sh
+  sudo dnf install https://mirrors.rpmfusion.org/free/fedora/rpmfusion-free-release-$(rpm -E %fedora).noarch.rpm
+  sudo dnf install libavcodec-freeworld
+  ```
+
+- **A Fedora toolbox**, on Silverblue too. Do the same inside the toolbox, and run Capsule there. Nothing needs a restart.
+- **Fedora Silverblue, outside a toolbox.** The system is an image. `rpm-ostree install` adds the same two packages, and they
+  count after a restart. Until then, run Capsule in a toolbox.
+- **Debian 13, Ubuntu 25.10 and later, Arch.** The system's own FFmpeg has HEVC. Install the package `ffmpeg`.
+- **Ubuntu 24.04** has FFmpeg 6, which is too old for Capsule. Run Capsule in a container of a newer system, or wait for
+  [#2119](https://github.com/Capsulsaurus/Capsule/issues/2119). The photos themselves are imported safely meanwhile.
+- **An FFmpeg in a folder of its own.** Set `CAPSULE_FFMPEG_DIR` to the folder that has its `libavcodec.so` and
+  `libavutil.so`.
+
+Then make the pictures. Nothing is imported again:
+
+```sh
+capsule library previews --library ~/Photos.capsule
+```
+
+Each photo is read in a process of its own. One that crashes the decoder, or that it does not finish in 30 seconds, stays
+without a picture and is named. `CAPSULE_HEIC=off` keeps Capsule from using any decoder of the system.
 
 ## Check a library's integrity
 

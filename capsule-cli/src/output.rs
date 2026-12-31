@@ -1,12 +1,21 @@
-//! The one place a command prints its `--json` document, and the one rule for what a report means
-//! for the exit status.
+//! What a command prints, and the one rule for what its report means for the exit status.
+//!
+//! A command writes to no stream itself. It hands its text to one of these, which know the stream:
+//!
+//! - [`say`] and [`say_block`]: what it found or did, for a person, on stdout;
+//! - [`tell`]: progress, a warning or a failure, on stderr, with `--json` too;
+//! - [`finish`] and [`print_json`]: its report, as the `--json` document or in sentences.
+//!
+//! None of it is the log ([`capsule_app::logging`]), and no line of the log is output.
 //!
 //! Every document is one JSON object on stdout whose `schema` member is [`SCHEMA`]. A consumer
 //! ignores members it does not know, so adding one keeps the number. Removing or renaming a
 //! member, or changing what one means, raises it for every command at once: one number is one
 //! thing for a script to check.
 
-use std::io::Write as _;
+use std::fmt::Display;
+use std::io::{self, Write as _};
+use std::sync::OnceLock;
 
 use eyre::{Result, WrapErr as _};
 use serde::Serialize;
@@ -154,10 +163,55 @@ pub(crate) fn heard(printed: Result<()>) -> bool {
 }
 
 fn write_line(text: &str) -> Result<()> {
-    let mut stdout = std::io::stdout().lock();
+    let mut stdout = io::stdout().lock();
     writeln!(stdout, "{text}")
         .and_then(|()| stdout.flush())
-        .wrap_err("The result could not be written to stdout")
+        .wrap_err(NOT_WRITTEN)
+}
+
+const NOT_WRITTEN: &str = "The result could not be written to stdout";
+
+/// The first line for a person that stdout did not take.
+static UNSAID: OnceLock<io::Error> = OnceLock::new();
+
+/// Print a line of the result on stdout.
+///
+/// A line that cannot be printed never stops the work. [`said`] fails the command at its end.
+pub(crate) fn say(line: impl Display) {
+    keep_error(writeln!(io::stdout().lock(), "{line}"));
+}
+
+/// Print `text`, which ends its own lines, on stdout.
+pub(crate) fn say_block(text: impl Display) {
+    keep_error(write!(io::stdout().lock(), "{text}"));
+}
+
+/// Print a line of progress, a warning or a failure on stderr. There is nowhere to say that it
+/// could not be printed.
+pub(crate) fn tell(line: impl Display) {
+    let _ = writeln!(io::stderr().lock(), "{line}");
+}
+
+fn keep_error(printed: io::Result<()>) {
+    if let Err(error) = printed {
+        let _ = UNSAID.set(error);
+    }
+}
+
+/// Whether stdout took all that was [said](say). A reader that closed the pipe has had enough, as
+/// `head` does, which is no failure.
+///
+/// # Errors
+///
+/// When it did not.
+pub(crate) fn said() -> Result<()> {
+    keep_error(io::stdout().lock().flush());
+    match UNSAID.get() {
+        Some(error) if error.kind() != io::ErrorKind::BrokenPipe => {
+            Err(eyre::eyre!("{NOT_WRITTEN}: {error}"))
+        }
+        _ => Ok(()),
+    }
 }
 
 #[cfg(test)]
