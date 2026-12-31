@@ -927,6 +927,16 @@
     <string name="app_peering_trust_discovered">Not paired</string>
     <string name="app_peering_trust_paired">Paired</string>
     <string name="app_peering_trust_revoked">Pairing revoked</string>
+    <string name="app_pictures_failed">The previews couldn\'t be made: %s</string>
+    <string name="app_pictures_how">How to Get a Decoder</string>
+    <string name="app_pictures_make">Make Previews</string>
+    <string name="app_pictures_making">Making previews…</string>
+    <string name="app_pictures_no_decoder_given_up">The system\'s decoder failed at many HEIC photos in a row, so Capsule doesn\'t use it again until the next start. The photos themselves are safe.</string>
+    <string name="app_pictures_no_decoder_no_ffmpeg">To show HEIC photos, Capsule needs FFmpeg, and none was found here. The photos themselves are safe.</string>
+    <string name="app_pictures_no_decoder_unfit">This computer has FFmpeg %s. To show HEIC photos, Capsule needs FFmpeg 7, 8 or 9. The photos themselves are safe.</string>
+    <string name="app_pictures_no_decoder_without_hevc">The FFmpeg on this computer can\'t read HEIC photos: %s has no HEVC decoder. The photos themselves are safe.</string>
+    <string name="app_pictures_stop">Stop</string>
+    <string name="app_pictures_title">Thumbnails and previews</string>
     <string name="app_places_approximate">Approximate location</string>
     <string name="app_places_empty_description">Photos with location data will appear here.</string>
     <string name="app_places_empty_title">No Places</string>
@@ -2024,12 +2034,12 @@
     <string name="app_viewer_info_codec">Codec</string>
     <string name="app_viewer_info_coordinates">Coordinates</string>
     <string name="app_viewer_info_date">Date</string>
-    <string name="app_viewer_info_date_from">Date Taken From</string>
-    <string name="app_viewer_info_date_from_container">The video file</string>
-    <string name="app_viewer_info_date_from_embedded">The photo or video itself</string>
-    <string name="app_viewer_info_date_from_exporter">The service it was exported from</string>
-    <string name="app_viewer_info_date_from_filesystem">The date of the file. When it was taken is unknown.</string>
-    <string name="app_viewer_info_date_from_import_clock">The time of the import. When it was taken is unknown.</string>
+    <string name="app_viewer_info_date_from">Date Source</string>
+    <string name="app_viewer_info_date_from_container">Metadata of the video file</string>
+    <string name="app_viewer_info_date_from_embedded">Metadata</string>
+    <string name="app_viewer_info_date_from_exporter">Export record</string>
+    <string name="app_viewer_info_date_from_filesystem">File date. When it was taken is unknown.</string>
+    <string name="app_viewer_info_date_from_import_clock">Unknown. The date shown is that of the import.</string>
     <string name="app_viewer_info_dimensions">Dimensions</string>
     <string name="app_viewer_info_duration">Duration</string>
     <string name="app_viewer_info_exposure_bias">Exposure Compensation</string>
@@ -2655,6 +2665,10 @@
     <plurals name="app_open_library_photo_count">
         <item quantity="one">%d photo or video</item>
         <item quantity="other">%d photos and videos</item>
+    </plurals>
+    <plurals name="app_pictures_left_out">
+        <item quantity="one">No preview could be made of %d photo.</item>
+        <item quantity="other">No preview could be made of %d photos.</item>
     </plurals>
     <plurals name="app_places_preview_accessibility">
         <item quantity="one">%d photo at this place</item>

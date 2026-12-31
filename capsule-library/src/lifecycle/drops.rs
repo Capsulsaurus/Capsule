@@ -534,6 +534,7 @@ impl capsule_core::drop::DropAdopter for Workspace {
             derivatives,
             deferred_formats,
             status: derivative_status,
+            not_decoded: _,
             preview_to_make: _,
         } = self
             .prepare_still(decoded, file_id, album_id, capture_utc, &amk, &canonical)

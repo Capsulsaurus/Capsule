@@ -173,10 +173,20 @@ fn every_reason_for_no_picture_has_a_sentence_of_its_own_in_every_language() {
         Unreadable::Format("CR3".to_owned()),
         Unreadable::NotHere,
         Unreadable::Other("a torn header".to_owned()),
+        Unreadable::NoDecoder(NoDecoder::WithoutHevc("/a/libavcodec.so".into())),
+        Unreadable::NoDecoder(NoDecoder::Unfit(6)),
+        Unreadable::NoDecoder(NoDecoder::NoFfmpeg),
+        Unreadable::NoDecoder(NoDecoder::GivenUp),
     ];
     for locale in supported_locales() {
         let strings = Strings::for_languages([locale]);
         let said: Vec<String> = reasons.iter().map(|r| strings.unreadable(r)).collect();
+        assert!(
+            said[4].contains("/a/libavcodec.so"),
+            "{locale}: {}",
+            said[4]
+        );
+        assert!(said[5].contains('6'), "{locale}: {}", said[5]);
         assert_eq!(said.iter().collect::<BTreeSet<_>>().len(), reasons.len());
         assert!(said[1].contains("CR3"), "{locale}: {}", said[1]);
         assert!(said[3].contains("a torn header"), "{locale}: {}", said[3]);
@@ -363,6 +373,7 @@ fn an_import_says_whose_dates_only_stand_in_for_one_in_every_language() {
             deferred_formats: 0,
             preview_to_make: false,
             pictures_not_written: None,
+            not_decoded: None,
             left_out: Vec::new(),
             capture_source,
             attributes: Vec::new(),

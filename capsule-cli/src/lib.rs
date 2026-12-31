@@ -68,7 +68,7 @@ mod contact;
 pub mod crash;
 pub mod cull;
 pub mod db;
-mod decoders;
+pub mod decoders;
 pub mod demo;
 mod device;
 mod diagnostics;
@@ -117,7 +117,7 @@ mod reset;
 pub mod restore;
 mod run_log;
 pub mod search;
-mod sent;
+pub mod sent;
 mod server_keys;
 mod server_wait;
 pub mod session;
@@ -434,8 +434,12 @@ fn progress_line(path: &Path, outcome: &ImportOutcome) -> ColoredString {
             derivatives,
             capture_source,
             pictures_not_written,
+            not_decoded,
             ..
         } => {
+            let undecoded = not_decoded
+                .as_ref()
+                .map(|why| format!("original kept, without a preview: {why}"));
             let previews = match derivatives {
                 _ if pictures_not_written.is_some() => {
                     Some("original kept; its thumbnail or preview could not be written")
@@ -444,7 +448,8 @@ fn progress_line(path: &Path, outcome: &ImportOutcome) -> ColoredString {
                     Some("no previews: nothing here reads this format")
                 }
                 DerivativeStatus::DecodeFailed => {
-                    Some("original kept; its previews did not decode")
+                    let unknown = "original kept; its previews did not decode";
+                    Some(undecoded.as_deref().unwrap_or(unknown))
                 }
                 DerivativeStatus::Decoded | DerivativeStatus::NotAKnownStill => None,
             };

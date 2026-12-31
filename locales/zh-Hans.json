@@ -4714,6 +4714,61 @@
     "origin": "machine",
     "source": "1b4d112e827d3484"
   },
+  "app.pictures.failed": {
+    "message": "无法生成预览：{detail}",
+    "origin": "machine",
+    "source": "aab7147160d70f5a"
+  },
+  "app.pictures.how": {
+    "message": "如何获取解码器",
+    "origin": "machine",
+    "source": "42c6bb1d5726e6cf"
+  },
+  "app.pictures.left_out": {
+    "message": "{count, plural, other {有 {count} 张照片无法生成预览。}}",
+    "origin": "machine",
+    "source": "bacbe3aa91afe7ff"
+  },
+  "app.pictures.make": {
+    "message": "生成预览",
+    "origin": "machine",
+    "source": "244a3606e662b593"
+  },
+  "app.pictures.making": {
+    "message": "正在生成预览…",
+    "origin": "machine",
+    "source": "d98973fc369d0efb"
+  },
+  "app.pictures.no_decoder.given_up": {
+    "message": "系统的解码器连续在许多 HEIC 照片上失败，因此 Capsule 在下次启动前不会再使用它。照片本身是安全的。",
+    "origin": "machine",
+    "source": "4986a6aa1b418daf"
+  },
+  "app.pictures.no_decoder.no_ffmpeg": {
+    "message": "要显示 HEIC 照片，Capsule 需要 FFmpeg，但此处未找到。照片本身是安全的。",
+    "origin": "machine",
+    "source": "f5b18f514f525213"
+  },
+  "app.pictures.no_decoder.unfit": {
+    "message": "这台电脑上有 FFmpeg {version}。要显示 HEIC 照片，Capsule 需要 FFmpeg 7、8 或 9。照片本身是安全的。",
+    "origin": "machine",
+    "source": "878821c079140f99"
+  },
+  "app.pictures.no_decoder.without_hevc": {
+    "message": "这台电脑上的 FFmpeg 无法读取 HEIC 照片：{library} 没有 HEVC 解码器。照片本身是安全的。",
+    "origin": "machine",
+    "source": "45a14501b6a8c8fd"
+  },
+  "app.pictures.stop": {
+    "message": "停止",
+    "origin": "machine",
+    "source": "cae7d57bc067a514"
+  },
+  "app.pictures.title": {
+    "message": "缩略图和预览",
+    "origin": "machine",
+    "source": "808581bb4bd93adc"
+  },
   "app.places.approximate": {
     "message": "大致位置",
     "origin": "machine",
@@ -10267,32 +10322,32 @@
   "app.viewer.info.date_from": {
     "message": "日期来源",
     "origin": "machine",
-    "source": "c6753fcec3bd15d6"
+    "source": "49136e4ee8a7ea20"
   },
   "app.viewer.info.date_from.container": {
-    "message": "视频文件",
+    "message": "视频文件的元数据",
     "origin": "machine",
-    "source": "3b564cdf856836e6"
+    "source": "9a9e98e57df17b30"
   },
   "app.viewer.info.date_from.embedded": {
-    "message": "照片或视频本身",
+    "message": "元数据",
     "origin": "machine",
-    "source": "c2f9fb90fe14fcb6"
+    "source": "9eddf573cb509f1f"
   },
   "app.viewer.info.date_from.exporter": {
-    "message": "导出它的服务",
+    "message": "导出记录",
     "origin": "machine",
-    "source": "6b9fc58bdb20368f"
+    "source": "7fc84f69feb702fd"
   },
   "app.viewer.info.date_from.filesystem": {
-    "message": "文件的日期。拍摄时间未知。",
+    "message": "文件日期。拍摄时间未知。",
     "origin": "machine",
-    "source": "2ccfdf674b4cf010"
+    "source": "e9d787706ff152be"
   },
   "app.viewer.info.date_from.import_clock": {
-    "message": "导入的时间。拍摄时间未知。",
+    "message": "未知。显示的是导入日期。",
     "origin": "machine",
-    "source": "c69c0adce4927173"
+    "source": "d99c5a7be0b70ca1"
   },
   "app.viewer.info.dimensions": {
     "message": "尺寸",

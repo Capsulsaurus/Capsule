@@ -7,11 +7,11 @@
  * `governs` entry matches a tracked file (lib/governs.mjs).
  */
 
-import { execFileSync } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { adrs } from './lib/adrs.mjs';
 import { rootModules } from './lib/docs-tree.mjs';
+import { git } from './lib/git.mjs';
 import { governsFindings, pagesGoverning } from './lib/governs.mjs';
 import { stripFences } from './lib/markdown.mjs';
 import { pageSources } from './lib/pages.mjs';
@@ -27,7 +27,7 @@ import { testNamesOf, testResolver } from './lib/test-names.mjs';
  */
 export function pageSourceFindings(root, tracked) {
     const pages = pageSources(root);
-    tracked ??= execFileSync('git', ['ls-files', '-z'], {
+    tracked ??= git(['ls-files', '-z'], {
         cwd: root,
         encoding: 'utf8',
         maxBuffer: 1 << 26,

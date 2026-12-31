@@ -54,10 +54,14 @@ own:
 | ------------------ | ------------------------------------------------ |
 | Right, Left        | The next photo, the previous one                 |
 | `Ctrl+1`, `Ctrl+0` | Every pixel of the original, the whole photo     |
-| `+`, `-`           | Closer, up to four screen pixels to one, farther |
+| `+`, `-`           | A step closer, a step farther                    |
 | `O`                | The video, in the system's default player        |
 | `I`                | Show or hide the details                         |
 | Escape             | Back to the grid                                 |
+
+The mouse wheel zooms around the pointer. So do a pinch and, on a touchpad, two fingers with Ctrl held down. A double
+click goes to every pixel of the original and back. Drag a photo that is larger than the window, or move it with two
+fingers. Swipe to the side for the next photo while this one is shown whole.
 
 Escape goes back one level everywhere, as the button at the top left does: also from a search, from the
 rejects, and from several selected photos to one. `Details` shows the date and where that is from, the
@@ -79,6 +83,13 @@ Filter, above the grid, leaves the photos with a flag, with stars or of a type, 
 month or search that is shown. `Review Rejects` shows the rejects of the list on a page of their own. Nothing
 goes to the trash before `Move to Trash` there. What was swept to the trash is brought back with
 `capsule trash restore`.
+
+## Missing previews
+
+A photo without a stored picture is decoded from its original, which takes a moment each time. So the app makes the missing
+thumbnails and previews once the library is open, as `capsule library previews` does. How far it is stands below the lists, with
+a button that stops it. An import goes first. Where nothing on the computer reads a phone's HEIC photos, the app says what is
+missing and how to get it.
 
 ## Close the library
 

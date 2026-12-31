@@ -229,7 +229,8 @@ an HEVC decoder is of no use here.
 - **An FFmpeg in a folder of its own.** Set `CAPSULE_FFMPEG_DIR` to the folder that has its `libavcodec.so` and
   `libavutil.so`.
 
-Then make the pictures. Nothing is imported again:
+Then start the app again. It shows the photos and makes the missing pictures while you use it. Or make them with a command.
+Nothing is imported again:
 
 ```sh
 capsule library previews --library ~/Photos.capsule

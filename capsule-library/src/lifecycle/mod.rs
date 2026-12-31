@@ -870,6 +870,8 @@ pub struct SignedImport {
     pub preview_to_make: bool,
     /// Why its thumbnail or preview is not on disk although it was made.
     pub pictures_not_written: Option<String>,
+    /// Why the picture was not read, for [`DerivativeStatus::DecodeFailed`].
+    pub not_decoded: Option<String>,
     /// What the file's embedded caption, keywords and rating have and the sidecar does not. The
     /// original keeps it.
     pub left_out: Vec<LeftOut>,

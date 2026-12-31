@@ -4714,6 +4714,61 @@
     "origin": "machine",
     "source": "1b4d112e827d3484"
   },
+  "app.pictures.failed": {
+    "message": "Impossible de créer les aperçus : {detail}",
+    "origin": "machine",
+    "source": "aab7147160d70f5a"
+  },
+  "app.pictures.how": {
+    "message": "Comment obtenir un décodeur",
+    "origin": "machine",
+    "source": "42c6bb1d5726e6cf"
+  },
+  "app.pictures.left_out": {
+    "message": "{count, plural, one {Aucun aperçu n’a pu être créé pour {count} photo.} many {Aucun aperçu n’a pu être créé pour {count} photos.} other {Aucun aperçu n’a pu être créé pour {count} photos.}}",
+    "origin": "machine",
+    "source": "bacbe3aa91afe7ff"
+  },
+  "app.pictures.make": {
+    "message": "Créer les aperçus",
+    "origin": "machine",
+    "source": "244a3606e662b593"
+  },
+  "app.pictures.making": {
+    "message": "Création des aperçus…",
+    "origin": "machine",
+    "source": "d98973fc369d0efb"
+  },
+  "app.pictures.no_decoder.given_up": {
+    "message": "Le décodeur du système a échoué sur de nombreuses photos HEIC d’affilée. Capsule ne l’utilisera plus avant le prochain démarrage. Les photos elles-mêmes sont en sécurité.",
+    "origin": "machine",
+    "source": "4986a6aa1b418daf"
+  },
+  "app.pictures.no_decoder.no_ffmpeg": {
+    "message": "Pour afficher les photos HEIC, Capsule a besoin de FFmpeg, introuvable ici. Les photos elles-mêmes sont en sécurité.",
+    "origin": "machine",
+    "source": "f5b18f514f525213"
+  },
+  "app.pictures.no_decoder.unfit": {
+    "message": "Cet ordinateur a FFmpeg {version}. Pour afficher les photos HEIC, Capsule a besoin de FFmpeg 7, 8 ou 9. Les photos elles-mêmes sont en sécurité.",
+    "origin": "machine",
+    "source": "878821c079140f99"
+  },
+  "app.pictures.no_decoder.without_hevc": {
+    "message": "Le FFmpeg de cet ordinateur ne peut pas lire les photos HEIC : {library} n’a pas de décodeur HEVC. Les photos elles-mêmes sont en sécurité.",
+    "origin": "machine",
+    "source": "45a14501b6a8c8fd"
+  },
+  "app.pictures.stop": {
+    "message": "Arrêter",
+    "origin": "machine",
+    "source": "cae7d57bc067a514"
+  },
+  "app.pictures.title": {
+    "message": "Miniatures et aperçus",
+    "origin": "machine",
+    "source": "808581bb4bd93adc"
+  },
   "app.places.approximate": {
     "message": "Position approximative",
     "origin": "machine",
@@ -10265,34 +10320,34 @@
     "source": "99c40ab405926cb5"
   },
   "app.viewer.info.date_from": {
-    "message": "Origine de la date",
+    "message": "Source de la date",
     "origin": "machine",
-    "source": "c6753fcec3bd15d6"
+    "source": "49136e4ee8a7ea20"
   },
   "app.viewer.info.date_from.container": {
-    "message": "Le fichier vidéo",
+    "message": "Métadonnées du fichier vidéo",
     "origin": "machine",
-    "source": "3b564cdf856836e6"
+    "source": "9a9e98e57df17b30"
   },
   "app.viewer.info.date_from.embedded": {
-    "message": "La photo ou la vidéo elle-même",
+    "message": "Métadonnées",
     "origin": "machine",
-    "source": "c2f9fb90fe14fcb6"
+    "source": "9eddf573cb509f1f"
   },
   "app.viewer.info.date_from.exporter": {
-    "message": "Le service d'où provient l'export",
+    "message": "Données d'exportation",
     "origin": "machine",
-    "source": "6b9fc58bdb20368f"
+    "source": "7fc84f69feb702fd"
   },
   "app.viewer.info.date_from.filesystem": {
-    "message": "La date du fichier. La date de prise de vue est inconnue.",
+    "message": "Date du fichier. La date de prise de vue est inconnue.",
     "origin": "machine",
-    "source": "2ccfdf674b4cf010"
+    "source": "e9d787706ff152be"
   },
   "app.viewer.info.date_from.import_clock": {
-    "message": "Le moment de l'import. La date de prise de vue est inconnue.",
+    "message": "Inconnue. La date affichée est celle de l'importation.",
     "origin": "machine",
-    "source": "c69c0adce4927173"
+    "source": "d99c5a7be0b70ca1"
   },
   "app.viewer.info.dimensions": {
     "message": "Dimensions",

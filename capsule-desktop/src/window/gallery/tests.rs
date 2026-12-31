@@ -11,6 +11,7 @@ use capsule_core::sidecar::CullFlag;
 use capsule_library::lifecycle::Workspace;
 use tempfile::TempDir;
 
+use super::canvas::Scroll;
 use super::*;
 use crate::library::{self, Step as Asked};
 use crate::window::WELCOME;
@@ -27,16 +28,23 @@ struct App {
 
 impl App {
     fn open() -> Self {
+        Self::with(["one.heic", "two.heic"], |path| {
+            std::fs::write(path, path.to_string_lossy().as_bytes()).unwrap();
+        })
+    }
+
+    /// A library of two files that `write` makes.
+    fn with(names: [&str; 2], write: impl Fn(&Path) + Send + 'static) -> Self {
         adw::init().unwrap();
         let scratch = TempDir::new().unwrap();
         let path = scratch.path().join("Library");
         let made = library::enter(&path, Asked::Create, PASSPHRASE).unwrap();
-        let files = ["one.heic", "two.heic"].map(|name| scratch.path().join(name));
+        let files = names.map(|name| scratch.path().join(name));
         let (tell, done) = channel();
         let import = made.session.run(move |ws| {
             let album = ws.default_album_id();
             for file in &files {
-                std::fs::write(file, file.to_string_lossy().as_bytes()).unwrap();
+                write(file);
                 ws.import_asset(album, file).unwrap();
             }
             tell.send(()).unwrap();
@@ -428,4 +436,248 @@ fn a_window_that_waits_for_an_import_closes_when_the_session_crashes() {
     assert!(app.window.imp().session.borrow().is_some(), "it waits");
     go_on.send(()).unwrap();
     app.wait_until(|| app.window.imp().session.borrow().is_none());
+}
+
+// ── The zoom ───────────────────────────────────────────────────────────────────────────────────
+
+/// The page of the first of two photos of 2000 by 1000 pixels, which is drawn whole.
+fn one_photo() -> (App, Rc<Viewer>) {
+    let app = App::with(["one.png", "two.png"], |path| {
+        let is_one = path.ends_with("one.png");
+        let shade = |x: u32, y: u32| image::Rgb([(x % 251) as u8, (y % 241) as u8, is_one.into()]);
+        image::RgbImage::from_fn(2000, 1000, shade)
+            .save(path)
+            .unwrap();
+    });
+    app.gallery.open(0);
+    let viewer = app.gallery.viewer.borrow().clone().unwrap();
+    app.wait_until(|| viewer.canvas.drawn() == (1536, 768) && width(&viewer) > 0);
+    assert!(viewer.canvas.is_whole());
+    (app, viewer)
+}
+
+fn width(viewer: &Viewer) -> i32 {
+    viewer.canvas.first_child().unwrap().width()
+}
+
+/// Where the corner of the photo is in the window.
+fn corner(viewer: &Viewer) -> (f32, f32) {
+    let picture = viewer.canvas.first_child().unwrap();
+    let bounds = picture.compute_bounds(&viewer.canvas).unwrap();
+    (bounds.x(), bounds.y())
+}
+
+/// What listens to the gesture `T` on the photo.
+fn listens<T: IsA<gtk4::EventController>>(viewer: &Viewer) -> T {
+    let all = viewer.canvas.observe_controllers();
+    let all = (0..all.n_items()).filter_map(|at| all.item(at));
+    let mut all = all.filter_map(|one| one.downcast::<gtk4::EventController>().ok());
+    all.find_map(|one| one.downcast().ok()).unwrap()
+}
+
+fn at(app: &App) -> usize {
+    app.gallery.browser.borrow().at()
+}
+
+#[gtk4::test]
+fn a_wheel_zooms_around_the_pointer_and_reads_the_originals_pixels() {
+    let (app, viewer) = one_photo();
+    let whole = width(&viewer);
+    let (x, y) = (200.0, f64::from(viewer.canvas.height()) / 2.0);
+    let motion = listens::<gtk4::EventControllerMotion>(&viewer);
+    motion.emit_by_name::<()>("motion", &[&x, &y]);
+    let under = (x - f64::from(corner(&viewer).0)) / f64::from(whole);
+    let wheel = listens::<gtk4::EventControllerScroll>(&viewer);
+    let mut widths = vec![whole];
+    for _ in 0..4 {
+        wheel.emit_by_name::<bool>("scroll", &[&0.0, &-1.0]);
+        // The photo is not taken away for the time that a sharper one is read.
+        assert!(viewer.canvas.drawn().0 >= 1536);
+        let last = *widths.last().unwrap();
+        app.wait_until(|| width(&viewer) > last);
+        widths.push(width(&viewer));
+    }
+    let now = (x - f64::from(corner(&viewer).0)) / f64::from(width(&viewer));
+    assert!((under - now).abs() < 0.002, "{under} {now}");
+    app.wait_until(|| viewer.canvas.drawn() == (2000, 1000));
+    assert_eq!(width(&viewer), widths[4], "sharper, and no larger");
+
+    for _ in 0..9 {
+        wheel.emit_by_name::<bool>("scroll", &[&0.0, &1.0]);
+    }
+    app.wait_until(|| width(&viewer) == whole);
+    assert!(viewer.canvas.is_whole());
+    assert_eq!(at(&app), 0);
+}
+
+#[gtk4::test]
+fn two_fingers_with_ctrl_zoom_and_without_it_they_move_the_photo() {
+    let (app, viewer) = one_photo();
+    let whole = width(&viewer);
+    let with_ctrl = Scroll::Zoom { is_wheel: false };
+    viewer.canvas.scrolled(0.0, -80.0, with_ctrl);
+    app.wait_until(|| width(&viewer) > whole * 2);
+    let zoomed = width(&viewer);
+    let before = corner(&viewer);
+    viewer.canvas.scrolled(150.0, 0.0, Scroll::Move);
+    app.wait_until(|| corner(&viewer) != before);
+    assert!((before.0 - corner(&viewer).0 - 150.0).abs() < 1.0);
+    assert_eq!((width(&viewer), at(&app)), (zoomed, 0));
+}
+
+#[gtk4::test]
+fn a_pinch_zooms_to_any_size_and_back_to_the_whole_photo() {
+    let (app, viewer) = one_photo();
+    let whole = width(&viewer);
+    let pinch = listens::<gtk4::GestureZoom>(&viewer);
+    pinch.emit_by_name::<()>("begin", &[&None::<gtk4::gdk::EventSequence>]);
+    for by in [1.1, 1.37] {
+        pinch.emit_by_name::<()>("scale-changed", &[&by]);
+        app.wait_until(|| (f64::from(width(&viewer)) - f64::from(whole) * by).abs() < 1.0);
+    }
+    // The photo goes with the fingers that move while they pinch.
+    let before = corner(&viewer);
+    let fingers = Some(((300.0, 200.0), (340.0, 200.0)));
+    viewer.canvas.pinched(1.37, fingers);
+    app.wait_until(|| (corner(&viewer).0 - before.0 - 40.0).abs() < 1.0);
+    pinch.emit_by_name::<()>("scale-changed", &[&0.5]);
+    app.wait_until(|| width(&viewer) == whole);
+}
+
+#[gtk4::test]
+fn a_drag_moves_a_zoomed_photo_and_no_further_than_its_edge() {
+    let (app, viewer) = one_photo();
+    let drag = listens::<gtk4::GestureDrag>(&viewer);
+    drag.emit_by_name::<()>("drag-begin", &[&5.0, &5.0]);
+    drag.emit_by_name::<()>("drag-update", &[&60.0, &0.0]);
+    drag.emit_by_name::<()>("drag-end", &[&-600.0, &0.0]);
+    assert!(viewer.canvas.is_whole());
+    assert_eq!(at(&app), 0, "a mouse does not swipe");
+
+    // A wheel zooms it while the button is held: it goes on from there.
+    drag.emit_by_name::<()>("drag-begin", &[&5.0, &5.0]);
+    drag.emit_by_name::<()>("drag-update", &[&60.0, &0.0]);
+    viewer.canvas.pinched(2.0, None);
+    let held = viewer.canvas.corner();
+    drag.emit_by_name::<()>("drag-update", &[&61.0, &0.0]);
+    assert!((viewer.canvas.corner().0 - held.0 - 1.0).abs() < 0.01);
+
+    app.wait_until(|| corner(&viewer).0 < -100.0);
+    let before = corner(&viewer);
+    let still = viewer.canvas.corner();
+    drag.emit_by_name::<()>("drag-begin", &[&5.0, &5.0]);
+    // A click that trembles is no drag, and a drag has the photo under it from its start.
+    drag.emit_by_name::<()>("drag-update", &[&3.0, &-2.0]);
+    assert_eq!(viewer.canvas.corner(), still);
+    drag.emit_by_name::<()>("drag-update", &[&30.0, &0.0]);
+    drag.emit_by_name::<()>("drag-update", &[&60.0, &0.0]);
+    app.wait_until(|| (corner(&viewer).0 - before.0 - 60.0).abs() < 1.0);
+    drag.emit_by_name::<()>("drag-update", &[&9000.0, &0.0]);
+    app.wait_until(|| corner(&viewer).0 == 0.0);
+}
+
+#[gtk4::test]
+fn a_swipe_goes_to_the_other_photos_while_one_is_whole() {
+    let (app, viewer) = one_photo();
+    let fingers = listens::<gtk4::EventControllerScroll>(&viewer);
+    let touch = || fingers.emit_by_name::<()>("scroll-begin", &[]);
+    // Up and down is no swipe, and a long one is one.
+    touch();
+    viewer.canvas.scrolled(30.0, 300.0, Scroll::Move);
+    assert_eq!(at(&app), 0);
+    touch();
+    for _ in 0..30 {
+        viewer.canvas.scrolled(20.0, 1.0, Scroll::Move);
+    }
+    assert_eq!(at(&app), 1);
+    touch();
+    viewer.canvas.scrolled(-100.0, 0.0, Scroll::Move);
+    assert_eq!(at(&app), 0);
+    // A finger on a screen pulls the next one in from the side.
+    viewer.canvas.finger_left(-100.0, 5.0);
+    assert_eq!(at(&app), 1);
+    viewer.canvas.finger_left(100.0, 5.0);
+    assert_eq!(at(&app), 0);
+    viewer.canvas.set_direction(gtk4::TextDirection::Rtl);
+    viewer.canvas.finger_left(100.0, 5.0);
+    assert_eq!(at(&app), 1);
+    viewer.canvas.pinched(2.0, None);
+    viewer.canvas.finger_left(-100.0, 5.0);
+    touch();
+    viewer.canvas.scrolled(-100.0, 0.0, Scroll::Move);
+    assert_eq!(at(&app), 1, "it is moved and not left");
+}
+
+/// A verdict would go to a photo that the user does not see.
+#[gtk4::test]
+fn a_photo_with_a_smaller_picture_takes_the_place_of_the_one_before_it() {
+    let app = App::with(["one.png", "two.png"], |path| {
+        let width = if path.ends_with("one.png") { 900 } else { 300 };
+        image::RgbImage::new(width, 150).save(path).unwrap();
+    });
+    app.gallery.open(0);
+    let viewer = app.gallery.viewer.borrow().clone().unwrap();
+    // The second time, all of the pictures are there already.
+    for _ in 0..2 {
+        app.wait_until(|| viewer.canvas.drawn() == (900, 150));
+        app.gallery.answer(Ask::Step(Step::Next));
+        app.wait_until(|| viewer.canvas.drawn() == (300, 150));
+        app.gallery.answer(Ask::Step(Step::Previous));
+    }
+}
+
+/// Otherwise the first finger's drag takes it from the pinch, unless both land at once.
+#[gtk4::test]
+fn a_pinch_has_the_finger_that_began_to_drag() {
+    let (_app, viewer) = one_photo();
+    let drag = listens::<gtk4::GestureDrag>(&viewer);
+    assert!(drag.is_grouped_with(&listens::<gtk4::GestureZoom>(&viewer)));
+}
+
+/// A picture can come before the page has its size.
+#[gtk4::test]
+fn the_photos_pixels_wait_for_the_page_to_be_laid_out() {
+    let (app, shown) = one_photo();
+    let picture = app.gallery.pictures.get(shown.wanted.get().unwrap());
+    let viewer = Viewer::new(&app.gallery.strings, "");
+    viewer.draw(&picture.unwrap().unwrap(), true);
+    viewer.zoom(Ask::Pixels);
+    assert!(viewer.awaits_pixels.get().is_some());
+    let window = gtk4::Window::builder().child(&viewer.page).build();
+    window.present();
+    app.wait_until(|| width(&viewer) > 0);
+    viewer.catch_up();
+    app.wait_until(|| width(&viewer) == 1536);
+    window.destroy();
+}
+
+#[gtk4::test]
+fn a_double_click_goes_to_the_photos_pixels_and_back() {
+    let (app, viewer) = one_photo();
+    let whole = width(&viewer);
+    let click = listens::<gtk4::GestureClick>(&viewer);
+    let twice = || click.emit_by_name::<()>("released", &[&2, &50.0, &50.0]);
+    click.emit_by_name::<()>("released", &[&1, &50.0, &50.0]);
+    assert!(viewer.awaits_pixels.get().is_none());
+    twice();
+    app.wait_until(|| width(&viewer) == 2000);
+    assert!(viewer.canvas.is_actual());
+    twice();
+    app.wait_until(|| width(&viewer) == whole);
+}
+
+#[gtk4::test]
+fn a_zoomed_photo_is_culled_by_key_and_the_next_one_is_whole() {
+    let (app, viewer) = one_photo();
+    let whole = width(&viewer);
+    viewer.canvas.pinched(2.0, None);
+    app.gallery.cull(Verb::Pick);
+    assert_eq!(at(&app), 1);
+    app.wait_until(|| viewer.canvas.drawn() == (1536, 768) && width(&viewer) == whole);
+    assert!(viewer.canvas.is_whole());
+    // The last one stays, and stays as large as it is.
+    viewer.canvas.pinched(2.0, None);
+    app.gallery.cull(Verb::Reject);
+    assert_eq!(at(&app), 1);
+    assert!(!viewer.canvas.is_whole());
 }

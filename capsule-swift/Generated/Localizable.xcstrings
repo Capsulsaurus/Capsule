@@ -79995,6 +79995,1100 @@
         }
       }
     },
+    "app.pictures.failed": {
+      "localizations": {
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "تعذّر إنشاء المعاينات: %@"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Die Vorschauen konnten nicht erstellt werden: %@"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The previews couldn't be made: %@"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No se pudieron crear las vistas previas: %@"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Impossible de créer les aperçus : %@"
+          }
+        },
+        "hi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "प्रीव्यू नहीं बनाए जा सके: %@"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Impossibile creare le anteprime: %@"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "プレビューを作成できませんでした: %@"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "미리보기를 만들 수 없습니다: %@"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Não foi possível criar as prévias: %@"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Не удалось создать превью: %@"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "无法生成预览：%@"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "無法製作預覽：%@"
+          }
+        }
+      }
+    },
+    "app.pictures.how": {
+      "localizations": {
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "كيفية الحصول على برنامج فك ترميز"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "So bekommst du einen Decoder"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "How to Get a Decoder"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cómo conseguir un decodificador"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Comment obtenir un décodeur"
+          }
+        },
+        "hi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "डिकोडर कैसे पाएँ"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Come ottenere un decodificatore"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "デコーダーの入手方法"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "디코더를 설치하는 방법"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Como obter um decodificador"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Как получить декодер"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "如何获取解码器"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "如何取得解碼器"
+          }
+        }
+      }
+    },
+    "app.pictures.left_out": {
+      "localizations": {
+        "ar": {
+          "variations": {
+            "plural": {
+              "few": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "تعذّر إنشاء معاينة لـ %lld صور."
+                }
+              },
+              "many": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "تعذّر إنشاء معاينة لـ %lld صورة."
+                }
+              },
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "تعذّر إنشاء معاينة لصورة واحدة (%lld)."
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "تعذّر إنشاء معاينة لـ %lld صورة."
+                }
+              },
+              "two": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "تعذّر إنشاء معاينة لصورتين (%lld)."
+                }
+              },
+              "zero": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "تعذّر إنشاء معاينة لـ %lld صورة."
+                }
+              }
+            }
+          }
+        },
+        "de": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Von %lld Foto konnte keine Vorschau erstellt werden."
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Von %lld Fotos konnte keine Vorschau erstellt werden."
+                }
+              }
+            }
+          }
+        },
+        "en": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "No preview could be made of %lld photo."
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "No preview could be made of %lld photos."
+                }
+              }
+            }
+          }
+        },
+        "es": {
+          "variations": {
+            "plural": {
+              "many": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "No se pudo crear la vista previa de %lld fotos."
+                }
+              },
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "No se pudo crear la vista previa de %lld foto."
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "No se pudo crear la vista previa de %lld fotos."
+                }
+              }
+            }
+          }
+        },
+        "fr": {
+          "variations": {
+            "plural": {
+              "many": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Aucun aperçu n’a pu être créé pour %lld photos."
+                }
+              },
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Aucun aperçu n’a pu être créé pour %lld photo."
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Aucun aperçu n’a pu être créé pour %lld photos."
+                }
+              }
+            }
+          }
+        },
+        "hi": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld फ़ोटो का प्रीव्यू नहीं बनाया जा सका।"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld फ़ोटो के प्रीव्यू नहीं बनाए जा सके।"
+                }
+              }
+            }
+          }
+        },
+        "it": {
+          "variations": {
+            "plural": {
+              "many": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Non è stato possibile creare l’anteprima di %lld foto."
+                }
+              },
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Non è stato possibile creare l’anteprima di %lld foto."
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Non è stato possibile creare l’anteprima di %lld foto."
+                }
+              }
+            }
+          }
+        },
+        "ja": {
+          "variations": {
+            "plural": {
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld枚の写真のプレビューを作成できませんでした。"
+                }
+              }
+            }
+          }
+        },
+        "ko": {
+          "variations": {
+            "plural": {
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "사진 %lld장의 미리보기를 만들 수 없습니다."
+                }
+              }
+            }
+          }
+        },
+        "pt-BR": {
+          "variations": {
+            "plural": {
+              "many": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Não foi possível criar a prévia de %lld fotos."
+                }
+              },
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Não foi possível criar a prévia de %lld foto."
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Não foi possível criar a prévia de %lld fotos."
+                }
+              }
+            }
+          }
+        },
+        "ru": {
+          "variations": {
+            "plural": {
+              "few": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Не удалось создать превью для %lld фото."
+                }
+              },
+              "many": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Не удалось создать превью для %lld фото."
+                }
+              },
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Не удалось создать превью для %lld фото."
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Не удалось создать превью для %lld фото."
+                }
+              }
+            }
+          }
+        },
+        "zh-Hans": {
+          "variations": {
+            "plural": {
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "有 %lld 张照片无法生成预览。"
+                }
+              }
+            }
+          }
+        },
+        "zh-Hant": {
+          "variations": {
+            "plural": {
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "有 %lld 張照片無法製作預覽。"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "app.pictures.make": {
+      "localizations": {
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "إنشاء المعاينات"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Vorschauen erstellen"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Make Previews"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Crear vistas previas"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Créer les aperçus"
+          }
+        },
+        "hi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "प्रीव्यू बनाएँ"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Crea anteprime"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "プレビューを作成"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "미리보기 만들기"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Criar prévias"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Создать превью"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "生成预览"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "製作預覽"
+          }
+        }
+      }
+    },
+    "app.pictures.making": {
+      "localizations": {
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "جارٍ إنشاء المعاينات…"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Vorschauen werden erstellt …"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Making previews…"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Creando vistas previas…"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Création des aperçus…"
+          }
+        },
+        "hi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "प्रीव्यू बनाए जा रहे हैं…"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Creazione delle anteprime…"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "プレビューを作成しています…"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "미리보기를 만드는 중…"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Criando prévias…"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Создание превью…"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正在生成预览…"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正在製作預覽…"
+          }
+        }
+      }
+    },
+    "app.pictures.no_decoder.given_up": {
+      "localizations": {
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "فشل برنامج فك الترميز في النظام مع العديد من صور HEIC على التوالي، لذا لن يستخدمه Capsule مجددًا حتى التشغيل التالي. الصور نفسها آمنة."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Der Decoder des Systems ist an vielen HEIC-Fotos hintereinander gescheitert. Capsule verwendet ihn deshalb erst nach dem nächsten Start wieder. Die Fotos selbst sind sicher."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The system's decoder failed at many HEIC photos in a row, so Capsule doesn't use it again until the next start. The photos themselves are safe."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "El decodificador del sistema falló con muchas fotos HEIC seguidas, así que Capsule no volverá a usarlo hasta el próximo inicio. Las fotos en sí están a salvo."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Le décodeur du système a échoué sur de nombreuses photos HEIC d’affilée. Capsule ne l’utilisera plus avant le prochain démarrage. Les photos elles-mêmes sont en sécurité."
+          }
+        },
+        "hi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "सिस्टम का डिकोडर लगातार कई HEIC फ़ोटो पर विफल रहा, इसलिए Capsule अगली शुरुआत तक उसका इस्तेमाल नहीं करेगा। फ़ोटो खुद सुरक्षित हैं।"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Il decodificatore del sistema non è riuscito con molte foto HEIC di seguito, quindi Capsule non lo userà più fino al prossimo avvio. Le foto stesse sono al sicuro."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "システムのデコーダーが多くのHEIC写真で続けて失敗したため、Capsuleは次に起動するまで使用しません。写真そのものは安全です。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "시스템 디코더가 여러 HEIC 사진에서 연달아 실패하여 Capsule은 다음에 시작할 때까지 이 디코더를 사용하지 않습니다. 사진 자체는 안전합니다."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "O decodificador do sistema falhou em muitas fotos HEIC seguidas, então o Capsule não o usará de novo até a próxima inicialização. As fotos em si estão seguras."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Декодер системы не справился со многими фото HEIC подряд, поэтому Capsule не будет использовать его до следующего запуска. Сами фото в безопасности."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "系统的解码器连续在许多 HEIC 照片上失败，因此 Capsule 在下次启动前不会再使用它。照片本身是安全的。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "系統的解碼器連續在許多 HEIC 照片上失敗，因此 Capsule 在下次啟動前不會再使用它。照片本身是安全的。"
+          }
+        }
+      }
+    },
+    "app.pictures.no_decoder.no_ffmpeg": {
+      "localizations": {
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "لعرض صور HEIC، يحتاج Capsule إلى FFmpeg، ولم يُعثر عليه هنا. الصور نفسها آمنة."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Um HEIC-Fotos anzuzeigen, braucht Capsule FFmpeg, und hier wurde keines gefunden. Die Fotos selbst sind sicher."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "To show HEIC photos, Capsule needs FFmpeg, and none was found here. The photos themselves are safe."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Para mostrar fotos HEIC, Capsule necesita FFmpeg, y aquí no se encontró. Las fotos en sí están a salvo."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Pour afficher les photos HEIC, Capsule a besoin de FFmpeg, introuvable ici. Les photos elles-mêmes sont en sécurité."
+          }
+        },
+        "hi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "HEIC फ़ोटो दिखाने के लिए Capsule को FFmpeg चाहिए, और वह यहाँ नहीं मिला। फ़ोटो खुद सुरक्षित हैं।"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Per mostrare le foto HEIC, a Capsule serve FFmpeg, che qui non è stato trovato. Le foto stesse sono al sicuro."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "HEIC写真を表示するには、CapsuleにFFmpegが必要ですが、ここには見つかりませんでした。写真そのものは安全です。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "HEIC 사진을 표시하려면 Capsule에 FFmpeg이 필요한데, 여기에서 찾을 수 없습니다. 사진 자체는 안전합니다."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Para mostrar fotos HEIC, o Capsule precisa do FFmpeg, que não foi encontrado aqui. As fotos em si estão seguras."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Чтобы показывать фото HEIC, Capsule нужен FFmpeg, а здесь он не найден. Сами фото в безопасности."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "要显示 HEIC 照片，Capsule 需要 FFmpeg，但此处未找到。照片本身是安全的。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "要顯示 HEIC 照片，Capsule 需要 FFmpeg，但這裡找不到。照片本身是安全的。"
+          }
+        }
+      }
+    },
+    "app.pictures.no_decoder.unfit": {
+      "localizations": {
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "يوجد على هذا الكمبيوتر FFmpeg %@. لعرض صور HEIC، يحتاج Capsule إلى FFmpeg 7 أو 8 أو 9. الصور نفسها آمنة."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dieser Computer hat FFmpeg %@. Um HEIC-Fotos anzuzeigen, braucht Capsule FFmpeg 7, 8 oder 9. Die Fotos selbst sind sicher."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This computer has FFmpeg %@. To show HEIC photos, Capsule needs FFmpeg 7, 8 or 9. The photos themselves are safe."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Este ordenador tiene FFmpeg %@. Para mostrar fotos HEIC, Capsule necesita FFmpeg 7, 8 o 9. Las fotos en sí están a salvo."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cet ordinateur a FFmpeg %@. Pour afficher les photos HEIC, Capsule a besoin de FFmpeg 7, 8 ou 9. Les photos elles-mêmes sont en sécurité."
+          }
+        },
+        "hi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "इस कंप्यूटर पर FFmpeg %@ है। HEIC फ़ोटो दिखाने के लिए Capsule को FFmpeg 7, 8 या 9 चाहिए। फ़ोटो खुद सुरक्षित हैं।"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Questo computer ha FFmpeg %@. Per mostrare le foto HEIC, a Capsule serve FFmpeg 7, 8 o 9. Le foto stesse sono al sicuro."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "このコンピューターにはFFmpeg %@があります。HEIC写真を表示するには、CapsuleにFFmpeg 7、8、9のいずれかが必要です。写真そのものは安全です。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "이 컴퓨터에는 FFmpeg %@이(가) 있습니다. HEIC 사진을 표시하려면 Capsule에 FFmpeg 7, 8 또는 9가 필요합니다. 사진 자체는 안전합니다."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Este computador tem o FFmpeg %@. Para mostrar fotos HEIC, o Capsule precisa do FFmpeg 7, 8 ou 9. As fotos em si estão seguras."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "На этом компьютере установлен FFmpeg %@. Чтобы показывать фото HEIC, Capsule нужен FFmpeg 7, 8 или 9. Сами фото в безопасности."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "这台电脑上有 FFmpeg %@。要显示 HEIC 照片，Capsule 需要 FFmpeg 7、8 或 9。照片本身是安全的。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "這台電腦上有 FFmpeg %@。要顯示 HEIC 照片，Capsule 需要 FFmpeg 7、8 或 9。照片本身是安全的。"
+          }
+        }
+      }
+    },
+    "app.pictures.no_decoder.without_hevc": {
+      "localizations": {
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "لا يستطيع FFmpeg على هذا الكمبيوتر قراءة صور HEIC: لا يحتوي %@ على برنامج فك ترميز HEVC. الصور نفسها آمنة."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Das FFmpeg auf diesem Computer kann keine HEIC-Fotos lesen: %@ hat keinen HEVC-Decoder. Die Fotos selbst sind sicher."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The FFmpeg on this computer can't read HEIC photos: %@ has no HEVC decoder. The photos themselves are safe."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "El FFmpeg de este ordenador no puede leer fotos HEIC: %@ no tiene decodificador HEVC. Las fotos en sí están a salvo."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Le FFmpeg de cet ordinateur ne peut pas lire les photos HEIC : %@ n’a pas de décodeur HEVC. Les photos elles-mêmes sont en sécurité."
+          }
+        },
+        "hi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "इस कंप्यूटर का FFmpeg HEIC फ़ोटो नहीं पढ़ सकता: %@ में HEVC डिकोडर नहीं है। फ़ोटो खुद सुरक्षित हैं।"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "L’FFmpeg di questo computer non può leggere le foto HEIC: %@ non ha un decodificatore HEVC. Le foto stesse sono al sicuro."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "このコンピューターのFFmpegはHEIC写真を読み込めません。%@にHEVCデコーダーがありません。写真そのものは安全です。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "이 컴퓨터의 FFmpeg은 HEIC 사진을 읽을 수 없습니다. %@에 HEVC 디코더가 없습니다. 사진 자체는 안전합니다."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "O FFmpeg deste computador não consegue ler fotos HEIC: %@ não tem decodificador HEVC. As fotos em si estão seguras."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "FFmpeg на этом компьютере не может читать фото HEIC: в %@ нет декодера HEVC. Сами фото в безопасности."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "这台电脑上的 FFmpeg 无法读取 HEIC 照片：%@ 没有 HEVC 解码器。照片本身是安全的。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "這台電腦上的 FFmpeg 無法讀取 HEIC 照片：%@ 沒有 HEVC 解碼器。照片本身是安全的。"
+          }
+        }
+      }
+    },
+    "app.pictures.stop": {
+      "localizations": {
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "إيقاف"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Stoppen"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Stop"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Detener"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Arrêter"
+          }
+        },
+        "hi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "रोकें"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Interrompi"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "停止"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "중지"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Parar"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Остановить"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "停止"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "停止"
+          }
+        }
+      }
+    },
+    "app.pictures.title": {
+      "localizations": {
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "الصور المصغرة والمعاينات"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Miniaturen und Vorschauen"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Thumbnails and previews"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Miniaturas y vistas previas"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Miniatures et aperçus"
+          }
+        },
+        "hi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "थंबनेल और प्रीव्यू"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Miniature e anteprime"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "サムネイルとプレビュー"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "썸네일 및 미리보기"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Miniaturas e prévias"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Миниатюры и превью"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "缩略图和预览"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "縮圖和預覽"
+          }
+        }
+      }
+    },
     "app.places.approximate": {
       "localizations": {
         "ar": {
@@ -173522,13 +174616,13 @@
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "Datum stammt aus"
+            "value": "Datumsquelle"
           }
         },
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Date Taken From"
+            "value": "Date Source"
           }
         },
         "es": {
@@ -173540,7 +174634,7 @@
         "fr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Origine de la date"
+            "value": "Source de la date"
           }
         },
         "hi": {
@@ -173598,79 +174692,79 @@
         "ar": {
           "stringUnit": {
             "state": "translated",
-            "value": "ملف الفيديو"
+            "value": "البيانات الوصفية لملف الفيديو"
           }
         },
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "Der Videodatei"
+            "value": "Metadaten der Videodatei"
           }
         },
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "The video file"
+            "value": "Metadata of the video file"
           }
         },
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "El archivo de vídeo"
+            "value": "Metadatos del archivo de vídeo"
           }
         },
         "fr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Le fichier vidéo"
+            "value": "Métadonnées du fichier vidéo"
           }
         },
         "hi": {
           "stringUnit": {
             "state": "translated",
-            "value": "वीडियो फ़ाइल"
+            "value": "वीडियो फ़ाइल का मेटाडेटा"
           }
         },
         "it": {
           "stringUnit": {
             "state": "translated",
-            "value": "Il file video"
+            "value": "Metadati del file video"
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "ビデオファイル"
+            "value": "ビデオファイルのメタデータ"
           }
         },
         "ko": {
           "stringUnit": {
             "state": "translated",
-            "value": "비디오 파일"
+            "value": "동영상 파일의 메타데이터"
           }
         },
         "pt-BR": {
           "stringUnit": {
             "state": "translated",
-            "value": "O arquivo de vídeo"
+            "value": "Metadados do arquivo de vídeo"
           }
         },
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "Видеофайл"
+            "value": "Метаданные видеофайла"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "视频文件"
+            "value": "视频文件的元数据"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "影片檔案"
+            "value": "影片檔案的中繼資料"
           }
         }
       }
@@ -173680,79 +174774,79 @@
         "ar": {
           "stringUnit": {
             "state": "translated",
-            "value": "الصورة أو الفيديو نفسه"
+            "value": "البيانات الوصفية"
           }
         },
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "Dem Foto oder Video selbst"
+            "value": "Metadaten"
           }
         },
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "The photo or video itself"
+            "value": "Metadata"
           }
         },
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "La propia foto o el propio vídeo"
+            "value": "Metadatos"
           }
         },
         "fr": {
           "stringUnit": {
             "state": "translated",
-            "value": "La photo ou la vidéo elle-même"
+            "value": "Métadonnées"
           }
         },
         "hi": {
           "stringUnit": {
             "state": "translated",
-            "value": "खुद फ़ोटो या वीडियो"
+            "value": "मेटाडेटा"
           }
         },
         "it": {
           "stringUnit": {
             "state": "translated",
-            "value": "La foto o il video stesso"
+            "value": "Metadati"
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "写真またはビデオ自体"
+            "value": "メタデータ"
           }
         },
         "ko": {
           "stringUnit": {
             "state": "translated",
-            "value": "사진 또는 비디오 자체"
+            "value": "메타데이터"
           }
         },
         "pt-BR": {
           "stringUnit": {
             "state": "translated",
-            "value": "A própria foto ou o próprio vídeo"
+            "value": "Metadados"
           }
         },
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "Сама фотография или само видео"
+            "value": "Метаданные"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "照片或视频本身"
+            "value": "元数据"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "照片或影片本身"
+            "value": "中繼資料"
           }
         }
       }
@@ -173762,79 +174856,79 @@
         "ar": {
           "stringUnit": {
             "state": "translated",
-            "value": "الخدمة التي صُدّر منها"
+            "value": "سجل التصدير"
           }
         },
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "Dem Dienst, aus dem exportiert wurde"
+            "value": "Exportdaten"
           }
         },
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "The service it was exported from"
+            "value": "Export record"
           }
         },
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "El servicio del que se exportó"
+            "value": "Registro de exportación"
           }
         },
         "fr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Le service d'où provient l'export"
+            "value": "Données d'exportation"
           }
         },
         "hi": {
           "stringUnit": {
             "state": "translated",
-            "value": "वह सेवा जहाँ से एक्सपोर्ट किया गया"
+            "value": "एक्सपोर्ट रिकॉर्ड"
           }
         },
         "it": {
           "stringUnit": {
             "state": "translated",
-            "value": "Il servizio da cui è stato esportato"
+            "value": "Dati di esportazione"
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "書き出し元のサービス"
+            "value": "書き出し時の記録"
           }
         },
         "ko": {
           "stringUnit": {
             "state": "translated",
-            "value": "내보낸 서비스"
+            "value": "내보내기 기록"
           }
         },
         "pt-BR": {
           "stringUnit": {
             "state": "translated",
-            "value": "O serviço de onde foi exportado"
+            "value": "Registro de exportação"
           }
         },
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "Сервис, из которого экспортировано"
+            "value": "Данные экспорта"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "导出它的服务"
+            "value": "导出记录"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "匯出它的服務"
+            "value": "匯出記錄"
           }
         }
       }
@@ -173850,25 +174944,25 @@
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "Dem Datum der Datei. Wann es aufgenommen wurde, ist unbekannt."
+            "value": "Dateidatum. Der Aufnahmezeitpunkt ist unbekannt."
           }
         },
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "The date of the file. When it was taken is unknown."
+            "value": "File date. When it was taken is unknown."
           }
         },
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "La fecha del archivo. No se sabe cuándo se tomó."
+            "value": "Fecha del archivo. No se sabe cuándo se tomó."
           }
         },
         "fr": {
           "stringUnit": {
             "state": "translated",
-            "value": "La date du fichier. La date de prise de vue est inconnue."
+            "value": "Date du fichier. La date de prise de vue est inconnue."
           }
         },
         "hi": {
@@ -173880,7 +174974,7 @@
         "it": {
           "stringUnit": {
             "state": "translated",
-            "value": "La data del file. Non si sa quando è stata scattata."
+            "value": "Data del file. Non si sa quando è stata scattata."
           }
         },
         "ja": {
@@ -173892,31 +174986,31 @@
         "ko": {
           "stringUnit": {
             "state": "translated",
-            "value": "파일 날짜. 촬영 시간은 알 수 없습니다."
+            "value": "파일 날짜입니다. 촬영 시점은 알 수 없습니다."
           }
         },
         "pt-BR": {
           "stringUnit": {
             "state": "translated",
-            "value": "A data do arquivo. Não se sabe quando foi feita."
+            "value": "Data do arquivo. Não se sabe quando foi tirada."
           }
         },
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "Дата файла. Время съёмки неизвестно."
+            "value": "Дата файла. Когда сделан снимок, неизвестно."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "文件的日期。拍摄时间未知。"
+            "value": "文件日期。拍摄时间未知。"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "檔案的日期。拍攝時間不明。"
+            "value": "檔案日期。拍攝時間不明。"
           }
         }
       }
@@ -173926,79 +175020,79 @@
         "ar": {
           "stringUnit": {
             "state": "translated",
-            "value": "وقت الاستيراد. وقت الالتقاط غير معروف."
+            "value": "غير معروف. التاريخ المعروض هو تاريخ الاستيراد."
           }
         },
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "Dem Zeitpunkt des Imports. Wann es aufgenommen wurde, ist unbekannt."
+            "value": "Unbekannt. Angezeigt wird das Datum des Imports."
           }
         },
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "The time of the import. When it was taken is unknown."
+            "value": "Unknown. The date shown is that of the import."
           }
         },
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "El momento de la importación. No se sabe cuándo se tomó."
+            "value": "Desconocido. La fecha que se muestra es la de la importación."
           }
         },
         "fr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Le moment de l'import. La date de prise de vue est inconnue."
+            "value": "Inconnue. La date affichée est celle de l'importation."
           }
         },
         "hi": {
           "stringUnit": {
             "state": "translated",
-            "value": "आयात का समय। कब लिया गया, यह पता नहीं है।"
+            "value": "अज्ञात। दिखाई गई तारीख इंपोर्ट की है।"
           }
         },
         "it": {
           "stringUnit": {
             "state": "translated",
-            "value": "Il momento dell'importazione. Non si sa quando è stata scattata."
+            "value": "Sconosciuta. La data mostrata è quella dell'importazione."
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "読み込んだ日時。撮影日時は不明です。"
+            "value": "不明。表示されているのは読み込みの日付です。"
           }
         },
         "ko": {
           "stringUnit": {
             "state": "translated",
-            "value": "가져온 시간. 촬영 시간은 알 수 없습니다."
+            "value": "알 수 없음. 표시된 날짜는 가져온 날짜입니다."
           }
         },
         "pt-BR": {
           "stringUnit": {
             "state": "translated",
-            "value": "O momento da importação. Não se sabe quando foi feita."
+            "value": "Desconhecida. A data exibida é a da importação."
           }
         },
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "Время импорта. Время съёмки неизвестно."
+            "value": "Неизвестно. Показана дата импорта."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "导入的时间。拍摄时间未知。"
+            "value": "未知。显示的是导入日期。"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "匯入的時間。拍攝時間不明。"
+            "value": "不明。顯示的是匯入日期。"
           }
         }
       }

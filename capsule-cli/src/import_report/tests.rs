@@ -22,6 +22,7 @@ fn imported(
             deferred_formats,
             preview_to_make: false,
             pictures_not_written: None,
+            not_decoded: None,
             left_out: Vec::new(),
             capture_source: Some(CaptureSource::Embedded),
             attributes: Vec::new(),
@@ -349,6 +350,21 @@ fn the_report_counts_every_reason_an_original_has_no_derivatives() {
         Some("permission denied")
     );
     assert_eq!(report.outcomes[5].deferred_formats, 2);
+}
+
+/// A picture that was not read is named with the reason, which may be its size and no damage.
+#[test]
+fn the_report_says_why_a_picture_was_not_read() {
+    let why = "the picture has 257 megapixels, and Capsule reads at most 256 here";
+    let (path, mut outcome) = imported("/src/wall.jpg", DerivativeStatus::DecodeFailed, 0);
+    if let ImportOutcome::Imported { not_decoded, .. } = &mut outcome {
+        *not_decoded = Some(why.to_owned());
+    }
+    let report = ImportReport::new(1, 1, &ran(vec![(path, outcome)]));
+    let file = serde_json::to_value(&report.outcomes[0]).unwrap();
+    assert_eq!(file["not_decoded"], why);
+    let line = summary_line(&report);
+    assert!(line.contains(&format!("/src/wall.jpg ({why})")), "{line}");
 }
 
 #[test]

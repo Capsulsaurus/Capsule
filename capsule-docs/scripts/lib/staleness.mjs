@@ -15,9 +15,9 @@
  * rewrites a source before its artifact can clear a warning it should have kept.
  */
 
-import { execFileSync } from 'node:child_process';
 import { statSync } from 'node:fs';
 import { join } from 'node:path';
+import { git as run } from './git.mjs';
 
 /**
  * Each artifact, the repo-relative path prefixes its content is generated from, and the
@@ -144,7 +144,7 @@ export function skipReason(env) {
  */
 export function readChanges(root) {
     const git = (...args) =>
-        execFileSync('git', ['-C', root, ...args], {
+        run(['-C', root, ...args], {
             encoding: 'utf8',
             stdio: ['ignore', 'pipe', 'ignore'],
         });

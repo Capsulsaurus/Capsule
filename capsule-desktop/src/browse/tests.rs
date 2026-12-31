@@ -145,6 +145,21 @@ fn what_is_made_ready_is_where_the_user_is_heading() {
 }
 
 #[test]
+fn past_the_cells_of_the_screen_are_as_many_the_nearest_first() {
+    let mut browser = Browser::new(shelves(100, 7));
+    let album = Choice::Album(Uuid::from_u128(u128::MAX));
+    browser.choose(album, Filter::default());
+    let past = |shown, is_down| -> Vec<u128> {
+        let photos = browser.past(shown, is_down).into_iter();
+        photos.map(|id| id.as_u128() - 1).collect()
+    };
+    assert_eq!(past(10..=12, true), [13, 14, 15]);
+    assert_eq!(past(10..=12, false), [9, 8, 7]);
+    assert_eq!(past(97..=98, true), [99]);
+    assert_eq!(past(1..=4, false), [0]);
+}
+
+#[test]
 fn a_library_is_read_with_its_dates_albums_and_videos() {
     let scratch = TempDir::new().unwrap();
     let path = scratch.path().join("Photos");

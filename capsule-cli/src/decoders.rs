@@ -206,7 +206,9 @@ fn ffmpeg(heic: &HeicDecoder) -> String {
     }
 }
 
-fn heic_guide() -> String {
+/// The page that says how to get a decoder of HEIC photos.
+#[must_use]
+pub fn heic_guide() -> String {
     format!(
         "{}guides/troubleshooting/#heic-photos-have-no-pictures",
         DocsReport::current().url()

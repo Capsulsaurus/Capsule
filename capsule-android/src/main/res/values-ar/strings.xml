@@ -927,6 +927,16 @@
     <string name="app_peering_trust_discovered">غير مقترن</string>
     <string name="app_peering_trust_paired">مقترن</string>
     <string name="app_peering_trust_revoked">أُلغي الاقتران</string>
+    <string name="app_pictures_failed">تعذّر إنشاء المعاينات: %s</string>
+    <string name="app_pictures_how">كيفية الحصول على برنامج فك ترميز</string>
+    <string name="app_pictures_make">إنشاء المعاينات</string>
+    <string name="app_pictures_making">جارٍ إنشاء المعاينات…</string>
+    <string name="app_pictures_no_decoder_given_up">فشل برنامج فك الترميز في النظام مع العديد من صور HEIC على التوالي، لذا لن يستخدمه Capsule مجددًا حتى التشغيل التالي. الصور نفسها آمنة.</string>
+    <string name="app_pictures_no_decoder_no_ffmpeg">لعرض صور HEIC، يحتاج Capsule إلى FFmpeg، ولم يُعثر عليه هنا. الصور نفسها آمنة.</string>
+    <string name="app_pictures_no_decoder_unfit">يوجد على هذا الكمبيوتر FFmpeg %s. لعرض صور HEIC، يحتاج Capsule إلى FFmpeg 7 أو 8 أو 9. الصور نفسها آمنة.</string>
+    <string name="app_pictures_no_decoder_without_hevc">لا يستطيع FFmpeg على هذا الكمبيوتر قراءة صور HEIC: لا يحتوي %s على برنامج فك ترميز HEVC. الصور نفسها آمنة.</string>
+    <string name="app_pictures_stop">إيقاف</string>
+    <string name="app_pictures_title">الصور المصغرة والمعاينات</string>
     <string name="app_places_approximate">موقع تقريبي</string>
     <string name="app_places_empty_description">ستظهر هنا الصور التي تحتوي على بيانات الموقع.</string>
     <string name="app_places_empty_title">لا توجد أماكن</string>
@@ -2025,11 +2035,11 @@
     <string name="app_viewer_info_coordinates">الإحداثيات</string>
     <string name="app_viewer_info_date">التاريخ</string>
     <string name="app_viewer_info_date_from">مصدر التاريخ</string>
-    <string name="app_viewer_info_date_from_container">ملف الفيديو</string>
-    <string name="app_viewer_info_date_from_embedded">الصورة أو الفيديو نفسه</string>
-    <string name="app_viewer_info_date_from_exporter">الخدمة التي صُدّر منها</string>
+    <string name="app_viewer_info_date_from_container">البيانات الوصفية لملف الفيديو</string>
+    <string name="app_viewer_info_date_from_embedded">البيانات الوصفية</string>
+    <string name="app_viewer_info_date_from_exporter">سجل التصدير</string>
     <string name="app_viewer_info_date_from_filesystem">تاريخ الملف. وقت الالتقاط غير معروف.</string>
-    <string name="app_viewer_info_date_from_import_clock">وقت الاستيراد. وقت الالتقاط غير معروف.</string>
+    <string name="app_viewer_info_date_from_import_clock">غير معروف. التاريخ المعروض هو تاريخ الاستيراد.</string>
     <string name="app_viewer_info_dimensions">الأبعاد</string>
     <string name="app_viewer_info_duration">المدة</string>
     <string name="app_viewer_info_exposure_bias">تعويض التعريض</string>
@@ -2719,6 +2729,14 @@
         <item quantity="few">%d صور وفيديوهات</item>
         <item quantity="many">%d صورة وفيديو</item>
         <item quantity="other">%d صورة وفيديو</item>
+    </plurals>
+    <plurals name="app_pictures_left_out">
+        <item quantity="zero">تعذّر إنشاء معاينة لـ %d صورة.</item>
+        <item quantity="one">تعذّر إنشاء معاينة لصورة واحدة (%d).</item>
+        <item quantity="two">تعذّر إنشاء معاينة لصورتين (%d).</item>
+        <item quantity="few">تعذّر إنشاء معاينة لـ %d صور.</item>
+        <item quantity="many">تعذّر إنشاء معاينة لـ %d صورة.</item>
+        <item quantity="other">تعذّر إنشاء معاينة لـ %d صورة.</item>
     </plurals>
     <plurals name="app_places_preview_accessibility">
         <item quantity="zero">%d صورة في هذا المكان</item>

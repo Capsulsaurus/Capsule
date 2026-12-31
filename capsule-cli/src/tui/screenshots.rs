@@ -543,6 +543,7 @@ fn import_report() -> ImportReport {
         derivatives: None,
         preview_to_make: false,
         pictures_not_written: None,
+        not_decoded: None,
         deferred_formats: 0,
         not_taken: Vec::new(),
         attributes_not_taken: Vec::new(),

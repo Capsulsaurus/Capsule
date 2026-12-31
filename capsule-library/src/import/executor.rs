@@ -1382,6 +1382,7 @@ fn execute_candidate(
                         deferred_formats: receipt.deferred_formats,
                         preview_to_make: receipt.preview_to_make,
                         pictures_not_written: receipt.pictures_not_written,
+                        not_decoded: receipt.not_decoded,
                         left_out: receipt.left_out,
                         capture_source: photo.is_none().then_some(receipt.capture_source),
                         // A relocated file is the source itself. A staged one has no attributes of
