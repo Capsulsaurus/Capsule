@@ -40,6 +40,8 @@ mod backup;
 mod commit;
 mod default_album;
 mod derivatives;
+#[cfg(test)]
+pub(crate) use derivatives::tests::jpeg;
 mod drops;
 mod duplicates;
 mod enrollment;

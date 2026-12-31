@@ -28,6 +28,7 @@ use crate::import::relocate::{Volume, volume_for};
 use crate::import::roots::{SourceGone, gone, unless_gone};
 use crate::import::scanner::passed_over_files;
 use crate::import::sources::shares_copies;
+use crate::import::suspects::{Looked, Looks, Suspect, look_at};
 use crate::library::{LibraryError, available_bytes};
 use crate::lifecycle::Previews;
 
@@ -251,6 +252,11 @@ pub struct ImportActionPlan {
     /// The files whose photo the library knows and whose original it lost, and what becomes of them.
     /// Only [`look_at_held`](Self::look_at_held) finds any.
     pub lost: HashMap<PathBuf, ImportOutcome>,
+    /// The photos and videos to import that are not plainly sound, by path. Only a plan that read the
+    /// files ([`plan_by_reading`]) knows of any.
+    pub suspects: BTreeMap<PathBuf, Suspect>,
+    /// What was told of each file that such a plan read, for [`KnownSources::read_by`].
+    pub looked: HashMap<PathBuf, Looked>,
     /// What the plan saw of each file it looked at, for the record of the run.
     pub seen: HashMap<PathBuf, SeenSource>,
     /// The sources the files are in, from [`ScanResult::roots`], for a run to stop when one goes
@@ -482,6 +488,7 @@ fn read_plan(
         far.total_bytes += size(plan.seen(path).stat);
     }
     let mut decider = Decider::new(config, source);
+    let mut looks = Looks::default();
     let mut actions = Vec::with_capacity(plan.actions.len());
     let waiting = if shares_copies(config) {
         waiting_bytes(&plan, volume)?
@@ -510,24 +517,27 @@ fn read_plan(
                 files.push((plan.seen(path), Err(reason.to_string())));
                 continue;
             }
-            let hash = match config.known.hash_of(path, stat) {
+            let hash = match config.known.looked_at(path, stat) {
                 Some(known) => {
                     tracing::debug!(path = %path.display(), "import plan: unchanged since an earlier run; not read");
-                    Ok((known, false))
+                    Ok(known.clone())
                 }
                 None => match plan.unread.get(path) {
                     Some(reason) => Err(io::Error::other(reason.clone())),
-                    None => SourceFile::open(path).and_then(hash_and_watch),
+                    None => look_at(path),
                 },
             };
             if let Err(error) = &hash {
                 gone(&plan.roots, path, error).map_or(Ok(()), Err)?;
             }
             // As in the import, a copy of a file that waits does too.
-            let of = hash.as_ref().ok().and_then(|(hash, _)| waiting.get(hash));
+            let of = hash
+                .as_ref()
+                .ok()
+                .and_then(|found| waiting.get(&found.hash));
             let of = of.filter(|_| *role != MemberRole::Sidecar);
             let hash = if let (Some(of), Ok(found)) = (of, &hash)
-                && db.find_by_hash(&found.0.to_hex())?.is_none()
+                && db.find_by_hash(&found.hash.to_hex())?.is_none()
             {
                 plan.unread.insert(path.clone(), of.clone());
                 Err(io::Error::other(of.clone()))
@@ -536,11 +546,18 @@ fn read_plan(
             };
             let read = SeenSource {
                 stat,
-                hash: hash.as_ref().ok().map(|(hash, _)| *hash),
-                only_zeros: hash.as_ref().is_ok_and(|(_, only_zeros)| *only_zeros),
+                hash: hash.as_ref().ok().map(|found| found.hash),
+                only_zeros: hash.as_ref().is_ok_and(|found| found.only_zeros),
             };
+            if let Ok(found) = &hash {
+                looks.add(path, stat, found);
+                plan.looked.insert(path.clone(), found.clone());
+            }
             plan.seen.insert(path.clone(), read);
-            files.push((read, hash.map(|(hash, _)| hash).map_err(|e| e.to_string())));
+            files.push((
+                read,
+                hash.map(|found| found.hash).map_err(|e| e.to_string()),
+            ));
         }
         let filled = without_empty(candidate, files, |(seen, _)| Some(*seen), |_| false);
         plan.empty.extend(filled.empty);
@@ -554,6 +571,7 @@ fn read_plan(
         actions.push((candidate.into_owned(), decision));
     }
     plan.actions = actions;
+    plan.suspects = looks.suspects(&plan, db)?;
     if !go_on(far) {
         return Err(Box::new(ReadingStopped));
     }
@@ -664,6 +682,8 @@ fn in_order(
         notes,
         lost: HashMap::new(),
         empty: Vec::new(),
+        suspects: BTreeMap::new(),
+        looked: HashMap::new(),
         seen,
         roots: scan.roots.clone(),
         unread: scan.unread.clone(),

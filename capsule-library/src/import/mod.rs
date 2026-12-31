@@ -27,6 +27,7 @@ pub(crate) mod stages;
 pub(crate) mod staging;
 pub(crate) mod steady;
 pub(crate) mod streaming;
+pub(crate) mod suspects;
 mod walk;
 
 pub use camera::{
@@ -74,3 +75,4 @@ pub use streaming::{
     AssetUploader, StreamHalt, StreamedOutcome, StreamedState, StreamingError, StreamingEvent,
     StreamingOptions, StreamingReport, UploadHalt, execute_streaming,
 };
+pub use suspects::{CopyOf, Looked, Suspect};

@@ -72,6 +72,7 @@ mod tiff_bounds;
 // of `native` alone.
 #[cfg(feature = "native")]
 pub mod video;
+pub mod whole;
 
 // `native`-gated because `lifecycle` is its only caller and `lifecycle` is `native`-gated: a
 // `--features media` build without `native` (which the aarch64 cross-check uses, to isolate the

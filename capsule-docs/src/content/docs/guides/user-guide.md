@@ -76,6 +76,13 @@ To run any of this from a script, see [](/reference/cli/#in-a-script).
   that failed, for example from a phone. The report lists each one as `empty`, and the file stays where it is.
   Copy it again from where it came from and run the import again: it then takes the whole file. Other files of
   0 bytes, such as a `.nomedia`, stay too. Nothing is missing there, and they are listed as `other_empty`.
+- The dry run also lists photos and videos that are damaged, such as one that a failed copy cut short or wrote
+  twice into one file. It says why, and names the whole copy if it finds one. Look first at those under
+  `Damaged, and no whole copy was found`, because the source may have the only one. A file under
+  `Perhaps damaged` is often fine. **For now the import takes damaged files like any other.** To keep the
+  list, add `--json` and write it to a file:
+  `capsule import <SOURCE> --library <LIBRARY> --dry-run --json > dry-run.json`. Each such file has a `verdict`
+  and a `verdict_reason` there.
 - `--exclude '*.mov'` leaves files out, and can be given more than once. `'@eaDir'` leaves out every folder of
   that name with all it holds, and `'2019/raw'` that one folder below the source. Keep the quotes. An
   absolute path, such as `'/mnt/drive/old/'`, matches capital and small letters exactly; everything else does not
