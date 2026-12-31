@@ -159,6 +159,11 @@ pub enum MediaError {
 }
 
 impl MediaError {
+    /// What a person is told when a picture was read and a smaller one was not made, whichever error
+    /// that ended with: an encoder can panic too, and that says nothing about the file.
+    pub const NOT_MADE_SMALLER: &str =
+        "the picture was read, but no smaller picture could be made from it";
+
     /// The reason as a person is told it. [`Display`](std::fmt::Display) has the codec's own message
     /// and is for the log, so whoever shows this logs the error as well.
     ///
@@ -176,9 +181,7 @@ impl MediaError {
             Self::NoAnswer { .. } => "the decoder gave no answer for this picture, which does not \
                                       say that the file is damaged"
                 .to_owned(),
-            Self::Encode { .. } => {
-                "the picture was read, but no smaller picture could be made from it".to_owned()
-            }
+            Self::Encode { .. } => Self::NOT_MADE_SMALLER.to_owned(),
             Self::UnsupportedFormat { .. }
             | Self::NotAStillImage
             | Self::Rendition { .. }

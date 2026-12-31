@@ -115,7 +115,7 @@ B6. Capsule links no HEVC decoder. On Linux, the CLI and the app read a HEIC wit
 
 B8. A program on a computer decodes one picture of more than 64 megapixels at a time, whichever of its parts ask, and the others wait. A RAW has no such turn, and a smaller budget. A picture over the budget is kept like any other, and an import and `capsule library previews` say how many megapixels it has and how many are read.
 
-B9. An import, `capsule library previews` and the preview of the terminal say in plain words why a picture was not read, and the log has the decoder's own message. A picture that does not decode may be damaged or of a kind that Capsule does not read yet, and both are named. A decoder outside the program that gives no answer (:rule[B6]) is told apart, because that says nothing about the file.
+B9. An import, `capsule library previews`, the preview of the terminal and the Linux app say in plain words why a picture was not read, and the log has the decoder's own message. A picture that does not decode may be damaged or of a kind that Capsule does not read yet, and both are named. A decoder outside the program that gives no answer (:rule[B6]) is told apart, because that says nothing about the file. So is a picture that was read and of which no smaller one could be made. `capsule decoders` examines the decoders, so it shows their own message.
 
 :::
 

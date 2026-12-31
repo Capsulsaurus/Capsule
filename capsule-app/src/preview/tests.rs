@@ -37,6 +37,7 @@ impl Decoder for Panicking {
 /// A file of the user's own.
 fn own<'a>(bytes: &'a [u8], ext: &'a str) -> Original<'a> {
     Original {
+        path: Path::new("photo"),
         bytes,
         ext,
         from_guest: false,

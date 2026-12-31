@@ -198,7 +198,7 @@ impl Job {
                         %error,
                         "derivatives: a picture that was read could not be encoded"
                     );
-                    Made::Failed(error.in_plain_words())
+                    Made::Failed(MediaError::NOT_MADE_SMALLER.to_owned())
                 }
             },
             Err(DerivativeStatus::DeferredNoCodec) => Made::NoCodec,
