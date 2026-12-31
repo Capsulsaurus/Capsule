@@ -237,6 +237,16 @@ N6. What is on an unlocked device. The local library and its catalog are plainte
 
 N7. A truncated history served to a device that has seen nothing of the account before.
 
+N8 (planned #2117). A library that a person lets a computer remember (:rule[design/cryptography/keys#M1]). Three can then
+open it, and with it the account as in :rule[A1], who could not without the passphrase. Any program of that person can,
+while the key store is unlocked. So can somebody at the unlocked computer. A check that the person is present
+(:rule[design/cryptography/keys#M10]) would stop that one, and not a program, which can use the unlock key without
+Capsule. And so can whoever has a copy of the disk or of the home folder and guesses the
+login password: the key store is as a rule in the same home folder as the library, and GNOME Keyring makes its file key
+with a few thousand rounds of SHA-256, far less work for each guess than Argon2id. The library is then only as safe as the
+login password, and not safe at all where that is empty. How KWallet keeps its file was not checked. A program that can
+write both the key store and the library's folder can also put a library of its own in the place of this one.
+
 :::
 
 ## Damage Containment Layers

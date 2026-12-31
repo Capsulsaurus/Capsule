@@ -57,6 +57,10 @@ SR2. At rest, mobile relies on the app sandbox and file-based encryption, and de
 
 SR3. Decoded previews, caches and temporary files stay inside the app's private library root ([](/design/filesystem/client/#mobile-clients)), and an export applies the privacy strip ([](/design/metadata/#privacy-on-export)).
 
+SR4 (planned #2117). The key of a remembered library (:rule[design/cryptography/keys#M1]) is no such authentication. There a command that would show Hidden or Recently Deleted asks for the passphrase, and refuses with the reason where nobody can be asked. Every other command runs without a question, leaves these photos out as ever, and says so where that changes its answer. Taking a photo out of the trash by its id shows nothing, so it does not ask. The system's own check may take the place of the passphrase ([#2118](https://github.com/Capsulsaurus/Capsule/issues/2118)).
+
+SR5 (planned #2121). The Linux app shows neither view, and gets none without this check.
+
 :::
 
 ## Non-Functional Requirements
