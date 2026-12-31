@@ -688,6 +688,7 @@
     <string name="app_import_folders_no_extension">無副檔名</string>
     <string name="app_import_folders_not_imported">未匯入</string>
     <string name="app_import_folders_not_joined">未與所屬照片在一起</string>
+    <string name="app_import_folders_nothing_read">無法讀取任何內容。磁碟可能已損壞或中斷連接。請重新連接，然後再次匯入。</string>
     <string name="app_import_folders_open">匯入…</string>
     <string name="app_import_folders_planning">正在瀏覽檔案夾…</string>
     <string name="app_import_folders_progress">%1$s/%2$s 個檔案</string>
@@ -698,6 +699,7 @@
     <string name="app_import_folders_start">匯入</string>
     <string name="app_import_folders_stopped_no_space">圖庫所在磁碟已滿。需要 %1$s，可用 %2$s。請騰出空間，然後繼續。</string>
     <string name="app_import_folders_stopped_source_gone">%s 已不存在，匯入無法繼續。請重新連接，然後繼續。</string>
+    <string name="app_import_folders_stopped_source_gone_at">問題出現在 %s 或其附近。如果每次都在此處出現，請排除該檔案或其所在的資料夾。</string>
     <string name="app_import_folders_stopping">將在目前檔案後停止…</string>
     <string name="app_import_folders_title">匯入照片</string>
     <string name="app_import_folders_unchanged_description">速度較快。依檔案大小和日期判斷，不會重新讀取，因此會漏掉兩者都未改變的修改。</string>

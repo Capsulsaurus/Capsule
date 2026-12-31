@@ -688,6 +688,7 @@
     <string name="app_import_folders_no_extension">بلا امتداد</string>
     <string name="app_import_folders_not_imported">لم تُستورد</string>
     <string name="app_import_folders_not_joined">ليست مع صورتها</string>
+    <string name="app_import_folders_nothing_read">تعذّرت قراءة أي شيء. قد يكون القرص معطلًا أو غير متصل. أعد توصيله ثم استورد مرة أخرى.</string>
     <string name="app_import_folders_open">استيراد…</string>
     <string name="app_import_folders_planning">جارٍ استعراض المجلدات…</string>
     <string name="app_import_folders_progress">%1$s من %2$s ملف</string>
@@ -698,6 +699,7 @@
     <string name="app_import_folders_start">استيراد</string>
     <string name="app_import_folders_stopped_no_space">قرص المكتبة ممتلئ. يلزم %1$s والمتاح %2$s. وفّر مساحة ثم تابع.</string>
     <string name="app_import_folders_stopped_source_gone">لم يعد %s موجودًا، لذا لا يمكن متابعة الاستيراد. أعد توصيله ثم تابع.</string>
+    <string name="app_import_folders_stopped_source_gone_at">حدث ذلك عند %s أو بالقرب منه. إذا تكرر ذلك هناك في كل مرة، فاستبعد هذا الملف أو مجلده.</string>
     <string name="app_import_folders_stopping">سيتوقف بعد الملف الحالي…</string>
     <string name="app_import_folders_title">استيراد الصور</string>
     <string name="app_import_folders_unchanged_description">أسرع. يعتمد على حجم الملف وتاريخه ولا يقرؤه مجددًا، لذا يفوته أي تغيير أبقى عليهما.</string>

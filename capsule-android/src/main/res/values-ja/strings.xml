@@ -688,6 +688,7 @@
     <string name="app_import_folders_no_extension">拡張子なし</string>
     <string name="app_import_folders_not_imported">読み込まれなかったもの</string>
     <string name="app_import_folders_not_joined">写真と別になっているもの</string>
+    <string name="app_import_folders_nothing_read">何も読み取れませんでした。ディスクが故障しているか、接続が切れている可能性があります。再接続してから、もう一度読み込んでください。</string>
     <string name="app_import_folders_open">読み込む…</string>
     <string name="app_import_folders_planning">フォルダを調べています…</string>
     <string name="app_import_folders_progress">%2$sファイル中%1$s</string>
@@ -698,6 +699,7 @@
     <string name="app_import_folders_start">読み込む</string>
     <string name="app_import_folders_stopped_no_space">ライブラリのディスクがいっぱいです。%1$s必要ですが、空きは%2$sです。空きを作ってから続けてください。</string>
     <string name="app_import_folders_stopped_source_gone">%sが見つからないため、読み込みを続けられません。再接続してから続けてください。</string>
+    <string name="app_import_folders_stopped_source_gone_at">%sまたはその付近で発生しました。毎回そこで発生する場合は、そのファイルまたはフォルダを除外してください。</string>
     <string name="app_import_folders_stopping">現在のファイルの後に停止します…</string>
     <string name="app_import_folders_title">写真を読み込む</string>
     <string name="app_import_folders_unchanged_description">高速です。ファイルのサイズと日付で判断して再度読み取らないため、両方が同じままの変更は見落とされます。</string>

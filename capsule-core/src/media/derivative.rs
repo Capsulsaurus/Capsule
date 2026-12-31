@@ -512,7 +512,8 @@ fn encode_with(
         let work = decoded.srgb_within(tier.max_long_edge().unwrap_or(u32::MAX));
         for &(_, format) in of_tier {
             if !format.is_encodable() {
-                tracing::warn!(
+                // Nothing is wrong with the photo: no build encodes WebP, so this is said of each one.
+                tracing::debug!(
                     %tier,
                     %format,
                     "media: no derivative is made in this format; the pair is deferred"
