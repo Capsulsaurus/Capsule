@@ -67,6 +67,7 @@ hooks {
       // Seconds after a change to capsule-core, a minute for the first build.
       ["build-check-wasm"]    { glob = List("capsule-core/**/*.rs", "capsule-wasm/**/*.rs", "**/Cargo.toml", "Cargo.lock"); check = "mise run build-check-wasm" }
       ["test-layout-check"]   { glob = List("**/*.rs", "xtask/test-clock-allowlist.tsv"); check = "mise run test-layout-check" }
+      ["lockfiles-check"]     { glob = List("**/Cargo.toml", "**/Cargo.lock"); check = "mise run lockfiles-check" }
       ["license-check"]       { glob = List("**/Cargo.toml", "Cargo.lock", "deny.toml"); check = "mise run license-check" }
 
       // Network. CI runs it on every change; here only when a dependency changed.
