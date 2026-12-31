@@ -626,3 +626,17 @@ fn share_link_unknown_scope_is_unavailable() {
         SharingError::ScopeUnavailable,
     );
 }
+
+#[test]
+fn a_link_tells_beforehand_that_it_gives_out_a_hidden_photo() {
+    let lib = TempDir::new().unwrap();
+    let mut ws = fast_workspace(lib.path());
+    let (album, asset) = imported_asset(&mut ws, b"\xFF\xD8\xFF hide me");
+    let scopes = [ShareScope::Album(album), ShareScope::Asset(asset)];
+    assert!(!scopes.iter().any(|&scope| ws.shares_hidden(scope)));
+    ws.set_hidden(&asset, true).unwrap();
+    assert!(scopes.iter().all(|&scope| ws.shares_hidden(scope)));
+    // A link covers nothing in the trash.
+    ws.soft_delete(&asset, 30).unwrap();
+    assert!(!scopes.iter().any(|&scope| ws.shares_hidden(scope)));
+}

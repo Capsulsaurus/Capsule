@@ -4724,7 +4724,10 @@ async fn share_create(run: ShareCreateRun<'_>) -> Result<()> {
     } = run;
     let remote = remote::RemoteConfig::from_env();
     let store = session_store()?;
-    let mut ws = open_workspace(library, passphrase_stdin)?;
+    let (mut ws, gate) = open_gated(library, passphrase_stdin)?;
+    if ws.shares_hidden(scope) {
+        gate.open(&ws)?;
+    }
     let passphrase = link_passphrase(protect, link_passphrase_stdin)?;
     let request = share::CreateRequest {
         scope,
