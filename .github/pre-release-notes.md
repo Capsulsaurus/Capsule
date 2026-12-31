@@ -1,6 +1,7 @@
 The `capsule` command line for Linux, to import, review and cull photos in a library on your own disk, without a server.
 
-**This is an alpha. Keep the photos you import, untouched, in the place they come from.** Follow
+**This is an alpha. Keep a copy of your photos that Capsule never touches, on another disk, and check that it is
+whole.** Follow
 [Try it with your photos](https://capsule.justinchung.net/guides/local-library/) from its first step.
 
 - It holds the command line only. The Linux app is built from source, and there is no server in it.
