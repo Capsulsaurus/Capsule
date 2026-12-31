@@ -23,7 +23,9 @@ impl Workspace {
     #[must_use]
     pub fn shares_hidden(&self, scope: ShareScope) -> bool {
         let covered = self.covered_assets(scope).unwrap_or_default();
-        covered.iter().any(|asset| self.is_hidden(&asset.asset_id))
+        covered
+            .iter()
+            .any(|asset| self.is_hidden_with_photo(&asset.asset_id))
     }
 
     /// The assets a link over `scope` covers, in asset-id order: the one asset, or every asset of

@@ -1220,7 +1220,7 @@ async fn dispatch(command: Commands) -> Result<()> {
                 )
             };
             let id = show::resolve(&ws, &asset).map_err(|error| failed(&error))?;
-            if ws.is_hidden(&id) || ws.is_trashed(&id) {
+            if ws.is_hidden_with_photo(&id) || ws.is_trashed(&id) {
                 gate.open(&ws)?;
             }
             let missing = || failed(&show::ShowError::UnknownAsset(id.to_string()));
