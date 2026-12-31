@@ -161,7 +161,8 @@ fn a_photo_past_its_window_that_lost_its_files_is_told() {
         let (mut ws, id) = library(&lib);
         ws.soft_delete(&id, 0).unwrap();
         let chain = ws.asset(&id).unwrap().chain.clone();
-        assert!(!was_never_purged(&chain, Timestamp::now()));
+        let ended = ws.trash_entry(&id).unwrap().retention_until.unwrap();
+        assert!(!was_never_purged(&chain, ended));
         let original = ws.original_path(&id).unwrap();
         fs::remove_file(sidecar_file(&ws, &id)).unwrap();
         fs::remove_file(&original).unwrap();
@@ -215,7 +216,8 @@ fn a_purged_photo_is_no_damage() {
     let trashed = |ws: &Workspace| ws.asset(&id).unwrap().chain.clone();
     ws.soft_delete(&id, 30).unwrap();
     let in_trash = trashed(&ws);
-    let now = Timestamp::now();
+    let until = ws.trash_entry(&id).unwrap().retention_until.unwrap();
+    let now = until - jiff::SignedDuration::from_hours(24 * 30);
     let days = |days: i64| now + jiff::SignedDuration::from_hours(24 * days);
     assert!(was_never_purged(&in_trash, days(1)));
     assert!(
