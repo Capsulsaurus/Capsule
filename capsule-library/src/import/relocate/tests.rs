@@ -17,6 +17,7 @@ use capsule_core::crypto::primitives::Argon2Params;
 use capsule_core::domain::ImportMode;
 use capsule_core::exif::live_photo::fixtures::{iphone_heic, iphone_mov};
 use capsule_core::media::video::fixtures::mov_recorded;
+use capsule_core::sidecar::sidecar_v1::StackRole;
 use tempfile::TempDir;
 
 use super::steps::{Cut, Fault, Step, cut_at, with_fault, without_rename_to_free};
@@ -784,15 +785,6 @@ fn a_photograph_that_a_kill_split_is_shown_by_its_jpeg_after_the_next_import() {
                 assert_eq!(stream(&mut ws, &fixture.source()).not_joined, [], "{when}");
             }
             assert_eq!(shown(&ws).0, 1, "{when}");
-            if phase == "stream files" {
-                // The index lacks members of the stack until it is rebuilt (#2098).
-                drop(ws);
-                fs::remove_file(fixture.library().join("index/library.sqlite")).unwrap();
-                let library = crate::library::open_library(&fixture.library()).unwrap();
-                crate::library::rebuild_index(&library).unwrap();
-                library.close().unwrap();
-                ws = reopen(&fixture.library());
-            }
             assert_eq!(shown(&ws), (1, vec![3]), "{when}");
             assert_eq!(shown_for_good(ws), ["a.jpg"], "{when}");
         }
@@ -836,11 +828,65 @@ fn a_file_whose_row_is_refused_stands_for_its_stack_alone() {
         import_as(mode, &mut ws, &fixture.source(), true);
         assert_eq!(ws.asset_ids().len(), 3, "{mode}");
         assert_eq!(standing(&ws), ["a.jpg"], "{mode}");
+        drop(ws);
+        let mut ws = reopen(&fixture.library());
+        assert_eq!(stack_rows(&ws), signed_stacks(&ws), "{mode}, opened again");
 
         import_as(mode, &mut ws, &fixture.source(), false);
         assert_eq!(ws.asset_ids().len(), 3, "{mode}");
         assert_eq!(shown(&ws), (1, vec![3]), "{mode}");
         assert_eq!(shown_for_good(ws), ["a.jpg"], "{mode}");
+    }
+}
+
+/// Each member of a stack, and whether it is the primary, by the signed files.
+fn signed_stacks(ws: &Workspace) -> BTreeSet<(Uuid, Uuid, bool)> {
+    let of = |id: Uuid| {
+        let stack = ws.asset(&id)?.sidecar.stack_membership.get()?.as_ref()?;
+        Some((stack.stack_id, id, stack.role == StackRole::Primary))
+    };
+    ws.asset_ids().into_iter().filter_map(of).collect()
+}
+
+/// The same by the index.
+fn stack_rows(ws: &Workspace) -> BTreeSet<(Uuid, Uuid, bool)> {
+    ws.db().stack_roles().unwrap().into_iter().collect()
+}
+
+/// An open brings the rows of a stack in line with the signed files, whatever is wrong with them, and
+/// leaves those of a sound stack as they are.
+#[test]
+fn an_open_brings_the_rows_of_a_stack_in_line() {
+    let fixture = Fixture::with(&triple());
+    let mut ws = library(&fixture.library());
+    import_as("copy", &mut ws, &fixture.source(), false);
+    let signed = signed_stacks(&ws);
+    assert_eq!((signed.len(), stack_rows(&ws)), (3, signed.clone()));
+    drop(ws);
+    let left_open = |ws: &Workspace| -> i64 {
+        let sql = "SELECT count(*) FROM asset_stacks WHERE is_collapsed = 0";
+        let count = ws.db().connection().query_row(sql, [], |row| row.get(0));
+        count.unwrap()
+    };
+    for damage in [
+        "DELETE FROM stack_members WHERE member_role = 'primary'",
+        "DELETE FROM stack_members WHERE member_role <> 'primary'",
+        "DELETE FROM stack_members; DELETE FROM asset_stacks",
+        "UPDATE stack_members SET member_role = 'primary'",
+        "UPDATE stack_members SET member_role = 'alternate'",
+    ] {
+        let ws = reopen(&fixture.library());
+        ws.db().connection().execute_batch(damage).unwrap();
+        assert_ne!(stack_rows(&ws), signed, "{damage}");
+        drop(ws);
+        let ws = reopen(&fixture.library());
+        assert_eq!(stack_rows(&ws), signed, "{damage}");
+        assert_eq!(shown(&ws), (1, vec![3]), "{damage}");
+        // What only the index knows of a stack.
+        let open_it = "UPDATE asset_stacks SET is_collapsed = 0";
+        ws.db().connection().execute_batch(open_it).unwrap();
+        drop(ws);
+        assert_eq!(left_open(&reopen(&fixture.library())), 1, "{damage}");
     }
 }
 

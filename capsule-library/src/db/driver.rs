@@ -4,6 +4,7 @@ use std::path::Path;
 
 use capsule_core::domain::model_identity::{ModelId, TaskKind};
 use rusqlite::{Connection, params};
+use uuid::Uuid;
 
 use crate::db::album_order::AlbumRecency;
 use crate::db::migrate::{self, MigrationError};
@@ -508,6 +509,24 @@ impl DatabaseDriver {
             })
         })?;
         rows.collect()
+    }
+
+    /// Every member that the index has of a stack: the stack, the asset, and whether it is the primary.
+    /// A row without two ids is left out, as if it were not there.
+    pub(crate) fn stack_roles(&self) -> Result<HashSet<(Uuid, Uuid, bool)>, rusqlite::Error> {
+        let mut stmt = self.conn.prepare(
+            "SELECT m.stack_id, m.asset_id, m.member_role = 'primary'
+             FROM stack_members m JOIN asset_stacks s ON s.id = m.stack_id",
+        )?;
+        let rows = stmt.query_map([], |row| {
+            let id = |at| row.get(at).map(|id: String| Uuid::parse_str(&id).ok());
+            Ok((id(0)?, id(1)?, row.get(2)?))
+        })?;
+        rows.filter_map(|row| match row {
+            Ok((stack, asset, is_primary)) => Some(Ok((stack?, asset?, is_primary))),
+            Err(error) => Some(Err(error)),
+        })
+        .collect()
     }
 
     /// Flag an asset as trashed and drop its location index row. The workspace's signed path
