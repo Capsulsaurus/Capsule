@@ -128,6 +128,30 @@ fn what_was_decoded_is_told_apart_from_what_was_recognised() {
     assert_eq!((report.not_decoded, report.damaged), (1, 1));
 }
 
+/// Most formats are not judged, and "sound" would then be said of a file that is lost.
+#[test]
+fn a_file_that_does_not_decode_is_never_called_sound() {
+    let verdict = |decoded, judgement| {
+        let mut png = file(
+            "/s/zeros.png",
+            recognised(Support::MakesPreviews, Some("image/png")),
+        );
+        if let Found::File { tried, .. } = &mut png.found {
+            *tried = Some(Tried { decoded, judgement });
+        }
+        let line = line(png);
+        (line.verdict.unwrap(), line.verdict_reason)
+    };
+    let failed = || Decoded::Failed("a checksum is wrong".to_owned());
+    let (told, reason) = verdict(failed(), Judgement::Sound);
+    assert_eq!(told, FileVerdict::CannotTell);
+    assert!(reason.unwrap().starts_with("it did not decode"));
+    let cut = Judgement::Damaged(Damage::CutShort { missing: None });
+    assert_eq!(verdict(failed(), cut).0, FileVerdict::Damaged);
+    let whole = verdict(Decoded::Picture(1, 1), Judgement::Sound);
+    assert_eq!(whole, (FileVerdict::Sound, None));
+}
+
 #[test]
 fn a_folder_that_could_not_be_listed_is_a_shortfall() {
     let notes = vec![(

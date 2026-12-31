@@ -81,7 +81,8 @@ struct FileLine {
     decode: Option<DecodeStatus>,
     /// The width and height it was decoded to.
     dimensions: Option<(u32, u32)>,
-    /// With `--decode`, whether it is whole, by the word a dry run says.
+    /// With `--decode`, whether it is whole, by the word a dry run says. One that did not decode is
+    /// never called sound.
     verdict: Option<FileVerdict>,
     /// What the verdict goes by.
     verdict_reason: Option<String>,
@@ -190,6 +191,12 @@ fn line(file: Inspected) -> FileLine {
                 }
                 Decoded::Failed(why) => {
                     line.error = Some(why);
+                    // Also said of a format whose files are not judged, such as PNG.
+                    if line.verdict == Some(FileVerdict::Sound) {
+                        line.verdict = Some(FileVerdict::CannotTell);
+                        let reason = "it did not decode, and nothing else says that it is whole";
+                        line.verdict_reason = Some(reason.to_owned());
+                    }
                     DecodeStatus::Failed
                 }
                 Decoded::NotTried => DecodeStatus::NotTried,
