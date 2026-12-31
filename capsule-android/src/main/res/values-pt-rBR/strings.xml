@@ -670,6 +670,7 @@
     <string name="app_import_folders_count_failed">Não puderam ser lidos ou importados: %s</string>
     <string name="app_import_folders_count_import_time">Sem data, então receberam a hora da importação: %s</string>
     <string name="app_import_folders_count_imported">Importados: %s</string>
+    <string name="app_import_folders_count_in_trash">Na lixeira, e somem quando ela for esvaziada. Não são importados e ficam onde estão: %s</string>
     <string name="app_import_folders_count_links">Links para pastas, não seguidos: %s</string>
     <string name="app_import_folders_count_lost_before">Fotos que a biblioteca tinha perdido e que entram como novas, sem o álbum, as edições e a classificação de antes: %s</string>
     <string name="app_import_folders_count_no_preview">Em um formato que o Capsule ainda não mostra: %s</string>
@@ -692,6 +693,7 @@
     <string name="app_import_folders_flag">Marcação das fotos novas</string>
     <string name="app_import_folders_folders_add">Adicionar pastas…</string>
     <string name="app_import_folders_folders_choose">Escolher pastas para importar</string>
+    <string name="app_import_folders_in_trash">Só na lixeira</string>
     <string name="app_import_folders_loose">Arquivos fora de pastas</string>
     <string name="app_import_folders_more">Não mostrados aqui: %s</string>
     <string name="app_import_folders_no_extension">Sem extensão</string>

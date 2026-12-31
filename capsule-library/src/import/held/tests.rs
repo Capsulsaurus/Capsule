@@ -99,6 +99,18 @@ impl Fixture {
     }
 }
 
+/// Have the index give `first`, and not one of `others`, for the bytes they share. It gives the row that
+/// was written first, and each write of a row makes it the last.
+fn found_first(ws: &Workspace, first: &Uuid, others: &[Uuid]) {
+    let row = |id: &Uuid| ws.db().find_by_uuid(&id.to_string()).unwrap().unwrap();
+    for other in others {
+        ws.db().upsert_asset(&row(other)).unwrap();
+    }
+    let hash = row(first).hash_sha256;
+    let found = ws.db().find_by_hash(&hash).unwrap().unwrap();
+    assert_eq!(found.uuid, first.to_string());
+}
+
 /// Nothing is wrong with the library, and it has `photos`.
 fn assert_sound(ws: &Workspace, photos: usize) {
     let report = ws.check(true);
@@ -181,6 +193,7 @@ fn a_lost_original_is_put_back_from_an_archive() {
         path: archive.join("a.jpg"),
         asset: fx.asset,
         state: HeldOriginal::Lost,
+        in_trash: false,
     };
     let outcome = member.put_back(&ws);
     assert!(
@@ -197,10 +210,11 @@ fn a_lost_original_in_the_trash_is_put_back_and_stays_in_the_trash() {
     let mut ws = fx.open();
     ws.soft_delete(&fx.asset, 30).unwrap();
     let summary = import(&mut ws, fx.source.path(), ImportMode::Copy);
-    assert_eq!(summary.duplicate_count(), 1, "its original is there");
+    assert_eq!(summary.in_trash_count(), 1, "its original is there");
     fs::remove_file(fx.file(".jpg")).unwrap();
     let summary = import(&mut ws, fx.source.path(), ImportMode::Copy);
-    assert_eq!(summary.put_back_count(), 1, "{:?}", summary.outcomes);
+    assert_eq!(summary.in_trash_count(), 1, "{:?}", summary.outcomes);
+    assert_eq!(fs::read(fx.file(".jpg")).unwrap(), b"the bytes of a photo");
     assert_eq!(
         ws.db()
             .find_by_uuid(&fx.asset.to_string())
@@ -208,6 +222,120 @@ fn a_lost_original_in_the_trash_is_put_back_and_stays_in_the_trash() {
             .map(|row| row.is_deleted),
         Some(true)
     );
+}
+
+/// Issue #2145: such a file was called a duplicate, and whoever clears the source for that and empties
+/// the trash deletes the last copy.
+#[test]
+fn a_file_whose_copy_is_in_the_trash_is_told_apart_and_no_mode_takes_it() {
+    let fx = fixture();
+    let mut ws = fx.open();
+    ws.soft_delete(&fx.asset, 30).unwrap();
+    let foretold = fx.foretold(&ws);
+    assert!(
+        matches!(foretold[..], [FileForecast::Skip(ImportOutcome::DuplicateInTrash { asset_id })]
+            if asset_id == fx.asset),
+        "{foretold:?}"
+    );
+    for mode in [ImportMode::Copy, ImportMode::Move, ImportMode::Relocate] {
+        let summary = import(&mut ws, fx.source.path(), mode);
+        let [(path, ImportOutcome::DuplicateInTrash { asset_id })] = &summary.outcomes[..] else {
+            panic!("{:?}", summary.outcomes);
+        };
+        assert_eq!((path, *asset_id), (&fx.photo(), fx.asset));
+        assert_eq!(
+            (summary.in_trash_count(), summary.duplicate_count()),
+            (1, 0)
+        );
+        assert_eq!(summary.held_sources(), [], "nothing for a Move to release");
+        assert_eq!(fs::read(fx.photo()).unwrap(), b"the bytes of a photo");
+        assert!(ws.is_trashed(&fx.asset), "nothing takes it out");
+        assert_eq!(ws.asset_ids().len(), 1, "and it is not imported again");
+    }
+    ws.restore(&fx.asset).unwrap();
+    let summary = import(&mut ws, fx.source.path(), ImportMode::Copy);
+    assert_eq!(
+        (summary.in_trash_count(), summary.duplicate_count()),
+        (0, 1)
+    );
+}
+
+/// A photo that was moved to another album leaves an entry in the trash. The library has the photo all
+/// the same, whichever of the two the index gives first.
+#[test]
+fn a_file_with_a_copy_outside_the_trash_too_is_an_ordinary_duplicate() {
+    let fx = fixture();
+    let mut ws = fx.open();
+    let album = ws.create_album("Trip").unwrap();
+    let moved = ws.move_to_album(&fx.asset, album).unwrap().asset_id;
+    for (first, other) in [(fx.asset, moved), (moved, fx.asset)] {
+        found_first(&ws, &first, &[other]);
+        let summary = import(&mut ws, fx.source.path(), ImportMode::Copy);
+        let [(_, ImportOutcome::DuplicateSkipped { existing_uuid })] = &summary.outcomes[..] else {
+            panic!("{:?}", summary.outcomes);
+        };
+        assert_eq!(*existing_uuid, moved.to_string());
+    }
+}
+
+/// The move to another album takes the sidecar along as it takes the photo, and leaves both in the trash.
+/// In the trash with their photo, both are told apart.
+#[test]
+fn a_sidecar_is_in_the_trash_only_if_its_photo_is() {
+    let fx = fixture();
+    fs::write(fx.source.path().join("a.jpg.xmp"), b"<x:xmpmeta/>").unwrap();
+    let mut ws = fx.open();
+    let summary = import(&mut ws, fx.source.path(), ImportMode::Copy);
+    assert_eq!(summary.imported_count(), 1, "{:?}", summary.outcomes);
+    let album = ws.create_album("Trip").unwrap();
+    let moved = ws.move_to_album(&fx.asset, album).unwrap().asset_id;
+    for (duplicates, in_trash) in [(2, 0), (0, 2)] {
+        if in_trash > 0 {
+            ws.soft_delete(&moved, 30).unwrap();
+        }
+        let foretold = fx.foretold(&ws);
+        let told = |file: &&FileForecast| {
+            matches!(
+                file,
+                FileForecast::Skip(ImportOutcome::DuplicateInTrash { .. })
+            )
+        };
+        assert_eq!(
+            foretold.iter().filter(told).count(),
+            in_trash,
+            "{foretold:?}"
+        );
+        let summary = import(&mut ws, fx.source.path(), ImportMode::Move);
+        assert_eq!(
+            (summary.duplicate_count(), summary.in_trash_count()),
+            (duplicates, in_trash),
+            "{:?}",
+            summary.outcomes
+        );
+        assert_eq!(summary.held_sources().len(), duplicates);
+    }
+}
+
+/// With three entries of one photo, the one that has its original stands for it, not one that lost it.
+#[test]
+fn an_entry_that_has_its_original_goes_before_one_that_lost_it() {
+    let fx = fixture();
+    let mut ws = fx.open();
+    let entries = ["One", "Two"].map(|name| {
+        let album = ws.create_album(name).unwrap();
+        ws.add_to_album(&fx.asset, album).unwrap().asset_id
+    });
+    ws.soft_delete(&fx.asset, 30).unwrap();
+    for lost in entries {
+        found_first(&ws, &fx.asset, &entries);
+        let original = ws.original_path(&lost).unwrap();
+        let aside = original.with_extension("aside");
+        fs::rename(&original, &aside).unwrap();
+        let summary = import(&mut ws, fx.source.path(), ImportMode::Copy);
+        assert_eq!(summary.duplicate_count(), 1, "{:?}", summary.outcomes);
+        assert!(!original.exists(), "nothing had to be put back");
+        fs::rename(&aside, &original).unwrap();
+    }
 }
 
 /// Its records can say what the original was, once they are repaired. Until then nothing is taken for

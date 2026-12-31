@@ -12,6 +12,7 @@ status: 8
   "derivatives_decode_failed": 0,
   "derivatives_deferred": 0,
   "duplicates": 0,
+  "duplicates_in_trash": 0,
   "empty": 0,
   "errors": 1,
   "excluded": 0,

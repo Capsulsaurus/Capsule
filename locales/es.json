@@ -3394,6 +3394,11 @@
     "origin": "machine",
     "source": "bc8da4f707489ba4"
   },
+  "app.import_folders.count.in_trash": {
+    "message": "En la papelera, y desaparecen al vaciarla. No se importan y se quedan donde están: {count}",
+    "origin": "machine",
+    "source": "de133856717481d2"
+  },
   "app.import_folders.count.links": {
     "message": "Enlaces a carpetas, no seguidos: {count}",
     "origin": "machine",
@@ -3503,6 +3508,11 @@
     "message": "Elegir carpetas para importar",
     "origin": "machine",
     "source": "f0a3f2dd4c2340d1"
+  },
+  "app.import_folders.in_trash": {
+    "message": "Solo en la papelera",
+    "origin": "machine",
+    "source": "0518b6d0c282cb7d"
   },
   "app.import_folders.left.days": {
     "message": "{count, plural, one {Falta # día aproximadamente} other {Faltan # días aproximadamente}}",

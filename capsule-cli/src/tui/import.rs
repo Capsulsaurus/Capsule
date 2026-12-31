@@ -382,7 +382,8 @@ impl ImportScreen {
 }
 
 /// What a finished import did, as lines: the summary `capsule import` prints, the first
-/// [`FAILURES_SHOWN`] files that failed, and the way on to pushing.
+/// [`FAILURES_SHOWN`] files that failed and as many that the library has only in its trash, and the way
+/// on to pushing.
 #[must_use]
 pub fn report_lines(report: &ImportReport) -> Vec<Line<'static>> {
     let colour = if report.left_undone().is_none() {
@@ -406,6 +407,19 @@ pub fn report_lines(report: &ImportReport) -> Vec<Line<'static>> {
     if more > 0 {
         lines.push(Line::from(format!(
             "…and {more} more; `capsule import --json` lists every one."
+        )));
+    }
+    let in_trash = report.outcomes.iter();
+    let in_trash = in_trash.filter(|o| o.status == FileImportStatus::DuplicateInTrash);
+    for outcome in in_trash.take(FAILURES_SHOWN) {
+        lines.push(Line::from(
+            format!("In the trash: {}", outcome.path).fg(Color::Yellow),
+        ));
+    }
+    let more = report.duplicates_in_trash.saturating_sub(FAILURES_SHOWN);
+    if more > 0 {
+        lines.push(Line::from(format!(
+            "…and {more} more in the trash; `capsule import --json` lists every one."
         )));
     }
     for file in report.not_joined.iter().take(FAILURES_SHOWN) {

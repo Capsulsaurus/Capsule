@@ -703,6 +703,52 @@ fn an_import_puts_a_lost_original_back_and_never_calls_its_source_a_duplicate() 
     assert!(fx.check(&["--content"]).0);
 }
 
+/// Issue #2145: a file whose photo is in the trash was called a duplicate like any other. Whoever clears
+/// the source for that and then empties the trash deletes the last copy.
+#[test]
+fn an_import_says_that_the_copy_of_a_file_is_in_the_trash_and_leaves_the_file() {
+    let fx = Fixture::new();
+    let mut ws = Workspace::open(&fx.library(), PASSPHRASE.as_bytes(), FAST_KDF).expect("open");
+    ws.soft_delete(&fx.ids[0], 30).expect("trash");
+    drop(ws);
+    let source = fx.scratch.path().join("source/photo-0.jpg");
+    for extra in [&["--dry-run"][..], &[], &["--move"], &["--relocate"]] {
+        let (code, shown) = fx.import(extra);
+        assert_eq!(code, Some(0), "{extra:?}: {shown}");
+        let of_the_file = |line: &&str| line.contains("photo-0.jpg (");
+        let line = shown.lines().find(of_the_file).expect("a line of the file");
+        assert!(line.contains("is in the trash"), "{extra:?}: {line}");
+        let (plain, attention) = shown.split_once("Needs attention:").expect("a look");
+        assert!(
+            plain.contains("  1 is a byte-for-byte copy")
+                && attention.contains("  1 has its copy in the library's trash")
+                && attention.contains("source/photo-0.jpg"),
+            "{extra:?}: {shown}"
+        );
+        assert_eq!(std::fs::read(&source).expect("the source"), photo(0));
+    }
+    for extra in [&["--dry-run", "--json"][..], &["--relocate", "--json"]] {
+        let (_, shown) = fx.import(extra);
+        let report: Value = serde_json::from_str(&shown).expect("one document");
+        assert_eq!(
+            (&report["duplicates_in_trash"], &report["duplicates"]),
+            (&1.into(), &1.into())
+        );
+        let file = &report["outcomes"][0];
+        assert_eq!(file["status"], "duplicate_in_trash", "{file}");
+        assert_eq!(file["asset_id"], fx.ids[0].to_string());
+        assert!(
+            file["error"]
+                .as_str()
+                .expect("why")
+                .contains("trash restore")
+        );
+    }
+    let ws = Workspace::open(&fx.library(), PASSPHRASE.as_bytes(), FAST_KDF).expect("open");
+    assert!(ws.is_trashed(&fx.ids[0]), "nothing takes it out");
+    assert_eq!(ws.asset_ids().len(), 2);
+}
+
 /// Nothing says what the original was until the records are repaired, so the import fails that file
 /// and gives the command, which works as it is printed.
 #[test]

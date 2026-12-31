@@ -37,6 +37,9 @@ pub enum FileImportStatus {
     /// The library already holds these bytes, and `asset_id` names the asset that does; or the
     /// source has them twice, and `error` names the file that stands for both.
     Duplicate,
+    /// The library has these bytes only in its trash, as the asset that `asset_id` names, and they go
+    /// when the trash is emptied. The file stays where it is; `error` says so.
+    DuplicateInTrash,
     /// The library knew the photo and had lost its original, which a copy of this file now is.
     /// `asset_id` names the photo.
     OriginalPutBack,
@@ -257,8 +260,11 @@ pub struct ImportReport {
     pub relocated: usize,
     /// Files `--relocate` could not move, which are where they were and not in the library.
     pub left_in_place: usize,
-    /// Files the library already held, or that the source held twice.
+    /// Files the library already held outside its trash, or that the source held twice.
     pub duplicates: usize,
+    /// Files the library has only in its trash. They stay where they are and may be the last copies
+    /// once the trash is emptied.
+    pub duplicates_in_trash: usize,
     /// Files whose copy is now the original that the library had lost.
     pub originals_put_back: usize,
     /// Photos among the imported ones that the library had lost with all their files, so that they are
@@ -343,6 +349,7 @@ impl ImportReport {
             relocated: 0,
             left_in_place: summary.left_in_place_count(),
             duplicates: summary.duplicate_count(),
+            duplicates_in_trash: summary.in_trash_count(),
             originals_put_back: summary.put_back_count(),
             lost_photos_imported: summary.decided.lost_before,
             errors: summary.error_count(),
@@ -557,6 +564,27 @@ pub(crate) fn original_lost(path: &Path, why: &str, needs_repair: bool) -> Strin
 /// What the line of a file says whose bytes the library has.
 pub(crate) const HELD: &str = "a copy of what the library has";
 
+/// What is said of a file that the library has only in its trash.
+pub(crate) const IN_TRASH: &str = "the library's copy of it is in the trash and goes when the trash is \
+     emptied. Keep this file, or bring that copy back with 'capsule trash restore'";
+
+/// Say how many files the library has only in its trash, and name `files`.
+pub(crate) fn say_in_trash<'p>(
+    facts: &mut Facts,
+    count: usize,
+    files: impl IntoIterator<Item = &'p str>,
+    rest_in: &'static str,
+) {
+    facts.attention(
+        count,
+        "has its copy in the library's trash, which goes when the trash is emptied; it was not \
+         imported and stays where it is",
+        "have their copies in the library's trash, which go when the trash is emptied; they were not \
+         imported and stay where they are",
+    );
+    facts.named(files, rest_in);
+}
+
 /// Which file of the source a second copy is of.
 pub(crate) fn copy_of(of: &Path) -> String {
     format!("the same bytes as {}", of.display())
@@ -608,6 +636,11 @@ fn file_outcome(path: &Path, outcome: &ImportOutcome) -> FileImportOutcome {
         ImportOutcome::DuplicateSkipped { existing_uuid } => {
             line.status = FileImportStatus::Duplicate;
             line.asset_id = Some(existing_uuid.clone());
+        }
+        ImportOutcome::DuplicateInTrash { asset_id } => {
+            line.status = FileImportStatus::DuplicateInTrash;
+            line.asset_id = Some(asset_id.to_string());
+            line.error = Some(IN_TRASH.to_owned());
         }
         ImportOutcome::OriginalPutBack { asset_id } => {
             line.status = FileImportStatus::OriginalPutBack;
@@ -751,6 +784,12 @@ fn summary(report: &ImportReport, names: bool) -> Vec<String> {
         FileImportStatus::NotPutBack,
     ];
     facts.named(unread.into_iter().flat_map(&at), IN_THE_RECORD);
+    say_in_trash(
+        &mut facts,
+        report.duplicates_in_trash,
+        at(FileImportStatus::DuplicateInTrash),
+        IN_THE_RECORD,
+    );
     say_empty(
         &mut facts,
         report.empty,
@@ -838,7 +877,7 @@ pub(crate) fn say_copies(facts: &mut Facts, copies: usize) {
 }
 
 /// Where a run lists all its files that were not imported.
-const IN_THE_RECORD: &str =
+pub(crate) const IN_THE_RECORD: &str =
     "'capsule imports list' names this run, and 'capsule imports show' lists its files";
 
 /// Where that is listed which the record does not hold.

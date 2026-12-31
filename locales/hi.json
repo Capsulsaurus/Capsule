@@ -3394,6 +3394,11 @@
     "origin": "machine",
     "source": "bc8da4f707489ba4"
   },
+  "app.import_folders.count.in_trash": {
+    "message": "ट्रैश में हैं और उसे ख़ाली करने पर चली जाएँगी। ये आयात नहीं होतीं और अपनी जगह रहती हैं: {count}",
+    "origin": "machine",
+    "source": "de133856717481d2"
+  },
   "app.import_folders.count.links": {
     "message": "फ़ोल्डर के लिंक, जो नहीं खोले गए: {count}",
     "origin": "machine",
@@ -3503,6 +3508,11 @@
     "message": "इंपोर्ट के लिए फ़ोल्डर चुनें",
     "origin": "machine",
     "source": "f0a3f2dd4c2340d1"
+  },
+  "app.import_folders.in_trash": {
+    "message": "केवल ट्रैश में",
+    "origin": "machine",
+    "source": "0518b6d0c282cb7d"
   },
   "app.import_folders.left.days": {
     "message": "{count, plural, one {लगभग # दिन बाकी} other {लगभग # दिन बाकी}}",
