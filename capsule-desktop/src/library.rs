@@ -204,8 +204,9 @@ pub fn name_of(path: &Path) -> String {
 }
 
 /// Open the library at `path` with the passphrase that `asked` asked for, making it first where that
-/// was the question, or with the key that this computer remembers. The folder is looked at again, because it can have changed meanwhile, and
-/// because an attempt that stopped half-way left a library that only needs its passphrase.
+/// was the question, or with the key that this computer remembers. The folder is looked at again,
+/// because it can have changed meanwhile, and because an attempt that stopped half-way left a library
+/// that only needs its passphrase.
 ///
 /// # Errors
 ///

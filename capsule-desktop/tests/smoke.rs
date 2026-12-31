@@ -436,6 +436,38 @@ fn a_slow_key_store_is_not_waited_for_by_who_types_or_goes_back() {
 }
 
 #[gtk4::test]
+fn a_late_answer_that_opens_nothing_leaves_what_is_typed() {
+    let it = Remembering::start();
+    let held = it.store.state();
+    it.choose();
+    it.app.wait_for(&it.say("asking"));
+    let (half, rest) = PASSPHRASE.split_at(6);
+    let field = it.app.shown::<adw::PasswordEntryRow>().remove(0);
+    it.app.wait_until("the keys in the field", || {
+        it.app.has_keys_in::<adw::PasswordEntryRow>()
+    });
+    // As keys do it: at the cursor, in place of what is selected.
+    let typed = |text: &str| {
+        field.delete_selection();
+        let mut at = field.position();
+        field.insert_text(text, &mut at);
+        field.set_position(at);
+    };
+    typed(half);
+    drop(held);
+    it.app.wait_for(&it.say("offer"));
+    assert!(
+        !it.app.texts().contains(&it.say("asking")),
+        "it has answered"
+    );
+    assert!(it.app.has_keys_in::<adw::PasswordEntryRow>());
+    typed(rest);
+    assert_eq!(field.text(), PASSPHRASE);
+    it.app.press(&it.app.say("unlock.action"));
+    it.app.wait_for(&it.app.photos(0));
+}
+
+#[gtk4::test]
 fn enter_goes_through_the_fields_and_opens_the_library() {
     let scratch = TempDir::new().unwrap();
     let app = App::start("en");

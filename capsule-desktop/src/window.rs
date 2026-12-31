@@ -433,8 +433,10 @@ impl Window {
             form.put(&question, self.strings());
             if let Some(refusal) = refused {
                 show_notice(&form.notice, Some(&self.strings().refusal(&refusal)));
+                // The field could not have the keys while the library was opening. Else they are left
+                // where they are: somebody may be typing, and what is selected goes with the next key.
+                form.first.grab_focus_without_selecting();
             }
-            form.first.grab_focus();
         }
     }
 
@@ -448,10 +450,10 @@ impl Window {
                 move || {
                     if window.imp().turn.get() == turn {
                         let page = window.passphrase(path, Step::Unlock);
-                        if let Some(form) = &*window.imp().form.borrow() {
-                            form.asking.set_visible(true);
-                        }
                         window.show_waiting();
+                        if let Some(form) = &*window.imp().form.borrow() {
+                            form.asking.set_visible(!window.imp().is_opening.get());
+                        }
                         window.imp().pages.push(&page);
                     }
                 }
@@ -459,11 +461,12 @@ impl Window {
         );
     }
 
-    /// Have the page of the passphrase, if it is shown, say what is waited for: the library while it
-    /// opens with a key, else nothing but the key store where that is still asked.
+    /// The key store has answered: have the page of the passphrase, if it is shown, wait for the library
+    /// where that opens with a key, else for nobody.
     fn show_waiting(&self) {
         if let Some(form) = &*self.imp().form.borrow() {
             let is_opening = self.imp().is_opening.get();
+            form.asking.set_visible(false);
             form.set_working(is_opening);
             if !is_opening {
                 form.edited();
@@ -478,9 +481,12 @@ impl Window {
         let Some((keys, id)) = keys.zip(self.imp().library.get()) else {
             return;
         };
+        // Forgotten meanwhile, it would be stored after that.
+        self.enable_action("forget", false);
         let path = self.imp().path.borrow().clone();
         let name = library::name_of(&path);
         let kept = off_thread(move || Ok(keys.keep(id, &path, &passphrase))).await;
+        self.offer_to_forget(id);
         let Ok(done) = kept else {
             return;
         };
@@ -490,7 +496,6 @@ impl Window {
         } else {
             self.tell_trouble(&told);
         }
-        self.offer_to_forget(id);
     }
 
     /// Have the menu offer to forget the library `id` where that is remembered and still open.

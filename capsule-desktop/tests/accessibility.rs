@@ -798,7 +798,6 @@ fn the_details_of_a_photo_are_told_by_name() {
     assert!(found.contains(&pressed), "{found:#?}");
 }
 
-/// The import's page, with the folder it was given and one pattern, before and after a check.
 #[gtk4::test]
 fn what_is_offered_beside_the_passphrase_is_told_with_its_cost() {
     let scratch = TempDir::new().unwrap();
@@ -815,6 +814,7 @@ fn what_is_offered_beside_the_passphrase_is_told_with_its_cost() {
     assert!(told.contains(&switch), "{told:#?}");
 }
 
+/// The import's page, with the folder it was given and one pattern, before and after a check.
 #[gtk4::test]
 fn every_control_of_the_import_has_a_role_and_a_name() {
     let scratch = TempDir::new().unwrap();
