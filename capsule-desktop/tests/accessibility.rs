@@ -810,8 +810,14 @@ fn what_is_offered_beside_the_passphrase_is_told_with_its_cost() {
     let (offer, cost) = (app.get("app.remember.offer"), app.get("app.remember.cost"));
     app.wait_for(&offer);
     let told = controls(app.page().upcast_ref());
-    let switch = line(AccessibleRole::Switch, &offer, &cost, "");
-    assert!(told.contains(&switch), "{told:#?}");
+    // The row, and the switch in it.
+    for more in [cost.as_str(), ""] {
+        let switch = line(AccessibleRole::Switch, &offer, more, "");
+        assert!(told.contains(&switch), "{told:#?}");
+    }
+    let passphrase = app.get("app.open_library.passphrase.field");
+    let text = plain(AccessibleRole::TextBox, &passphrase);
+    assert!(told.contains(&text), "{told:#?}");
 }
 
 /// The import's page, with the folder it was given and one pattern, before and after a check.

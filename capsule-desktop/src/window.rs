@@ -22,7 +22,7 @@ use uuid::Uuid;
 use zeroize::Zeroizing;
 
 use self::edit_folder::Editor;
-use self::gallery::{CLOSE, Gallery, labelled};
+use self::gallery::{CLOSE, Gallery, labelled, name, name_parts};
 use self::import::Importer;
 use crate::library::{self, Intent, Opened, Refusal, Step};
 use crate::link::Linker;
@@ -1093,10 +1093,12 @@ impl Form {
             why.and_then(|why| strings.not_opened(why)).as_deref(),
         );
         if let Some(offer) = question.offer {
-            self.offer.set_title(&strings.get(match offer {
+            let title = strings.get(match offer {
                 Offer::Remember => "app.remember.offer",
                 Offer::Replace => "app.remember.replace",
-            }));
+            });
+            self.offer.set_title(&title);
+            name_parts::<gtk4::Switch>(self.offer.upcast_ref(), &title);
         }
         self.offer.set_visible(question.offer.is_some());
     }
@@ -1241,7 +1243,36 @@ fn pill(label: &str) -> gtk4::Button {
 }
 
 fn field(title: &str) -> adw::PasswordEntryRow {
-    adw::PasswordEntryRow::builder().title(title).build()
+    let row = adw::PasswordEntryRow::builder().title(title).build();
+    name_inside(&row);
+    row
+}
+
+/// Name what is inside `row` for a screen reader, which the row leaves to the app: the text, which has
+/// the keys for the row, by its title, and each button, as the one that shows a passphrase, by its
+/// tooltip.
+fn name_inside(row: &impl IsA<adw::EntryRow>) {
+    fn name_buttons(widget: &gtk4::Widget) {
+        let by_tooltip = |button: &gtk4::Button| {
+            if let Some(text) = button.tooltip_text() {
+                name(button, &text);
+            }
+        };
+        if let Some(button) = widget.downcast_ref::<gtk4::Button>() {
+            by_tooltip(button);
+            // It says another thing once it is pressed.
+            button.connect_tooltip_text_notify(by_tooltip);
+        }
+        let children = std::iter::successors(widget.first_child(), WidgetExt::next_sibling);
+        children.for_each(|child| name_buttons(&child));
+    }
+
+    let row = row.as_ref();
+    let text = row.delegate();
+    if let Some(text) = text.and_then(|text| text.dynamic_cast::<gtk4::Widget>().ok()) {
+        name(&text, &row.title());
+    }
+    name_buttons(row.upcast_ref());
 }
 
 fn paragraph(text: &str) -> gtk4::Label {
