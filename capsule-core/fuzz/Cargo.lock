@@ -260,6 +260,7 @@ dependencies = [
  "jiff",
  "kamadak-exif",
  "libm",
+ "memchr",
  "ml-dsa",
  "ml-kem",
  "openmls",

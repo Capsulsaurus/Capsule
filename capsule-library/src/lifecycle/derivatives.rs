@@ -328,7 +328,7 @@ pub(super) fn decode_still(source: &StillSource<'_>) -> DecodedStill {
     let mut not_decoded = None;
     let decoded = decode_with_this_build(plaintext, ext).map_err(|error| {
         let status = classify(&error, src, sniffed);
-        not_decoded = (status == DerivativeStatus::DecodeFailed).then(|| error.to_string());
+        not_decoded = (status == DerivativeStatus::DecodeFailed).then(|| error.in_plain_words());
         status
     });
     DecodedStill {

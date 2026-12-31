@@ -6,11 +6,11 @@
 //! nothing else, and where there is no picture the reason is the answer.
 
 use std::collections::BTreeSet;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use capsule_core::crypto::provenance::DerivativeRole;
-use capsule_core::media::{self, Decoder};
+use capsule_core::media::{self, Decoder, MediaError};
 use capsule_library::decoder::SystemDecoder;
 use capsule_library::lifecycle::{LifecycleError, StoredDerivative, Workspace};
 use capsule_sdk::fetch::{
@@ -62,6 +62,8 @@ pub fn previewable(ext: &str) -> Result<(), String> {
 /// An original to decode for a preview.
 #[derive(Debug, Clone, Copy)]
 pub struct Original<'a> {
+    /// Where it is, for the log.
+    pub path: &'a Path,
     /// The whole file.
     pub bytes: &'a [u8],
     /// Its extension, which the decoder's format gate reads.
@@ -86,7 +88,11 @@ impl Original<'_> {
                 "it came through an upload link, and {format} stills from there are not decoded"
             ));
         }
-        media::decode_guarded(decoder, self.bytes, self.ext).map_err(|e| e.to_string())
+        media::decode_guarded(decoder, self.bytes, self.ext).map_err(|error| {
+            let path = self.path.display();
+            tracing::warn!(%path, ext = self.ext, %error, "preview: an original was not decoded");
+            error.in_plain_words()
+        })
     }
 }
 
@@ -187,7 +193,8 @@ pub fn decode_preview_from(
 /// A decoded frame within `max_edge` and in sRGB, behind the unwind guard.
 fn downscaled(decoded: &media::DecodedImage, max_edge: u32) -> Result<PreviewImage, String> {
     let image = media::guarded("preview downscale", || Ok(decoded.srgb_within(max_edge)))
-        .map_err(|e| e.to_string())?;
+        // The guard logs the panic.
+        .map_err(|_| MediaError::NOT_MADE_SMALLER.to_owned())?;
     Ok(PreviewImage {
         width: image.width,
         height: image.height,
@@ -307,6 +314,7 @@ impl Sources {
         let bytes =
             std::fs::read(original).map_err(|e| format!("could not read the original: {e}"))?;
         let original = Original {
+            path: original,
             bytes: &bytes,
             ext: &self.ext,
             from_guest: self.from_guest,

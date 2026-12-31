@@ -10,7 +10,7 @@ status: 8
   "failed": [
     {
       "asset_id": "[ASSET_ID]",
-      "reason": "decoding image/jpeg failed: header probe: Image decode error (JPEG): probe: invalid input: JPEG: no frame header before scan/end [origin: gamut-jpeg]"
+      "reason": "the picture could not be read: the file may be damaged, or of a kind that Capsule does not read yet"
     }
   ],
   "made": 0,

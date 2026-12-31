@@ -76,7 +76,7 @@ impl Fake {
 
 fn detail(answer: Result<(u32, u32), MediaError>) -> String {
     match answer {
-        Err(MediaError::Decode { detail, .. }) => detail,
+        Err(MediaError::NoAnswer { detail, .. }) => detail,
         other => panic!("{other:?}"),
     }
 }

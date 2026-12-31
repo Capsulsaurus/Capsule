@@ -456,7 +456,9 @@ done step 1: a file that looks like rubbish may be a photo.
 - `capsule share create --album <id>` or `--asset <id>` issues a view-only link; `--protect`
   adds a link passphrase and `--expires-at` an expiry. The link carries its key in the URL
   fragment, which never reaches the server. It opens the assets the album holds now: share the
-  album again for ones you add later.
+  album again for ones you add later. Hidden photos of an album stay out, and the command says how
+  many: `--include-hidden` shares them too, in that one link. A link made by
+  an older Capsule may have them: revoke it if you do not want that.
 - `capsule share revoke <id>` stops a link from opening.
 - `capsule share open '<url>' --out ./from-alex` saves the files of a link somebody sent you. It
   needs no account, and it runs no code from their server, which opening the link in a browser
