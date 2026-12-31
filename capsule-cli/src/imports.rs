@@ -15,7 +15,7 @@ use uuid::Uuid;
 use crate::album::open;
 use crate::cli::{AlbumArgs, ImportsCommands};
 use crate::failure::{Failure, usage};
-use crate::output::{Report, finish, say, say_block};
+use crate::output::{Report, finish, say, say_block, tell};
 
 /// One run.
 #[derive(Debug, Serialize)]
@@ -240,11 +240,19 @@ fn report(ws: &Workspace, run_id: Option<Uuid>) -> Result<KeptReport> {
         Some(run_id) => vec![run_id],
         None => records.run_ids()?,
     };
+    let mut without = None;
     for run_id in runs.into_iter().rev() {
         if let Some(text) = records.report(run_id)? {
+            if let Some(later) = without {
+                tell(format!(
+                    "This is not the report of the last import: run {later} kept none, as one that was \
+                     killed or made in the Linux app. 'capsule imports show {later}' lists its files."
+                ));
+            }
             let file = records.report_path(run_id).display().to_string();
             return Ok(KeptReport { run_id, file, text });
         }
+        without = without.or(Some(run_id));
     }
     Err(usage(match run_id {
         Some(run_id) => format!(

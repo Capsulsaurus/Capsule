@@ -33,7 +33,7 @@ use crate::import::progress::ImportOutcome;
 use crate::import::relocate::LeftInPlace;
 use crate::import::relocate::steps::{Fault, Step, fails, reach};
 use crate::import::suspects::Looked;
-use crate::utils::paths::{sync_dir, write_durable};
+use crate::utils::paths::{sync_dir, tmp_path, write_durable};
 
 /// The directory of the records, relative to the library root.
 pub(crate) const RECORDS_DIR: &str = ".library/imports";
@@ -687,7 +687,10 @@ impl ImportRecords {
     /// The file cannot be written. The record of the run does not depend on it.
     pub fn keep_report(&self, run_id: Uuid, text: &str) -> io::Result<PathBuf> {
         let path = self.report_path(run_id);
-        write_durable(&path, text.as_bytes())?;
+        write_durable(&path, text.as_bytes()).inspect_err(|_| {
+            // A full disk is a common reason, and this half file would take the last room of it.
+            let _ = fs::remove_file(tmp_path(&path));
+        })?;
         tracing::debug!(%run_id, bytes = text.len(), "import record: the report is kept");
         Ok(path)
     }

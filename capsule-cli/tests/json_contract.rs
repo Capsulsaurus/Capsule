@@ -733,6 +733,12 @@ fn import_json_under_debug_logging_keeps_stdout_one_document() {
     );
 }
 
+/// Where the library keeps the report of the run `run_id`.
+fn report_of(scratch: &Scratch, run_id: &str) -> PathBuf {
+    let folder = scratch.library().join(".library/imports");
+    folder.join(format!("{run_id}.report.txt"))
+}
+
 /// What a run did is asked of a later process: from a path to its asset, from an asset to every
 /// path that had its bytes, and by the run's id.
 #[test]
@@ -775,6 +781,28 @@ fn imports_json_names_the_asset_of_a_path_and_the_paths_of_an_asset() {
         let file = std::fs::read_to_string(report["file"].as_str().unwrap()).unwrap();
         assert_eq!(file, text);
     }
+
+    // The last run may have none, as after a kill. That is said, and the one before is printed.
+    let first = runs[0]["run_id"].as_str().unwrap();
+    std::fs::remove_file(report_of(&scratch, second)).unwrap();
+    let library = scratch.library();
+    let args = [
+        "imports",
+        "report",
+        "--library",
+        path(&library),
+        "--passphrase-stdin",
+    ];
+    let out = spawn(&scratch, &args, "off");
+    assert!(out.status.success(), "{out:?}");
+    assert!(
+        String::from_utf8_lossy(&out.stdout).contains(first),
+        "{out:?}"
+    );
+    assert!(
+        String::from_utf8_lossy(&out.stderr).contains(second),
+        "{out:?}"
+    );
 
     let found = run_json(&scratch, &["imports", "find", path(&copy)]);
     let files = found["files"].as_array().unwrap();

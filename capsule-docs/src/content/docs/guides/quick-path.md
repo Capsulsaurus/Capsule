@@ -63,7 +63,7 @@ where it is. Look for a whole one on the phone or in a backup, put it at the sam
 **3. Import the rest.** Close programs that use the files, and stop sync tools. Name the folders beside `library`, not the
 one around it. **Import sorted folders first, and unsorted ones in a run after them.** Of a photo that is there twice, one
 run takes the copy that was changed last, whichever folder it is in, and that folder decides its album. Only a RAW with
-its JPEG in one folder goes before a copy of one of the two elsewhere. The other copies stay where they are.
+its JPEG in one folder goes before a copy of one of the two elsewhere, and also before the same two in subfolders such as `raw/` and `jpg/`, even if yours are the sorted ones. The other copies stay where they are.
 
 An import with `--relocate` needs 256 MiB free, 64 KiB for each file and up to 640 KiB for the preview of each photo. For
 100,000 photos that is up to 67 GiB. It stops before it runs out of room, and goes on when you run it again.
