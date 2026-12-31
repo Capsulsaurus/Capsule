@@ -133,7 +133,7 @@ tag starts it, and only the maintainer pushes one:
    ```
 
    Then follow [the guide](https://capsule.justinchung.net/guides/local-library/) with it, on generated files.
-3. Push the tag: `git tag v0.1.0-alpha.1 <commit>`, then `git push origin v0.1.0-alpha.1`.
+3. Push the tag: `git tag -m v0.1.0-alpha.1 v0.1.0-alpha.1 <commit>`, then `git push origin v0.1.0-alpha.1`.
 4. Follow the guide again on the published archive. If it fails, delete the release and publish the next number: a tag
    that people may have fetched is not moved.
 
