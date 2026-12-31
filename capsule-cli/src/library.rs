@@ -13,10 +13,10 @@ use jiff::Timestamp;
 use serde::Serialize;
 
 use crate::integrity::quoted;
-use crate::output::{Done, complete, print_json};
+use crate::output::{Done, complete, print_json, say, tell};
 
 complete!(Created<'_>, Info);
-use crate::{describe_library_error, library_info_unanchored, open_library_or_err, progress};
+use crate::{describe_library_error, library_info_unanchored, open_library_or_err};
 
 /// What `capsule library init --json` prints.
 #[derive(Debug, Serialize)]
@@ -27,10 +27,7 @@ struct Created<'a> {
 
 /// `capsule library init`.
 pub(crate) fn init(path: &Path, name: &str, json: bool) -> Result<()> {
-    progress(
-        json,
-        format!("Creating library '{name}' at {}...", path.display()).green(),
-    );
+    tell(format!("Creating library '{name}' at {}...", path.display()).green());
     init_library(path, name)
         .map_err(|e| eyre!("Failed to create library: {}", describe_error(&e)))?
         .close()
@@ -38,10 +35,7 @@ pub(crate) fn init(path: &Path, name: &str, json: bool) -> Result<()> {
     if json {
         return print_json(&Created { path, name });
     }
-    println!(
-        "{}",
-        format!("Library created at {}", path.display()).green()
-    );
+    say(format!("Library created at {}", path.display()).green());
     Ok(())
 }
 
@@ -77,10 +71,7 @@ pub(crate) fn repair_config(path: &Path, name: Option<String>, json: bool) -> Re
             serde_json::json!({ "path": path, "name": name, "repaired": true }),
         ));
     }
-    println!(
-        "{}",
-        format!("The library is called '{name}', and its config is written again.").green()
-    );
+    say(format!("The library is called '{name}', and its config is written again.").green());
     Ok(())
 }
 
@@ -115,26 +106,29 @@ pub(crate) fn info(path: &Path, json: bool) -> Result<()> {
     if json {
         return print_json(&info);
     }
-    println!("{}", "Library info:".green());
-    println!("  Name:            {}", info.name);
-    println!("  Schema version:  {}", info.schema_version);
+    say("Library info:".green());
+    say(format_args!("  Name:            {}", info.name));
+    say(format_args!("  Schema version:  {}", info.schema_version));
     let moment = |at: Option<Timestamp>| at.map_or_else(|| "never".to_owned(), |at| at.to_string());
-    println!("  Last opened:     {}", moment(info.last_opened_at));
-    println!("  Last scrubbed:   {}", moment(info.last_scrubbed_at));
+    say(format_args!(
+        "  Last opened:     {}",
+        moment(info.last_opened_at)
+    ));
+    say(format_args!(
+        "  Last scrubbed:   {}",
+        moment(info.last_scrubbed_at)
+    ));
     let (count_line, hint) = library_info_unanchored(info.unanchored_sidecars);
-    println!("  {count_line}");
+    say(format_args!("  {count_line}"));
     if let Some(hint) = hint {
-        println!("{}", hint.yellow());
+        tell(hint.yellow());
     }
     Ok(())
 }
 
 /// `capsule library rebuild`.
 pub(crate) fn rebuild(path: &Path, json: bool) -> Result<()> {
-    progress(
-        json,
-        format!("Rebuilding index for {}...", path.display()).yellow(),
-    );
+    tell(format!("Rebuilding index for {}...", path.display()).yellow());
     let lib = open_library_to_rebuild(path).map_err(|e| describe_library_error(path, e))?;
     rebuild_index(&lib).map_err(|e| eyre!("Rebuild failed: {e}"))?;
     lib.close()
@@ -142,6 +136,6 @@ pub(crate) fn rebuild(path: &Path, json: bool) -> Result<()> {
     if json {
         return print_json(&Done(serde_json::json!({ "path": path, "rebuilt": true })));
     }
-    println!("{}", "Index rebuilt successfully.".green());
+    say("Index rebuilt successfully.".green());
     Ok(())
 }

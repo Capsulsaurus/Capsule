@@ -15,7 +15,7 @@ use uuid::Uuid;
 use crate::album::open;
 use crate::cli::{AlbumArgs, ImportsCommands};
 use crate::failure::{Failure, usage};
-use crate::output::{Report, finish};
+use crate::output::{Report, finish, say};
 
 /// One run.
 #[derive(Debug, Serialize)]
@@ -244,14 +244,14 @@ fn run_line(run: &Run) -> String {
 
 fn print_files(files: &[Entry]) {
     for file in files {
-        println!("{}", file.line());
+        say(file.line());
     }
 }
 
 fn finish_found(args: &AlbumArgs, found: &Found, none: &str) -> Result<()> {
     finish(args.json, found, |found| {
         if found.files.is_empty() {
-            println!("{none}");
+            say(none);
         }
         print_files(&found.files);
     })
@@ -262,15 +262,15 @@ pub(crate) fn run(command: ImportsCommands) -> Result<()> {
     match command {
         ImportsCommands::List { args } => finish(args.json, &list(&open(&args)?)?, |listing| {
             if listing.runs.is_empty() {
-                println!("No import has been recorded in this library.");
+                say("No import has been recorded in this library.");
             }
             for run in &listing.runs {
-                println!("{}", run_line(run));
+                say(run_line(run));
             }
         }),
         ImportsCommands::Show { run, args } => {
             finish(args.json, &show(&open(&args)?, run)?, |shown| {
-                println!("{}", run_line(&shown.run));
+                say(run_line(&shown.run));
                 print_files(&shown.files);
             })
         }

@@ -25,7 +25,7 @@ use super::{FileImportStatus, file_outcome};
 use crate::cli::ImportProviderArg;
 use crate::failure::{failed, usage};
 use crate::human_bytes;
-use crate::output::finish;
+use crate::output::{finish, say_block, tell};
 
 /// What one file would become.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -505,7 +505,7 @@ pub(crate) fn run(request: Request) -> Result<()> {
         .attach_streaming_recommendation(&request.library, crate::import_stream::HEADROOM_MARGIN)
         .map_err(|e| eyre!("Reading the library volume's free space failed: {e}"))?;
     if tight && !request.relocate && plan.counts.to_import > 0 {
-        eprintln!("{}", crate::stream_offer_line().yellow());
+        tell(crate::stream_offer_line().yellow());
     }
     let forecast = match relocates_into {
         Some(root) => foresee_relocation(&plan, &source, root),
@@ -558,7 +558,7 @@ pub(crate) fn run(request: Request) -> Result<()> {
         "import dry run: finished"
     );
     finish(request.json, &report, |report| {
-        print!("{}", report.render());
+        say_block(report.render());
     })
 }
 

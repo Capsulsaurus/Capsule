@@ -17,18 +17,25 @@ use capsule_library::lifecycle::Workspace;
 use colored::*;
 use eyre::{Result, eyre};
 
+use crate::output::{say, tell};
+
 /// The cheapest tier: the demo makes several libraries, and a shipping build derives under no
 /// lower cost.
 const DEMO_TIER: DeviceTier = DeviceTier::LowRam;
 
-/// Tells the steps: on stdout, or on stderr when stdout is for the document.
+/// Tells the steps, which are what the demo has to show: on stdout, or on stderr when stdout is for
+/// the document.
 struct Narrator {
     json: bool,
 }
 
 impl Narrator {
     fn line(&self, line: impl std::fmt::Display) {
-        crate::progress(self.json, line);
+        if self.json {
+            tell(line);
+        } else {
+            say(line);
+        }
     }
 
     fn step(&self, n: u32, title: &str) {

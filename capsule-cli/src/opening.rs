@@ -5,6 +5,8 @@ use std::time::{Duration, Instant};
 
 use capsule_library::lifecycle::OpenProgress;
 
+use crate::output::tell;
+
 /// How long an open may take without a word.
 const QUIET: Duration = Duration::from_secs(3);
 
@@ -25,7 +27,7 @@ pub(crate) fn told() -> impl FnMut(OpenProgress) {
     let mut opening = Opening::default();
     move |progress| {
         for line in opening.lines(progress, begun.elapsed()) {
-            eprintln!("{line}");
+            tell(&line);
         }
     }
 }

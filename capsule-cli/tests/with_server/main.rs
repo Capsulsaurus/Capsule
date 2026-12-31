@@ -72,6 +72,7 @@ impl Machine {
             .env("XDG_CONFIG_HOME", self.home.join("config"))
             .env("XDG_DATA_HOME", self.home.join("data"))
             .env("XDG_CACHE_HOME", self.home.join("cache"))
+            .env("XDG_STATE_HOME", self.home.join("state"))
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
@@ -118,6 +119,42 @@ impl Machine {
         );
         let message = failure["message"].as_str().expect("a message");
         assert!(message.contains(reason), "capsule {args:?}: {stderr}");
+    }
+
+    /// The tokens of the session that is kept now.
+    fn tokens(&self) -> Vec<String> {
+        // Only Linux takes the folders from `XDG_*`.
+        if cfg!(not(target_os = "linux")) {
+            return Vec::new();
+        }
+        let file = self.home.join("config/capsulecli/session.json");
+        let session: Value =
+            serde_json::from_slice(&std::fs::read(file).expect("a session")).expect("JSON");
+        ["access_token", "refresh_token"]
+            .map(|name| session[name].as_str().expect("a token").to_owned())
+            .into()
+    }
+
+    /// Whether the log files of every run so far hold none of `secrets`.
+    fn logs_none_of(&self, secrets: &[String]) {
+        if cfg!(not(target_os = "linux")) {
+            return;
+        }
+        let folder = self.home.join("state/capsule/logs/cli");
+        let mut read = 0;
+        for entry in std::fs::read_dir(folder).expect("the logs") {
+            let path = entry.expect("a log").path();
+            let logged = std::fs::read_to_string(&path).expect("UTF-8");
+            read += 1;
+            for (at, secret) in secrets.iter().enumerate() {
+                assert!(
+                    !logged.contains(secret),
+                    "secret {at} is in {}",
+                    path.display()
+                );
+            }
+        }
+        assert!(read > 0, "the runs logged");
     }
 
     async fn sign_in(&self, email: &str) {
@@ -566,6 +603,7 @@ async fn escrow_and_two_factor_run_without_a_terminal() {
             "--passphrase-stdin",
             "--json",
         ];
+        let mut secrets = vec![PASSWORD.to_owned(), PASS.trim_end().to_owned()];
         // A wrong answer stores nothing, so the next run finds no backup in its way.
         for wrong in [true, false] {
             let mut child = machine.spawn(&escrow);
@@ -584,6 +622,7 @@ async fn escrow_and_two_factor_run_without_a_terminal() {
             assert_eq!(child.wait().expect("the run ends").success(), !wrong);
             let logged = logged.join().expect("the log");
             assert!(!logged.contains(secret), "the secret was logged");
+            secrets.push(secret.to_owned());
         }
 
         let mut child = machine.spawn(&["auth", "two-factor", "enable", "--json"]);
@@ -595,6 +634,8 @@ async fn escrow_and_two_factor_run_without_a_terminal() {
         event(&mut stdout, "enabled", &["event"]);
         assert!(child.wait().expect("the run ends").success());
         assert!(!logged.join().expect("the log").contains(uri));
+        secrets.push(uri.to_owned());
+        secrets.extend(machine.tokens());
 
         // A code opens one session, so the sign-in takes the next one.
         let login = [
@@ -613,6 +654,8 @@ async fn escrow_and_two_factor_run_without_a_terminal() {
         assert_eq!(signed_in["second_factor"], true, "{signed_in}");
         let disable = ["auth", "two-factor", "disable", "--code-stdin", "--json"];
         machine.refuses(&disable, "000000\n", "not turned off");
+        secrets.extend(machine.tokens());
+        machine.logs_none_of(&secrets);
     })
     .await;
 }

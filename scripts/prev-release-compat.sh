@@ -240,7 +240,7 @@ cli_run() {
 	printf '%s' "$input" | env -u CAPSULE_AUTH_ENDPOINT -u CAPSULE_SYNC_ENDPOINT \
 		-u CAPSULE_UPLOAD_ENDPOINT -u CAPSULE_ALBUMS_ENDPOINT -u CAPSULE_PROTOCOL \
 		CAPSULE_ENDPOINT="$endpoint" HOME="$dir/home" XDG_CONFIG_HOME="$dir/home/config" \
-		XDG_DATA_HOME="$dir/home/data" XDG_CACHE_HOME="$dir/home/cache" NO_COLOR=1 RUST_LOG=off \
+		XDG_DATA_HOME="$dir/home/data" XDG_CACHE_HOME="$dir/home/cache" XDG_STATE_HOME="$dir/home/state" NO_COLOR=1 RUST_LOG=off \
 		timeout "$CLI_TIMEOUT" "$cli" "$@" >"$dir/$name.stdout" 2>"$dir/$name.stderr" || status=$?
 	printf '%s\n' "$status" >"$dir/$name.status"
 	log "  capsule $* -> exit $status"
@@ -259,7 +259,7 @@ cli_escrow() {
 	env -u CAPSULE_AUTH_ENDPOINT -u CAPSULE_SYNC_ENDPOINT -u CAPSULE_UPLOAD_ENDPOINT \
 		-u CAPSULE_ALBUMS_ENDPOINT -u CAPSULE_PROTOCOL \
 		CAPSULE_ENDPOINT="$endpoint" HOME="$dir/home" XDG_CONFIG_HOME="$dir/home/config" \
-		XDG_DATA_HOME="$dir/home/data" XDG_CACHE_HOME="$dir/home/cache" NO_COLOR=1 RUST_LOG=off \
+		XDG_DATA_HOME="$dir/home/data" XDG_CACHE_HOME="$dir/home/cache" XDG_STATE_HOME="$dir/home/state" NO_COLOR=1 RUST_LOG=off \
 		COMPAT_PASSPHRASE="$PASSPHRASE" \
 		"$python" -I - "$CLI_TIMEOUT" "$cli" auth escrow --library "$library" --passphrase-stdin \
 		>"$dir/escrow.stdout" 2>"$dir/escrow.stderr" <<'PY' || status=$?

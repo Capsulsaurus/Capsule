@@ -51,7 +51,7 @@ pub enum LabelTarget {
 }
 
 /// One edit to a local library.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Clone, PartialEq)]
 pub enum Edit {
     /// Add a label to the target.
     AddLabel {
@@ -126,6 +126,13 @@ pub enum Edit {
 // Every float an `Edit` carries comes through a parser that refuses NaN (`parse_coordinate`,
 // `parse_circle`, `parse_rect`), so equality is reflexive on every value built here.
 impl Eq for Edit {}
+
+/// Without what a label says: the TUI logs each edit it asks for.
+impl std::fmt::Debug for Edit {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct(self.name()).finish_non_exhaustive()
+    }
+}
 
 impl Edit {
     /// The edit's name as the report spells it.

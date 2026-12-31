@@ -1,5 +1,16 @@
 {
   "about": "A command line interface for Capsule - the photo management platform",
+  "args": [
+    {
+      "help": "Show the log of this run on stderr as well. Its file is written either way, and `capsule status` prints the folder. `RUST_LOG` chooses what is shown",
+      "id": "verbose",
+      "long": "verbose",
+      "positional": false,
+      "repeatable": false,
+      "required": false,
+      "takes_value": false
+    }
+  ],
   "long_about": "Capsule CLI provides tools for managing your photos and albums:\n\n- Authentication management\n- Sync local and remote data\n- Check status and list files\n- Manage albums and collections",
   "name": "capsule",
   "schema": 1,

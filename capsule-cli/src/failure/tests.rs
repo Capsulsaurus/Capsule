@@ -47,7 +47,7 @@ fn an_unknown_error_is_a_plain_failure() {
 #[test]
 fn the_json_line_is_one_line_with_everything_a_script_needs() {
     let failure = Failure::of(&failed(&status(409), "two\nlines"));
-    let line = failure.line();
+    let line = failure.line(Some(Path::new("/logs/cli/a.jsonl")));
     assert!(!line.to_string().contains('\n'));
     assert_eq!(
         line,
@@ -57,6 +57,7 @@ fn the_json_line_is_one_line_with_everything_a_script_needs() {
                 "kind": "refused",
                 "code": "error.upload.refused",
                 "exit_status": 4,
+                "log": "/logs/cli/a.jsonl",
                 "message": "two\nlines",
             },
         })

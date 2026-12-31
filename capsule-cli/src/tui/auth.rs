@@ -22,7 +22,7 @@
 //! ([`AuthEffect::CancelProvider`]) is told apart from the current one. Leaving the screen
 //! cancels nothing: the outcome lands on this screen's state whichever screen is on top.
 //! Quitting drops the wait, and the server expires the ceremony on its own. The device code and
-//! the authorization address travel as [`Secret`]s, so neither reaches `tui.log`.
+//! the authorization address travel as [`Secret`]s, so neither reaches the log.
 //!
 //! # A server that refuses passwords
 //!
@@ -145,7 +145,7 @@ pub enum AuthEffect {
         /// The challenge from [`LoginResult::SecondFactor`].
         mfa_token: Secret,
         /// The code the authenticator app shows. A [`Secret`]: it is a live credential for
-        /// its validity window, so it never reaches a `Debug` print or `tui.log`.
+        /// its validity window, so it never reaches a `Debug` print or the log.
         code: Secret,
     },
     /// Sign out; answered by [`AuthAction::SignOutFinished`].
