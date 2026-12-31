@@ -68,7 +68,7 @@ K2. A link carries file keys and no other key. An asset link carries that asset'
 
 K3. An album link carries one file key per asset it covers and never an album key, so a viewer can decrypt exactly what the record enumerates.
 
-K4. An album link covers the album's assets at issue, without those in the trash, and never grows. Assets added later need a new link. It leaves out hidden assets, with the files attached to them, and says how many, unless the issuer includes them for that one link. A hidden asset named by its id is shared.
+K4. An album link covers the album's assets at issue, without those in the trash, and never grows. Assets added later need a new link. It leaves out hidden assets, with the other files of their stacks and the files attached to them, and says how many photos, unless the issuer includes them for that one link. A hidden asset named by its id is shared.
 
 K5. The passphrase is never sent. The server stores only the wrapped scope, and the viewer unwraps it with the password-based KDF ([](/design/cryptography/primitives/#password-based-kdf)). Rate limits and the cost of Argon2id are what stand against guessing.
 

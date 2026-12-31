@@ -245,6 +245,30 @@ fn hidden_and_trashed_photos_stay_unless_the_hidden_ones_are_asked_for() {
     assert_eq!(reasons, expected);
 }
 
+/// A file without the mark in a hidden stack, as an earlier build left a RAW that came later.
+#[test]
+fn a_file_of_a_hidden_stack_stays_too() {
+    use capsule_core::domain::StackType;
+    use capsule_core::sidecar::sidecar_v1::{StackMembership, StackRole};
+    let mut lib = library(&["a.png", "b.png", "c.png"]);
+    let stack_id = Uuid::now_v7();
+    for id in &lib.photos[1..] {
+        let membership = StackMembership {
+            stack_id,
+            stack_type: StackType::Burst,
+            role: StackRole::Member,
+            member_index: None,
+            unknown: Default::default(),
+        };
+        lib.ws.set_stack_membership(id, Some(membership)).unwrap();
+    }
+    lib.ws.set_hidden(&lib.photos[1], true).unwrap();
+    let options = ExportOptions::archive(Selection::Library);
+    let all = plan(&lib.ws, options, Path::new("/nowhere"));
+    let assets: Vec<_> = all.entries().map(|e| e.asset).collect();
+    assert_eq!(assets, lib.photos[..1]);
+}
+
 #[test]
 fn every_selection_and_scheme_has_its_names() {
     let mut lib = library(&["IMG_1.PNG", "img_1.png", "IMG_2.png", "x.png"]);
