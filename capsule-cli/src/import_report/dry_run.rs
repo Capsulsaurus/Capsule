@@ -311,7 +311,10 @@ impl DryRunReport {
             .filter(|file| file.verdict == Some(FileVerdict::CannotTell))
             .collect();
         for (title, files) in [
-            ("Damaged, and no whole copy was found:", alone),
+            (
+                "Damaged, and no whole copy was found, neither here nor by this name in the library:",
+                alone,
+            ),
             ("Damaged, and there is a whole copy:", copied),
             (
                 "Perhaps damaged. Some sound files are like this too:",

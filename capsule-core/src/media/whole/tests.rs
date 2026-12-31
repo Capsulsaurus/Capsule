@@ -71,14 +71,22 @@ fn numbers(numbers: &[u32]) -> Vec<u8> {
 /// The `moov` box of a video whose chunks are at `chunks`, each of two frames of `frame` bytes. `flag`
 /// is 1 when the frames are in the file itself.
 fn moov_with(chunks: &[u32], frame: u32, flag: u32) -> Vec<u8> {
+    moov_of(chunks, &[1, 2, 1], &vec![frame; chunks.len() * 2], flag)
+}
+
+/// One whose frames have the sizes `frames`, and lie in the chunks as `runs` says.
+fn moov_of(chunks: &[u32], runs: &[u32], frames: &[u32], flag: u32) -> Vec<u8> {
     let count = chunks.len() as u32;
     let place = boxed(b"url ", &numbers(&[flag]));
     let places = [numbers(&[0, 1]), place].concat();
     let table = [
-        boxed(b"stsc", &numbers(&[0, 1, 1, 2, 1])),
+        boxed(
+            b"stsc",
+            &numbers(&[&[0, runs.len() as u32 / 3][..], runs].concat()),
+        ),
         boxed(
             b"stsz",
-            &numbers(&[&[0, 0, count * 2][..], &vec![frame; count as usize * 2]].concat()),
+            &numbers(&[&[0, 0, frames.len() as u32][..], frames].concat()),
         ),
         boxed(b"stco", &numbers(&[&[0, count][..], chunks].concat())),
     ]
@@ -435,4 +443,75 @@ fn a_file_with_any_bytes_in_its_index_is_judged() {
             }
         }
     }
+}
+
+/// Some writers do not say that the last chunk has fewer frames than the others.
+#[test]
+fn a_last_chunk_that_is_told_too_long_ends_with_the_frames() {
+    let with = |runs: &[u32], sizes: usize| {
+        let start = ftyp(b"isom");
+        let sizes = vec![FRAME; sizes];
+        let index = moov_of(&[0, 0], runs, &sizes, 1).len();
+        let at = (start.len() + index + 8) as u32;
+        let index = moov_of(&[at, at + 10 * FRAME], runs, &sizes, 1);
+        [start, index, boxed(b"mdat", &frames(15 * FRAME as usize))].concat()
+    };
+    // Too long, right, and in an order that says nothing.
+    for runs in [&[1, 10, 1][..], &[1, 10, 1, 2, 5, 1], &[2, 9, 1, 1, 10, 1]] {
+        let bytes = with(runs, 15);
+        assert_eq!(judged(&bytes, "mp4"), Judgement::Sound, "{runs:?}");
+    }
+    let bytes = with(&[1, 10, 1], 15);
+    assert_eq!(judged(&bytes[..bytes.len() - 1], "mp4"), cut_short(1));
+    // Frames that are in no chunk.
+    assert_eq!(judged(&with(&[1, 5, 1], 15), "mp4"), Judgement::Sound);
+}
+
+/// One wrong byte in the coded data is no missing end.
+#[test]
+fn a_wrong_marker_in_a_jpeg_is_noted() {
+    let bytes = jpeg();
+    let scan = bytes
+        .windows(2)
+        .position(|two| two == [0xFF, 0xDA])
+        .unwrap();
+    let escaped = (scan + 20..bytes.len() - 1).filter(|at| bytes[*at..*at + 2] == [0xFF, 0]);
+    let mut tried = 0;
+    for at in escaped {
+        for code in (0xC0..=0xCF).chain(0xDA..=0xFE) {
+            let mut odd = bytes.clone();
+            odd[at + 1] = code;
+            assert!(!is_damaged(&odd, "jpg"), "{code:X} at {at}");
+            tried += 1;
+        }
+    }
+    assert!(tried > 100, "{tried}");
+}
+
+#[test]
+fn a_format_of_boxes_that_is_not_named_is_not_judged() {
+    let cut = &video()[ftyp(b"isom").len()..9000];
+    for brand in [b"crx ", b"avif"] {
+        let bytes = [&ftyp(brand)[..], cut].concat();
+        assert_eq!(judged(&bytes, "cr3"), Judgement::Sound);
+    }
+}
+
+/// Small files that ask for much work: numbers of no width, and one list named over and over.
+#[test]
+fn a_small_file_cannot_ask_for_much_work() {
+    let since = std::time::Instant::now();
+    let items = 2000_u16;
+    let mut places = [&[1, 0, 0, 0, 0, 0][..], &items.to_be_bytes()].concat();
+    for item in 0..items {
+        for number in [item, 0, 0, u16::MAX] {
+            places.extend(number.to_be_bytes());
+        }
+    }
+    let index = [vec![0; 4], boxed(b"pitm", &[0; 6]), boxed(b"iloc", &places)].concat();
+    let bytes = [ftyp(b"heic"), boxed(b"meta", &index)].concat();
+    assert_eq!(judged(&bytes, "heic"), Judgement::Sound);
+    let below: Vec<Field> = vec![(0x014A, 4, 1 << 20, 8); 400];
+    let _ = judged(&tiff(&[&below], &vec![1; 4 << 20]), "dng");
+    assert!(since.elapsed().as_secs() < 20, "{:?}", since.elapsed());
 }

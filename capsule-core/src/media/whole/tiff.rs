@@ -23,11 +23,15 @@ const MAX_DIRECTORIES: usize = 64;
 const ROUNDED: u64 = 4096;
 /// How many strips or tiles of a picture are looked at. A file with more is not judged.
 const MAX_PARTS: u32 = 1 << 20;
+/// How many numbers are read of one file.
+const MAX_NUMBERS: u32 = 4 * MAX_PARTS;
 
 struct Tiff<'a, R> {
     file: &'a mut R,
     len: u64,
     little: bool,
+    /// How many more numbers are read. The lists of a small file could be one and the same.
+    numbers_left: u32,
 }
 
 /// An entry of a directory.
@@ -87,13 +91,14 @@ impl<R: Read + Seek> Tiff<'_, R> {
             4 | 13 => 4,
             _ => return Ok(None),
         };
-        if entry.count > MAX_PARTS {
+        if entry.count > MAX_PARTS.min(self.numbers_left) {
             return Ok(None);
         }
         let size = entry.count as usize * width;
         if entry.at.saturating_add(size as u64) > self.len {
             return Ok(None);
         }
+        self.numbers_left -= entry.count;
         let mut raw = vec![0; size];
         self.file.seek(SeekFrom::Start(entry.at))?;
         self.file.read_exact(&mut raw)?;
@@ -118,8 +123,8 @@ impl<R: Read + Seek> Tiff<'_, R> {
         let mut table = vec![0; count as usize * 12];
         self.file.read_exact(&mut table)?;
         let mut found = Directory::default();
-        let mut offsets = None;
-        let mut sizes = None;
+        // The first of each. A second one is a mistake.
+        let mut tags: [Option<Entry>; 4] = [None; 4];
         for (raw, place) in table.as_chunks::<12>().0.iter().zip((at + 2..).step_by(12)) {
             let mut entry = Entry {
                 tag: self.short([raw[0], raw[1]]),
@@ -131,16 +136,25 @@ impl<R: Read + Seek> Tiff<'_, R> {
             if u64::from(entry.count) * width > 4 {
                 entry.at = u64::from(self.long([raw[8], raw[9], raw[10], raw[11]]));
             }
-            match entry.tag {
-                DNG_VERSION => found.is_dng = true,
-                NEW_SUBFILE_TYPE => {
-                    found.is_main = self.numbers(entry)?.is_some_and(|kind| kind == [0]);
+            let of = match entry.tag {
+                DNG_VERSION => {
+                    found.is_dng = true;
+                    continue;
                 }
-                STRIP_OFFSETS | TILE_OFFSETS => offsets = Some(entry),
-                STRIP_BYTE_COUNTS | TILE_BYTE_COUNTS => sizes = Some(entry),
-                SUB_IFDS => found.children = self.numbers(entry)?.unwrap_or_default(),
-                _ => {}
-            }
+                NEW_SUBFILE_TYPE => 0,
+                SUB_IFDS => 1,
+                STRIP_OFFSETS | TILE_OFFSETS => 2,
+                STRIP_BYTE_COUNTS | TILE_BYTE_COUNTS => 3,
+                _ => continue,
+            };
+            tags[of].get_or_insert(entry);
+        }
+        let [kind, children, offsets, sizes] = tags;
+        if let Some(kind) = kind.filter(|kind| kind.count == 1) {
+            found.is_main = self.numbers(kind)?.is_some_and(|kind| kind == [0]);
+        }
+        if let Some(children) = children.filter(|list| list.count as usize <= MAX_DIRECTORIES) {
+            found.children = self.numbers(children)?.unwrap_or_default();
         }
         if let (Some(offsets), Some(sizes)) = (offsets, sizes) {
             found.past = self.past(offsets, sizes)?;
@@ -177,6 +191,7 @@ pub(super) fn judge(
         file,
         len,
         little: true,
+        numbers_left: MAX_NUMBERS,
     };
     let Some(header) = tiff.bytes::<8>(0)? else {
         let missing = None;

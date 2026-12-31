@@ -92,6 +92,9 @@ pub enum Note {
     /// The marker that ends a JPEG is missing. Whether its picture is whole takes a decoder
     /// ([`Judgement::settle`]).
     NoEndMarker,
+    /// A marker in a JPEG cannot stand where it is, so that its end was not found. Some viewers show
+    /// most of such a picture.
+    OddMarker,
     /// It starts like no photo or video that is known, and its name is that of one.
     UnknownStart,
 }
@@ -105,6 +108,9 @@ impl fmt::Display for Note {
             }
             Self::NoEndMarker => {
                 f.write_str("its end marker is missing, and nothing says that data is")
+            }
+            Self::OddMarker => {
+                f.write_str("a marker in it is out of place, and nothing says that data is missing")
             }
             Self::UnknownStart => f.write_str("it does not start like a photo or video"),
         }

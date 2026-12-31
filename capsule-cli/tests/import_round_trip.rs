@@ -2679,7 +2679,7 @@ fn a_dry_run_lists_the_damaged_files_and_their_whole_copies() {
 
     let told = capsule(&fx.home, &args, true);
     let alone = told
-        .find("Damaged, and no whole copy was found:")
+        .find("Damaged, and no whole copy was found, neither here nor by this name in the library:")
         .expect("the first list");
     let copied = told
         .find("Damaged, and there is a whole copy:")

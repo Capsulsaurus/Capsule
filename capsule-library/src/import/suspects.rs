@@ -151,9 +151,11 @@ impl Looks {
             }
             let copy_of = match (judgement, twice) {
                 (Judgement::Damaged(Damage::WrittenTwice { .. }), Some(half)) => {
-                    match db.find_by_hash(&half.to_hex())? {
-                        Some(row) => Some(CopyOf::Asset(row.uuid)),
-                        None => self.whole.get(half).cloned().map(CopyOf::File),
+                    match self.whole.get(half) {
+                        Some(path) => Some(CopyOf::File(path.clone())),
+                        None => {
+                            (db.find_by_hash(&half.to_hex())?).map(|row| CopyOf::Asset(row.uuid))
+                        }
                     }
                 }
                 (Judgement::Damaged(_), _) => self.longer(path, *head).map(CopyOf::File),
@@ -175,13 +177,24 @@ impl Looks {
 
 impl ImportActionPlan {
     /// Look in the library for what the damaged files are copies of, where the sources had nothing:
-    /// among the photos with the name of the file. One of another name is not found.
+    /// among the photos with the name of the file. One of another name is not found. A photo that was
+    /// found by its hash is named only if its original is here.
     ///
     /// # Errors
     ///
     /// The index could not be read.
     pub fn look_for_whole_copies(&mut self, workspace: &Workspace) -> Result<(), rusqlite::Error> {
         for (path, suspect) in &mut self.suspects {
+            // The index knows a photo whose original is lost or elsewhere too.
+            if let (Judgement::Damaged(Damage::WrittenTwice { half }), Some(CopyOf::Asset(id))) =
+                (&suspect.judgement, &suspect.copy_of)
+            {
+                let original = id.parse().ok().and_then(|id| workspace.original_path(&id));
+                let len = original
+                    .and_then(|path| path.metadata().ok())
+                    .map(|m| m.len());
+                suspect.copy_of.take_if(|_| len != Some(*half));
+            }
             let damaged = matches!(suspect.judgement, Judgement::Damaged(_));
             if !damaged || suspect.copy_of.is_some() {
                 continue;
