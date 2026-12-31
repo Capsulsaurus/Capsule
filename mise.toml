@@ -372,6 +372,11 @@ run = "cargo llvm-cov nextest --locked --workspace --fail-under-lines 0"
 [tasks.build-rust]
 run = "cargo build --locked --workspace"
 
+# `--bin`: the crate's other binaries are generators that only this repository runs.
+[tasks.install-cli]
+description = "Install a release build of the CLI, `capsule`, for the current user"
+run = "cargo install --locked --path capsule-cli --bin capsule"
+
 # The wasm32 sealing build, type-checked. `build-rust` compiles the host triple only, so nothing
 # in any gate ever built `capsule-core --no-default-features` for wasm32 — which is how an ungated
 # `pub mod albumstore` (a filesystem-backed store) silently broke the browser
@@ -574,6 +579,15 @@ run = "cargo build --locked -p capsule-sdk --features http3"
 [tasks.build-desktop]
 description = "Build the Linux app"
 run = "cargo build --locked -p capsule-desktop --features gtk"
+
+# In ~/.local, not cargo's own directory: the desktop session has to find the program its entry names.
+[tasks.install-desktop]
+description = "Install a release build of the Linux app for the current user"
+run = [
+  "cargo install --locked --path capsule-desktop --features gtk --root ~/.local",
+  "install -Dm644 -t ~/.local/share/applications capsule-desktop/data/com.justin13888.capsule.desktop",
+  "install -Dm644 -t ~/.local/share/icons/hicolor/scalable/apps capsule-desktop/data/com.justin13888.capsule.svg",
+]
 
 [tasks.lint-check-desktop]
 run = "cargo clippy --locked -p capsule-desktop --features gtk --all-targets -- $CLIPPY_FLAGS"
