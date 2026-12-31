@@ -128,6 +128,8 @@ impl CheckReport {
         self.findings
             .iter()
             .filter(|found| found.damage.is_original() && !found.repaired && found.reason.is_none())
+            // Nothing says how large it was and what was in it, so no search can know it.
+            .filter(|found| !found.hidden)
             .map(|found| found.asset_id)
             .collect()
     }
@@ -399,7 +401,9 @@ pub(crate) fn describe(damage: Damage) -> &'static str {
         Damage::RecordUnreadable => "one of the files with its information cannot be read",
         Damage::Misplaced => "its files are in another folder",
         Damage::FilesTwice => "its files are in several folders",
-        Damage::FilesMissing => "Capsule knows this photo, and none of its files is here",
+        Damage::FilesMissing => {
+            "Capsule knows this photo, and the photo, its information and its history are not in their place"
+        }
     }
 }
 
@@ -631,6 +635,11 @@ fn render_way_back(
              Capsule cannot make it again. Put this one file back from a backup of the library, and \
              keep the one that is there, if any, outside the library's folder:\n    {path}"
         ),
+        Damage::MetadataLost if found.hidden => writeln!(
+            out,
+            "  Capsule cannot make this file again. Put this one file back from a backup of the \
+             library:\n    {path}"
+        ),
         Damage::MetadataLost => writeln!(
             out,
             "  The photo is still there and can be seen. But this file cannot be made again, and \
@@ -657,8 +666,10 @@ fn render_way_back(
         ),
         Damage::FilesMissing => writeln!(
             out,
-            "  They may be there under other names: look at the files that belong to no photo, below. \
-             Otherwise put them back from a backup of the library."
+            "  They may be there under other names: look at the files that belong to no photo, below, \
+             and at what a repair set aside, with `capsule library quarantine`. Otherwise put them back \
+             from a backup of the library. If you have the photo elsewhere, import that one file with \
+             `capsule import --force <FILE>`: without `--force` it is taken for a duplicate."
         ),
         Damage::OriginalCorrupt
         | Damage::OriginalMissing

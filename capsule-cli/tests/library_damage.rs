@@ -582,6 +582,56 @@ fn a_dead_link_is_replaced_from_a_copy_as_the_check_says() {
     fx.assert_sound();
 }
 
+/// A photo in the trash that lost its files fails the check, which says that the photo itself is
+/// missing. What is left of it brings it back, and a folder with a copy makes it whole.
+#[test]
+fn a_photo_in_the_trash_that_is_lost_fails_the_check() {
+    let fx = Fixture::new();
+    let mut ws = Workspace::open(&fx.library(), PASSPHRASE.as_bytes(), FAST_KDF).expect("open");
+    ws.soft_delete(&fx.ids[0], 30).expect("trash");
+    drop(ws);
+    std::fs::remove_file(&fx.places[0]).expect("lose it");
+    std::fs::remove_file(fx.record("sidecar.cbor")).expect("lose it");
+    let (ok, shown) = fx.check(&[]);
+    assert!(!ok, "{shown}");
+    for part in [
+        "the photo itself is missing",
+        "THIS MAY HAVE BEEN THE ONLY COPY",
+        "--repair",
+    ] {
+        assert!(shown.contains(part), "{part}: {shown}");
+    }
+    let source = fx.scratch.path().join("source");
+    let (ok, shown) = fx.check(&["--repair", "--from", source.to_str().expect("UTF-8")]);
+    assert!(ok, "{shown}");
+    assert_eq!(std::fs::read(&fx.places[0]).expect("it is back"), photo(0));
+
+    // With nothing but its history left, nobody can know the photo by its content.
+    for ending in ["jpg", "sidecar.cbor", "metadata.bin"] {
+        std::fs::remove_file(fx.record(ending)).expect("lose it");
+    }
+    let (ok, shown) = fx.check(&["--repair"]);
+    assert!(!ok, "{shown}");
+    assert!(shown.contains("the photo itself is missing"), "{shown}");
+    for wrong in ["The photo is still there", "<FOLDER>"] {
+        assert!(!shown.contains(wrong), "{wrong}: {shown}");
+    }
+}
+
+/// A record that is left of a lost photo does not hide the loss.
+#[test]
+fn a_photo_of_which_only_its_metadata_is_left_fails_the_check() {
+    let fx = Fixture::new();
+    for ending in ["jpg", "sidecar.cbor", "provenance.cbor"] {
+        std::fs::remove_file(fx.record(ending)).expect("lose it");
+    }
+    let (ok, shown) = fx.check(&[]);
+    assert!(!ok, "{shown}");
+    for part in ["Capsule knows this photo", "library quarantine", "--force"] {
+        assert!(shown.contains(part), "{part}: {shown}");
+    }
+}
+
 /// A purge that does not find the thumbnails says so. Once they are there again, a check names them
 /// and only a repair removes them.
 #[test]
