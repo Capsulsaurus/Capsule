@@ -149,6 +149,7 @@ impl Job {
                 if !SystemDecoder::reads(format)
                     || (self.from_guest && format.needs_platform_decoder()) =>
             {
+                SystemDecoder::turn_away(format);
                 return Ok(Made::NoCodec);
             }
             Some(_) => {}

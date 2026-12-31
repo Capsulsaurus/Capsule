@@ -141,14 +141,15 @@ impl Helper {
         self.unanswered.load(Ordering::Relaxed) >= GIVE_UP_AFTER
     }
 
-    /// Whether a HEIC can be read, and note that one could not.
+    /// Whether a HEIC can be read.
     fn reads(&self) -> bool {
         let found = self.found();
-        let reads = (found.hardware || found.ffmpeg.is_ok()) && !self.has_given_up();
-        if !reads {
-            self.turned_away.store(true, Ordering::Relaxed);
-        }
-        reads
+        (found.hardware || found.ffmpeg.is_ok()) && !self.has_given_up()
+    }
+
+    /// Note that a HEIC was left without a picture because nothing reads it.
+    fn turn_away(&self) {
+        self.turned_away.store(true, Ordering::Relaxed);
     }
 
     fn report(&self) -> HeicReport {
@@ -172,6 +173,7 @@ impl Helper {
     fn decode(&self, bytes: &[u8]) -> Result<DecodedImage, MediaError> {
         let format = StillFormat::Heic;
         if !self.reads() {
+            self.turn_away();
             return Err(UNSUPPORTED);
         }
         match self.ask(Question::Read, bytes) {
@@ -231,15 +233,25 @@ impl Helper {
             Err(reason) if hardware => reason,
             answer => return answer,
         };
-        let second = self.ask_once(question, bytes, false);
-        if second.is_ok() {
-            tracing::warn!(
-                reason = first,
-                "decoder: the graphics card is not used any more"
-            );
-            self.without_hardware.store(true, Ordering::Relaxed);
-        }
-        second
+        let second = match self.ask_once(question, bytes, false) {
+            Ok(answer @ (Reply::Pixels { .. } | Reply::Found(_), _)) => {
+                tracing::warn!(
+                    reason = first,
+                    "decoder: the graphics card is not used any more"
+                );
+                self.without_hardware.store(true, Ordering::Relaxed);
+                return Ok(answer);
+            }
+            // The card may be all there is, or the file may be damaged. Neither says that the card
+            // fails at others.
+            Ok((Reply::Refused { reason, .. }, _)) | Err(reason) => reason,
+        };
+        tracing::warn!(
+            first,
+            second,
+            "decoder: no answer, neither with the graphics card nor without it"
+        );
+        Err(first)
     }
 
     fn ask_once(
@@ -487,6 +499,13 @@ pub(super) fn reads() -> bool {
     HELPER.get().is_some_and(Helper::reads)
 }
 
+/// Note that a HEIC was left without a picture, if that is because nothing reads one.
+pub(super) fn turn_away() {
+    if let Some(helper) = HELPER.get().filter(|helper| !helper.reads()) {
+        helper.turn_away();
+    }
+}
+
 pub(super) fn report() -> Option<HeicReport> {
     HELPER.get().map(Helper::report)
 }
@@ -510,9 +529,12 @@ pub(super) fn probe(bytes: &[u8], ext: &str) -> Result<MediaMetadata, MediaError
 }
 
 pub(super) fn decode(bytes: &[u8], ext: &str) -> Result<DecodedImage, MediaError> {
-    // Refused here, a file that is past the budget costs no process.
-    probe(bytes, ext)?;
-    HELPER.get().ok_or(UNSUPPORTED)?.decode(bytes)
+    let helper = HELPER.get().ok_or(UNSUPPORTED)?;
+    if helper.reads() {
+        // Refused here, a file that is past the budget costs no process.
+        probe_heic(bytes, ext)?;
+    }
+    helper.decode(bytes)
 }
 
 #[cfg(test)]

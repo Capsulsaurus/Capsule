@@ -135,6 +135,28 @@ fn a_photo_the_graphics_card_crashes_at_is_read_without_it() {
     assert_eq!(runs.lines().count(), 4, "one crash and three photos");
 }
 
+/// Without the card there is nothing here to read a photo with, which says nothing about the card.
+#[test]
+fn a_crash_of_the_only_decoder_costs_the_one_photo() {
+    let fake = Fake::new(
+        &found(true, Err("no libavcodec")),
+        "if [ \"$LIBVA_DRIVER_NAME\" = none ]; then cat $dir/refused; \
+         elif [ -e $dir/again ]; then cat $dir/ok; else touch $dir/again; kill -SEGV $$; fi",
+    );
+    let refused = Reply::Refused {
+        unsupported: true,
+        reason: "no decoder".to_owned(),
+    };
+    fake.put("refused", &refused, 0);
+    let said = detail(fake.decode());
+    assert!(said.contains("signal: 11"), "{said}");
+    assert_eq!(fake.helper.unanswered.load(Ordering::Relaxed), 1);
+    for _ in 0..3 {
+        assert_eq!(fake.decode(), Ok((80, 120)));
+    }
+    assert!(!fake.helper.turned_away.load(Ordering::Relaxed));
+}
+
 #[test]
 fn what_the_decoders_refuse_is_no_crash() {
     for (unsupported, expected) in [
@@ -202,6 +224,9 @@ fn a_decoder_that_never_answers_is_asked_no_more() {
 fn without_a_decoder_no_photo_is_given_to_one() {
     for look in [found(false, Err("no libavcodec")), pixels(1, 1).0] {
         let fake = Fake::new(&look, "touch $dir/ran; cat $dir/ok");
+        assert!(!fake.helper.reads());
+        // Asking leaves no photo without a picture.
+        assert!(!fake.helper.turned_away.load(Ordering::Relaxed));
         assert_eq!(fake.decode(), Err(UNSUPPORTED));
         assert!(!fake.dir.path().join("ran").exists());
         assert!(fake.helper.turned_away.load(Ordering::Relaxed));

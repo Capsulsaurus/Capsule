@@ -3,6 +3,7 @@
 //! directly). This binary only installs error reporting + tracing and dispatches. Logs go to
 //! stderr: stdout carries only what a command prints, which for `--json` is one document.
 
+use std::io::Write as _;
 use std::process::ExitCode;
 
 use tracing_subscriber::EnvFilter;
@@ -53,7 +54,8 @@ fn main() -> ExitCode {
     drop(runtime);
     // Said once, whatever the command was, and before what a failed one ends with.
     if let Some(notice) = capsule_cli::heic_notice() {
-        eprintln!("{notice}");
+        // Where nobody can read it, it is no reason to fail.
+        drop(writeln!(std::io::stderr(), "{notice}"));
     }
     ending.report()
 }

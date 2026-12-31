@@ -430,7 +430,7 @@ fn progress_line(path: &Path, outcome: &ImportOutcome) -> ColoredString {
                     Some("original kept; its thumbnail or preview could not be written")
                 }
                 DerivativeStatus::DeferredNoCodec => {
-                    Some("previews deferred: no codec in this build")
+                    Some("no previews: nothing here reads this format")
                 }
                 DerivativeStatus::DecodeFailed => {
                     Some("original kept; its previews did not decode")

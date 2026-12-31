@@ -106,7 +106,7 @@ fn a_person_reads_every_file_that_stays_out_and_the_totals() {
          1 is a byte-for-byte copy of a file in the library or earlier in this import, and would \
          stay where it is\n  \
          1 is left out by --exclude\n  \
-         1 would have no previews until a build has its codec\n\
+         1 would have no previews, because nothing here reads its format\n\
          Needs attention:\n  \
          1 cannot be read\n  \
          1 is empty (0 bytes, or only zero bytes), probably a failed copy, and stays where it is; \

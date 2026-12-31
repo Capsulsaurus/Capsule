@@ -122,6 +122,25 @@ fn without_a_decoder_the_originals_are_imported() {
     assert!(imported.status.success());
 }
 
+/// Only a command that left a photo without a picture says so, and only where nothing reads one.
+#[test]
+fn what_is_missing_is_said_after_an_import_and_not_after_a_look() {
+    let home = home_with_library();
+    let found = document(&capsule(home.path(), "", &["decoders", "--json"]));
+    let has_none = found["heic"]["readable"] == false;
+    let photos = home.path().join("photos");
+    let photos = photos.to_str().unwrap();
+    let says_so = |args: &[&str]| {
+        let done = with_library(home.path(), "", args);
+        document(&done);
+        String::from_utf8_lossy(&done.stderr).contains("HEIC photos got no pictures")
+    };
+    assert!(!says_so(&["import", photos, "--dry-run"]));
+    assert_eq!(says_so(&["import", photos]), has_none);
+    assert!(!says_so(&["library", "check"]));
+    assert_eq!(says_so(&["library", "previews"]), has_none);
+}
+
 #[test]
 #[ignore = "needs an FFmpeg 7, 8 or 9 with HEVC on this machine"]
 fn a_phones_photo_gets_its_pictures() {

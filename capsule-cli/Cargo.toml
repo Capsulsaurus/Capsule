@@ -170,8 +170,6 @@ capsule-e2e = { path = "../capsule-e2e" }
 # address `auth two-factor enable` prints and answers with the code an app would show.
 totp-rs = { workspace = true }
 
-# The tags of a file manager, for `tests/import_round_trip.rs`. Already in the graph through
-# capsule-library.
 # HEIC photos through a decoder of the user's own system, the graphics card's or FFmpeg's, which is
 # opened at run time in a process of its own and never linked (`capsule_library::decoder`, issue
 # #2113). For this program and the Linux app alone, which has it through this crate: no phone, server,
@@ -179,6 +177,8 @@ totp-rs = { workspace = true }
 [target.'cfg(target_os = "linux")'.dependencies]
 capsule-library = { path = "../capsule-library", features = ["media-heic-decode"] }
 
+# The tags of a file manager, for `tests/import_round_trip.rs`. Already in the graph through
+# capsule-library.
 [target.'cfg(target_os = "linux")'.dev-dependencies]
 rustix = { version = "1", features = ["fs"] }
 

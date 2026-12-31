@@ -53,6 +53,17 @@ impl SystemDecoder {
         }
         format.is_decodable()
     }
+
+    /// Note that a still of `format` was left without a picture, for [`heic_turned_away`]. A decode
+    /// that is refused notes it by itself; this is for one that was not asked for.
+    pub(crate) fn turn_away(format: StillFormat) {
+        #[cfg(feature = "media-heic-decode")]
+        if format == StillFormat::Heic {
+            helper::turn_away();
+        }
+        #[cfg(not(feature = "media-heic-decode"))]
+        let _ = format;
+    }
 }
 
 /// What reads a HEIC on this computer.
