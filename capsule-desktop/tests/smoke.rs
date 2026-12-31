@@ -732,19 +732,24 @@ fn one_photo_is_shown_stepped_from_and_zoomed_by_key_and_button() {
             .is_some_and(|p| p.intrinsic_width() == 2000)
     });
     let picture = picture.unwrap();
-    assert_eq!(picture.size_request(), (2000, 1000));
+    let is_large = |width: i32| (picture.width(), picture.height()) == (width, width / 2);
+    app.wait_until("its own pixels", || is_large(2000));
+    let icon = app.icon("app.viewer.zoom_actual");
+    app.wait_until("the button that says so", || !icon.is_sensitive());
     app.key(Key::plus);
-    assert_eq!(picture.size_request(), (4000, 2000));
+    app.wait_until("a step closer", || is_large(3000));
     app.press_icon("app.viewer.zoom_out");
-    assert_eq!(picture.size_request(), (2000, 1000));
-    // The zoom stays for the next photo.
+    app.wait_until("a step back", || is_large(2000));
+    app.key_with(Key::_0, ModifierType::CONTROL_MASK);
+    app.wait_until("the whole photo", || picture.width() <= 1100);
+    // The next photo is shown whole, whatever this one was.
+    app.key(Key::plus);
+    app.wait_until("a step closer", || picture.width() > 1100);
     app.key(Key::Right);
     app.wait_for(&app.strings.position(1, 3));
-    app.wait_until("the next one's pixels", || {
-        picture.size_request() == (2000, 1000)
+    app.wait_until("the whole of the next one", || {
+        picture.width() <= 1100 && !app.icon("app.viewer.zoom_out").is_sensitive()
     });
-    app.key_with(Key::_0, ModifierType::CONTROL_MASK);
-    app.wait_until("the whole photo", || picture.size_request() == (-1, -1));
 
     // A video says why it is not shown, and the way on and back is open.
     app.press_icon("app.viewer.next_photo");
@@ -759,20 +764,10 @@ fn one_photo_is_shown_stepped_from_and_zoomed_by_key_and_button() {
         let told = app.texts().iter().filter(|text| **text == reason).count();
         told == 1 && !app.icon("app.viewer.zoom_in").is_sensitive()
     });
-    // The zoom that was chosen is there again at the next photo that has one.
-    app.key(Key::Left);
-    app.wait_until("the photo's own pixels", || {
-        picture.size_request() == (2000, 1000)
-    });
-    // The whole photo can be asked for at the video too, though nothing changes there.
-    app.key(Key::Right);
-    app.wait_for(&app.strings.position(2, 3));
-    app.wait_for(&reason);
-    app.key_with(Key::_0, ModifierType::CONTROL_MASK);
     app.key(Key::Left);
     app.wait_for(&app.strings.position(1, 3));
-    app.wait_until("the whole photo again", || {
-        picture.size_request() == (-1, -1)
+    app.wait_until("the whole photo", || {
+        app.icon("app.viewer.zoom_in").is_sensitive() && picture.width() <= 1100
     });
 
     // Back in the grid, the photo that was left is the selected one.
@@ -816,33 +811,33 @@ fn a_photo_without_its_original_and_a_small_one_are_drawn_at_the_size_they_have(
     };
     app.wait_until("the page's picture", || of_the_page().is_some());
     let picture = of_the_page().unwrap();
-    let is_let_be =
-        |fit: gtk4::ContentFit| picture.content_fit() == fit && picture.size_request() == (-1, -1);
+    let is_wide = |from: i32, to: i32| (from..=to).contains(&picture.width());
     // Once it is asked for the original's pixels, the picture for the window was read as well.
     app.key_with(Key::_1, ModifierType::CONTROL_MASK);
     let reason = app.strings.unreadable(&Unreadable::NotHere);
     app.wait_for(&reason);
     app.wait_for_picture(256, 128);
-    assert!(is_let_be(gtk4::ContentFit::Contain));
+    app.wait_until("the thumbnail that fills the window", || is_wide(600, 1100));
     assert!(app.icon("app.viewer.zoom_in").is_sensitive());
     assert!(!app.icon("app.viewer.zoom_out").is_sensitive());
 
-    // The next one has its pixels, and they are shown as was chosen.
+    // Its thumbnail can be looked at closer all the same.
+    app.key(Key::plus);
+    app.wait_until("a step closer", || is_wide(1101, 2000));
+
+    // The next one is no larger than it is, which is its own pixels.
     app.key(Key::Right);
-    app.wait_until("the small photo's pixels", || {
-        picture.size_request() == (300, 150)
+    app.wait_until("the small photo", || {
+        app.pictures().contains(&(300, 150)) && is_wide(300, 300)
     });
     assert!(!app.texts().contains(&reason));
-    // Whole, it is no larger than it is.
-    app.key_with(Key::_0, ModifierType::CONTROL_MASK);
-    app.wait_until("the small photo", || {
-        app.pictures().contains(&(300, 150)) && is_let_be(gtk4::ContentFit::ScaleDown)
+    app.wait_until("nothing to go back from", || {
+        !app.icon("app.viewer.zoom_out").is_sensitive()
+            && !app.icon("app.viewer.zoom_actual").is_sensitive()
     });
     app.key(Key::Left);
     app.wait_for_picture(256, 128);
-    app.wait_until("the thumbnail that fills the window", || {
-        is_let_be(gtk4::ContentFit::Contain)
-    });
+    app.wait_until("the thumbnail that fills the window", || is_wide(600, 1100));
 }
 
 #[gtk4::test]
@@ -923,7 +918,7 @@ fn photos_are_culled_by_key_in_the_grid_and_one_at_a_time() {
     // One at a time, by key and by button. A verdict goes on, and the last photo stays.
     app.grid().emit_by_name::<()>("activate", &[&1u32]);
     app.wait_until("the page", || {
-        app.shown::<gtk4::GridView>().is_empty() && !app.shown::<gtk4::ScrolledWindow>().is_empty()
+        app.shown::<gtk4::GridView>().is_empty() && app.has_keys_in_photo()
     });
     app.wait_for(&app.strings.position(1, 3));
     app.key(Key::X);
@@ -1173,6 +1168,12 @@ impl App {
         above.any(|widget| widget.is::<T>())
     }
 
+    /// Whether the keys go to what a screen reader calls the photo.
+    fn has_keys_in_photo(&self) -> bool {
+        let focus = gtk4::prelude::GtkWindowExt::focus(&self.window);
+        focus.is_some_and(|focus| focus.accessible_role() == gtk4::AccessibleRole::Img)
+    }
+
     fn open_photo(&self, at: u32) {
         self.grid().emit_by_name::<()>("activate", &[&at]);
         self.wait_until("the page", || self.shown::<gtk4::GridView>().is_empty());
@@ -1197,9 +1198,7 @@ fn a_photo_a_video_and_a_damaged_file_have_the_keys_and_lead_back() {
     assert!(!app.escape(), "this is the first level");
     for at in 0..3 {
         app.open_photo(at);
-        app.wait_until("the keys on the page", || {
-            app.has_keys_in::<gtk4::ScrolledWindow>() && !app.has_keys_in::<gtk4::GridView>()
-        });
+        app.wait_until("the keys on the page", || app.has_keys_in_photo());
         app.wait_for(&app.strings.position(at as usize, 3));
         if at.is_multiple_of(2) {
             assert!(app.escape());
@@ -1216,7 +1215,7 @@ fn a_photo_a_video_and_a_damaged_file_have_the_keys_and_lead_back() {
     for at in [1, 2] {
         app.key(Key::Right);
         app.wait_for(&app.strings.position(at, 3));
-        app.wait_until("the reason", || app.has_keys_in::<gtk4::ScrolledWindow>());
+        app.wait_until("the reason", || app.has_keys_in_photo());
     }
     assert!(app.escape());
 }

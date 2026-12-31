@@ -104,6 +104,8 @@ pub(super) struct PreparedStill {
     pub(super) deferred_formats: usize,
     /// Whether derivatives were generated, and if not, why.
     pub(super) status: DerivativeStatus,
+    /// What the decoder said of a still it did not read.
+    pub(super) not_decoded: Option<String>,
     /// Whether the preview was left for later ([`Previews::Later`]).
     pub(super) preview_to_make: bool,
 }
@@ -123,6 +125,7 @@ impl PreparedStill {
             derivatives: Vec::new(),
             deferred_formats: 0,
             status,
+            not_decoded: None,
             preview_to_make: false,
         }
     }
@@ -137,6 +140,8 @@ pub(super) struct DecodedStill {
     exif_dimensions: Option<Dimensions>,
     /// The frame, or the reason the asset gets no derivatives.
     pub(super) decoded: std::result::Result<DecodedImage, DerivativeStatus>,
+    /// What the decoder said, where that is [`DerivativeStatus::DecodeFailed`].
+    pub(super) not_decoded: Option<String>,
 }
 
 impl DecodedStill {
@@ -147,6 +152,7 @@ impl DecodedStill {
             sniffed: Some(format),
             exif_dimensions: None,
             decoded: Err(DerivativeStatus::DeferredNoCodec),
+            not_decoded: None,
         }
     }
 
@@ -179,6 +185,7 @@ impl DecodedStill {
             sniffed: self.sniffed,
             exif_dimensions: self.exif_dimensions.clone(),
             pixels,
+            not_decoded: self.not_decoded.clone(),
         }
     }
 }
@@ -196,6 +203,7 @@ pub(super) struct DerivedStill {
     sniffed: Option<StillFormat>,
     exif_dimensions: Option<Dimensions>,
     pixels: std::result::Result<DerivedPixels, DerivativeStatus>,
+    not_decoded: Option<String>,
 }
 
 /// What a decoded frame gave.
@@ -313,15 +321,22 @@ pub(super) fn decode_still(source: &StillSource<'_>) -> DecodedStill {
             sniffed,
             exif_dimensions,
             decoded: Err(DerivativeStatus::DecodeFailed),
+            not_decoded: Some("the file is too large to decode".to_owned()),
         };
     }
 
-    let decoded = decode_with_this_build(plaintext, ext).map_err(|e| classify(&e, src, sniffed));
+    let mut not_decoded = None;
+    let decoded = decode_with_this_build(plaintext, ext).map_err(|error| {
+        let status = classify(&error, src, sniffed);
+        not_decoded = (status == DerivativeStatus::DecodeFailed).then(|| error.to_string());
+        status
+    });
     DecodedStill {
         src: src.to_path_buf(),
         sniffed,
         exif_dimensions,
         decoded,
+        not_decoded,
     }
 }
 
@@ -660,6 +675,7 @@ impl Workspace {
             sniffed,
             exif_dimensions,
             pixels,
+            not_decoded,
         } = still;
         let DerivedPixels {
             format,
@@ -671,7 +687,12 @@ impl Workspace {
             preview_to_make,
         } = match pixels {
             Ok(pixels) => pixels,
-            Err(status) => return Ok(PreparedStill::undecoded(sniffed, exif_dimensions, status)),
+            Err(status) => {
+                return Ok(PreparedStill {
+                    not_decoded,
+                    ..PreparedStill::undecoded(sniffed, exif_dimensions, status)
+                });
+            }
         };
 
         let dimensions = Some(Dimensions {
@@ -755,6 +776,7 @@ impl Workspace {
             derivatives,
             deferred_formats,
             status,
+            not_decoded,
             preview_to_make: preview_to_make && status == DerivativeStatus::Decoded,
         })
     }

@@ -28,7 +28,7 @@ use capsule_core::crypto::verify_asset::{
 use capsule_core::derivative_format::PREVIEW_LONG_EDGE;
 use capsule_core::media::video::{self, VideoFacts, read_video};
 use capsule_core::media::{
-    Decoder as _, MAX_DECODE_PIXELS, StillFormat, capped_dimensions, guarded, jpeg_picture_end,
+    Decoder as _, StillFormat, capped_dimensions, guarded, jpeg_picture_end,
 };
 use capsule_core::metadata::crdt::{Lww, LwwLatest, OrSet, Stamp};
 use capsule_core::sidecar::sidecar_v1::{
@@ -285,11 +285,11 @@ pub(super) fn sync_dir_entries(dir: &Path) -> Result<()> {
 /// first 12 bytes, so this is headroom, not a format's requirement.
 const SNIFF_LEN: u64 = 64;
 
-/// The largest still an import holds in memory for the decoder: an uncompressed frame at the
-/// pixel budget, four 16-bit channels per pixel. No still the decoder would accept is larger
-/// (its pixels would exceed [`MAX_DECODE_PIXELS`]), so a file over this that names itself a
-/// still by its header is streamed like any other original and gets no derivatives.
-pub(super) const MAX_HELD_STILL_BYTES: u64 = MAX_DECODE_PIXELS * 8;
+/// The largest still an import holds in memory for the decoder: an uncompressed frame of 128
+/// megapixels, four 16-bit channels per pixel. A phone's photo of 200 megapixels is far smaller.
+/// A file over this that names itself a still by its header is streamed like any other original and
+/// gets no derivatives.
+pub(super) const MAX_HELD_STILL_BYTES: u64 = 128_000_000 * 8;
 
 /// How much of a JPEG is held after the end of its picture: more than what belongs to a picture and
 /// lies behind it, such as a gain map or a larger preview, and less than a video.
@@ -777,8 +777,9 @@ fn album_not_made(album_id: &Uuid, error: &LifecycleError) -> LifecycleError {
 }
 
 /// What decoding a pixel and encoding its tiers may allocate, at most: the decoder's 16-bit RGB, the
-/// 8-bit RGBA made of it, and what a RAW is developed through. An estimate to share memory by, not a
-/// bound on a hostile file, which [`MAX_DECODE_PIXELS`] is.
+/// 8-bit RGBA made of it, and what a RAW is developed through. A JPEG takes less. An estimate to share
+/// memory by, not a bound on a hostile file, which `MAX_DECODE_PIXELS` is. A photo of 256 megapixels
+/// takes nearly the whole allowance.
 const DECODE_BYTES_PER_PIXEL: u64 = 16;
 
 /// What is left of that once a frame is decoded: its RGBA. Beside it the placeholder takes about a
@@ -2140,6 +2141,7 @@ impl Workspace {
             derivatives,
             deferred_formats,
             status: derivative_status,
+            not_decoded,
             preview_to_make,
         } = self.sign_still(
             still.derived(opts.previews),
@@ -2368,6 +2370,7 @@ impl Workspace {
             deferred_formats: deferred_formats as u32,
             preview_to_make: preview_to_make || unwritten.as_ref().is_some_and(|it| it.preview),
             pictures_not_written: unwritten.map(|it| it.reason),
+            not_decoded,
             left_out,
             flushed,
             capture_source,

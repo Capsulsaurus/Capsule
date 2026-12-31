@@ -2044,11 +2044,11 @@
     <string name="app_viewer_info_coordinates">Coordinate</string>
     <string name="app_viewer_info_date">Data</string>
     <string name="app_viewer_info_date_from">Origine della data</string>
-    <string name="app_viewer_info_date_from_container">Il file video</string>
-    <string name="app_viewer_info_date_from_embedded">La foto o il video stesso</string>
-    <string name="app_viewer_info_date_from_exporter">Il servizio da cui è stato esportato</string>
-    <string name="app_viewer_info_date_from_filesystem">La data del file. Non si sa quando è stata scattata.</string>
-    <string name="app_viewer_info_date_from_import_clock">Il momento dell\'importazione. Non si sa quando è stata scattata.</string>
+    <string name="app_viewer_info_date_from_container">Metadati del file video</string>
+    <string name="app_viewer_info_date_from_embedded">Metadati</string>
+    <string name="app_viewer_info_date_from_exporter">Dati di esportazione</string>
+    <string name="app_viewer_info_date_from_filesystem">Data del file. Non si sa quando è stata scattata.</string>
+    <string name="app_viewer_info_date_from_import_clock">Sconosciuta. La data mostrata è quella dell\'importazione.</string>
     <string name="app_viewer_info_dimensions">Dimensioni</string>
     <string name="app_viewer_info_duration">Durata</string>
     <string name="app_viewer_info_exposure_bias">Compensazione dell\'esposizione</string>

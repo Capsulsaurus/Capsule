@@ -49,7 +49,7 @@ use super::derivative::{
     generate_still_derivatives, generate_with, rgb8, still_generator, still_standing,
     still_variants,
 };
-use super::detect::{MAX_DECODE_PIXELS, StillFormat};
+use super::detect::{MAX_DECODE_PIXELS, MAX_RAW_PIXELS, StillFormat};
 use super::error::{FormatOp, MediaError};
 use super::resize::{capped_dimensions, downscale_rgba8};
 use super::tiff_bounds::{
@@ -1155,6 +1155,78 @@ fn every_exif_orientation_lands_upright() {
                 && close(got.3, expected.3),
             "orientation {orientation}: quadrants {got:?} are not {expected:?}"
         );
+    }
+}
+
+/// A JPEG is not decoded through the 16-bit frame every other format is. Its pixels are the same, to
+/// the bit and in each orientation.
+#[test]
+fn a_jpeg_decodes_to_what_the_deep_frame_narrows_to() {
+    let assert_same = |bytes: &[u8], what: &str| {
+        let decoded = RawshiftDecoder.decode(bytes, "jpg").expect(what);
+        let deep = decode_frame(bytes, "jpg").expect(what);
+        assert_eq!(
+            (decoded.width(), decoded.height()),
+            (deep.width, deep.height),
+            "{what}"
+        );
+        let narrow = deep.rgb.as_chunks::<3>().0.iter();
+        let narrow = narrow.flat_map(|px| {
+            let [r, g, b] = px.map(|sample| (sample >> 8) as u8);
+            [r, g, b, u8::MAX]
+        });
+        assert!(decoded.image.rgba.iter().copied().eq(narrow), "{what}");
+    };
+    for orientation in 1..=8 {
+        let bytes = jpeg_bytes(&gradient(37, 22), Some(&oriented(orientation)));
+        assert_same(&bytes, &format!("orientation {orientation}"));
+    }
+    assert_same(&cmyk_jpeg(), "CMYK");
+}
+
+/// A CMYK JPEG of 8 by 8 pixels, all of them the middle of each ink.
+fn cmyk_jpeg() -> Vec<u8> {
+    let mut jpeg = vec![0xFF, 0xD8, 0xFF, 0xDB, 0, 67, 0];
+    jpeg.extend([1; 64]);
+    jpeg.extend([0xFF, 0xC0, 0, 20, 8, 0, 8, 0, 8, 4]);
+    for id in 1..=4 {
+        jpeg.extend([id, 0x11, 0]);
+    }
+    // A table for the first coefficient and one for the others, each with the one code `0`, which
+    // says "no difference" in the first and "no more" in the second.
+    for class in [0x00, 0x10] {
+        jpeg.extend([0xFF, 0xC4, 0, 20, class, 1]);
+        jpeg.extend([0; 16]);
+    }
+    jpeg.extend([0xFF, 0xDA, 0, 14, 4, 1, 0, 2, 0, 3, 0, 4, 0, 0, 63, 0]);
+    jpeg.extend([0x00, 0xFF, 0xD9]);
+    jpeg
+}
+
+/// A JPEG whose header states `width` by `height` pixels and that holds a few.
+fn jpeg_stating(width: u16, height: u16) -> Vec<u8> {
+    let mut jpeg = jpeg_bytes(&gradient(16, 16), None);
+    let frame = jpeg.windows(2).position(|it| it == [0xFF, 0xC0]);
+    let size = frame.expect("a baseline frame") + 5;
+    jpeg[size..size + 2].copy_from_slice(&height.to_be_bytes());
+    jpeg[size + 2..size + 4].copy_from_slice(&width.to_be_bytes());
+    jpeg
+}
+
+/// A phone's 200 megapixels are within the budget where memory allows it, and a header that states
+/// more than the budget is refused with words for the user.
+#[test]
+fn a_photo_of_200_megapixels_is_within_the_budget_of_a_64_bit_desktop() {
+    let phone = RawshiftDecoder.probe(&jpeg_stating(16_320, 12_240), "jpg");
+    if cfg!(target_pointer_width = "64") {
+        assert_eq!(phone.map(|it| it.stored_dimensions), Ok((16_320, 12_240)));
+        let over = RawshiftDecoder.decode(&jpeg_stating(20_000, 12_801), "jpg");
+        assert_eq!(
+            over.expect_err("it is over").to_string(),
+            "the picture has 257 megapixels, and Capsule reads at most 256 here"
+        );
+    } else {
+        assert!(matches!(phone, Err(MediaError::PixelBudgetExceeded { .. })));
     }
 }
 
@@ -2442,7 +2514,7 @@ fn a_linear_raw_dng_decodes_from_its_jpeg_xl_tile() {
 fn an_oversized_raw_frame_is_refused_before_decoding() {
     let over = MediaError::PixelBudgetExceeded {
         pixels: 400_000_000,
-        limit: MAX_DECODE_PIXELS,
+        limit: MAX_RAW_PIXELS,
     };
 
     // The sensor: a 20000x20000 claim over a 32-byte strip.
@@ -2495,7 +2567,7 @@ fn an_oversized_raw_frame_is_refused_before_decoding() {
 fn a_long8_raw_frame_is_refused_before_decoding() {
     let over = MediaError::PixelBudgetExceeded {
         pixels: 400_000_000,
-        limit: MAX_DECODE_PIXELS,
+        limit: MAX_RAW_PIXELS,
     };
 
     let image = dng_cfa(4, 4, &[0; 16], |e| {
@@ -2614,7 +2686,7 @@ fn a_dng_is_held_to_the_budget_across_every_image_it_decodes() {
     let many = dng_with_shared_strip_images(11, (4000, 3000));
     let over = MediaError::PixelBudgetExceeded {
         pixels: 16 + 11 * 12_000_000,
-        limit: MAX_DECODE_PIXELS,
+        limit: MAX_RAW_PIXELS,
     };
     assert_eq!(
         check_ifd_bounds(&many).map(|w| (w.ifds, w.max_image, w.decode_pixels)),
@@ -2861,7 +2933,7 @@ fn a_raw_file_cannot_list_more_work_than_its_sensor_holds() {
         RawshiftDecoder.probe(&huge_tile, "dng").map(|_| ()),
         Err(MediaError::PixelBudgetExceeded {
             pixels: 400_000_000,
-            limit: MAX_DECODE_PIXELS,
+            limit: MAX_RAW_PIXELS,
         })
     );
 
@@ -3103,7 +3175,7 @@ fn a_canon_raw_is_held_to_the_budget_and_its_file() {
     ] {
         let refused = MediaError::PixelBudgetExceeded {
             pixels,
-            limit: MAX_DECODE_PIXELS,
+            limit: MAX_RAW_PIXELS,
         };
         assert_eq!(RawshiftDecoder.probe(&bytes, ext), Err(refused.clone()));
         assert_eq!(RawshiftDecoder.decode(&bytes, ext), Err(refused));

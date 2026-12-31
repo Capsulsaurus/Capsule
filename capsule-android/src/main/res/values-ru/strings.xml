@@ -2044,11 +2044,11 @@
     <string name="app_viewer_info_coordinates">Координаты</string>
     <string name="app_viewer_info_date">Дата</string>
     <string name="app_viewer_info_date_from">Источник даты</string>
-    <string name="app_viewer_info_date_from_container">Видеофайл</string>
-    <string name="app_viewer_info_date_from_embedded">Сама фотография или само видео</string>
-    <string name="app_viewer_info_date_from_exporter">Сервис, из которого экспортировано</string>
-    <string name="app_viewer_info_date_from_filesystem">Дата файла. Время съёмки неизвестно.</string>
-    <string name="app_viewer_info_date_from_import_clock">Время импорта. Время съёмки неизвестно.</string>
+    <string name="app_viewer_info_date_from_container">Метаданные видеофайла</string>
+    <string name="app_viewer_info_date_from_embedded">Метаданные</string>
+    <string name="app_viewer_info_date_from_exporter">Данные экспорта</string>
+    <string name="app_viewer_info_date_from_filesystem">Дата файла. Когда сделан снимок, неизвестно.</string>
+    <string name="app_viewer_info_date_from_import_clock">Неизвестно. Показана дата импорта.</string>
     <string name="app_viewer_info_dimensions">Размеры</string>
     <string name="app_viewer_info_duration">Длительность</string>
     <string name="app_viewer_info_exposure_bias">Экспокоррекция</string>

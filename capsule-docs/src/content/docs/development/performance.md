@@ -186,6 +186,20 @@ relocates with it.
 
 What is left of the TIFF and of the last JPEG is mostly pixels being decoded.
 
+Generated photos of 200 megapixels (16,320 by 12,240), as phones write them, on the same machine at a load of 20 to 35.
+Before, a JPEG went through a frame of 16 bits a sample, and photos of this size were refused. For these numbers the
+limit alone was lifted. One photo on one core, release builds without link-time optimization:
+
+| Decoded alone            | Time, before | Time, now | Peak, before | Peak, now |
+| ------------------------ | ------------ | --------- | ------------ | --------- |
+| JPEG, baseline, 53 MB    | 5.2 s        | 3.6 s     | 2.0 GB       | 1.4 GB    |
+| The same, stored turned  | 7.4 s        | 4.2 s     | 2.4 GB       | 1.4 GB    |
+| JPEG, progressive, 39 MB | 9.1 s        | 4.5 s     | 2.0 GB       | 1.4 GB    |
+| HEIC, 768 tiles          | not run      | 17.3 s    | not run      | 3.2 GB    |
+
+FFmpeg read the HEIC, which has flat tiles, and the 3.2 GB are the process that ran it. Eight such JPEGs imported in one
+run took 40 s and 2.4 GB with both tiers. `capsule library previews` made their previews in 49 s with 1.9 GB.
+
 ### Opening a library
 
 An open that lists each month's folder once, against the build before it, which listed it again for each photo. Libraries

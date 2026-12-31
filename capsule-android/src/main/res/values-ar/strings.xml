@@ -2044,11 +2044,11 @@
     <string name="app_viewer_info_coordinates">الإحداثيات</string>
     <string name="app_viewer_info_date">التاريخ</string>
     <string name="app_viewer_info_date_from">مصدر التاريخ</string>
-    <string name="app_viewer_info_date_from_container">ملف الفيديو</string>
-    <string name="app_viewer_info_date_from_embedded">الصورة أو الفيديو نفسه</string>
-    <string name="app_viewer_info_date_from_exporter">الخدمة التي صُدّر منها</string>
+    <string name="app_viewer_info_date_from_container">البيانات الوصفية لملف الفيديو</string>
+    <string name="app_viewer_info_date_from_embedded">البيانات الوصفية</string>
+    <string name="app_viewer_info_date_from_exporter">سجل التصدير</string>
     <string name="app_viewer_info_date_from_filesystem">تاريخ الملف. وقت الالتقاط غير معروف.</string>
-    <string name="app_viewer_info_date_from_import_clock">وقت الاستيراد. وقت الالتقاط غير معروف.</string>
+    <string name="app_viewer_info_date_from_import_clock">غير معروف. التاريخ المعروض هو تاريخ الاستيراد.</string>
     <string name="app_viewer_info_dimensions">الأبعاد</string>
     <string name="app_viewer_info_duration">المدة</string>
     <string name="app_viewer_info_exposure_bias">تعويض التعريض</string>

@@ -2044,11 +2044,11 @@
     <string name="app_viewer_info_coordinates">坐标</string>
     <string name="app_viewer_info_date">日期</string>
     <string name="app_viewer_info_date_from">日期来源</string>
-    <string name="app_viewer_info_date_from_container">视频文件</string>
-    <string name="app_viewer_info_date_from_embedded">照片或视频本身</string>
-    <string name="app_viewer_info_date_from_exporter">导出它的服务</string>
-    <string name="app_viewer_info_date_from_filesystem">文件的日期。拍摄时间未知。</string>
-    <string name="app_viewer_info_date_from_import_clock">导入的时间。拍摄时间未知。</string>
+    <string name="app_viewer_info_date_from_container">视频文件的元数据</string>
+    <string name="app_viewer_info_date_from_embedded">元数据</string>
+    <string name="app_viewer_info_date_from_exporter">导出记录</string>
+    <string name="app_viewer_info_date_from_filesystem">文件日期。拍摄时间未知。</string>
+    <string name="app_viewer_info_date_from_import_clock">未知。显示的是导入日期。</string>
     <string name="app_viewer_info_dimensions">尺寸</string>
     <string name="app_viewer_info_duration">时长</string>
     <string name="app_viewer_info_exposure_bias">曝光补偿</string>

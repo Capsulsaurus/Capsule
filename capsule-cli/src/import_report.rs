@@ -115,6 +115,8 @@ pub struct FileImportOutcome {
     /// For an imported file whose thumbnail or preview could not be written, why.
     /// `capsule library previews` makes them.
     pub pictures_not_written: Option<String>,
+    /// For an imported file whose picture was not read, why.
+    pub not_decoded: Option<String>,
     /// For an imported file, the `(tier, format)` variants this build cannot encode.
     pub deferred_formats: u32,
     /// What the file, or its export, says and the library did not take: `caption`, `caption_end`,
@@ -669,6 +671,7 @@ fn file_outcome(path: &Path, outcome: &ImportOutcome) -> FileImportOutcome {
         derivatives: None,
         preview_to_make: false,
         pictures_not_written: None,
+        not_decoded: None,
         deferred_formats: 0,
         not_taken: Vec::new(),
         attributes_not_taken: Vec::new(),
@@ -683,6 +686,7 @@ fn file_outcome(path: &Path, outcome: &ImportOutcome) -> FileImportOutcome {
             deferred_formats,
             preview_to_make,
             pictures_not_written,
+            not_decoded,
             left_out,
             capture_source,
             attributes,
@@ -695,6 +699,7 @@ fn file_outcome(path: &Path, outcome: &ImportOutcome) -> FileImportOutcome {
                 (*derivatives).into()
             });
             line.pictures_not_written.clone_from(pictures_not_written);
+            line.not_decoded.clone_from(not_decoded);
             line.preview_to_make = *preview_to_make;
             line.deferred_formats = *deferred_formats;
             line.capture_source = *capture_source;
@@ -891,7 +896,13 @@ fn summary(report: &ImportReport, names: bool) -> Vec<String> {
     let undecoded = files.iter();
     let undecoded =
         undecoded.filter(|file| file.derivatives == Some(DerivativeReport::DecodeFailed));
-    facts.named(undecoded.map(|file| file.path.as_str()), IN_THE_JSON);
+    let undecoded: Vec<String> = undecoded
+        .map(|file| match &file.not_decoded {
+            Some(why) => format!("{} ({why})", file.path),
+            None => file.path.clone(),
+        })
+        .collect();
+    facts.named(undecoded.iter().map(String::as_str), IN_THE_JSON);
     let text = TextLeft {
         not_taken: report.text_not_taken,
         not_read: report.xmp_not_read,

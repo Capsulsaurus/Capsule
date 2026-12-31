@@ -121,6 +121,22 @@ fn a_photo_that_is_never_finished_is_given_up() {
     assert!(!std::fs::exists(format!("/proc/{}", pid.trim())).unwrap());
 }
 
+/// A large photo has more time than a usual one.
+#[test]
+fn the_time_for_a_photo_grows_with_its_pixels() {
+    let fake = Fake::with_ffmpeg("cat $dir/ok");
+    assert_eq!(fake.helper.limit_for(PHONE), fake.helper.limit);
+    let mut large = PHONE.to_vec();
+    let sizes: Vec<usize> = (0..large.len() - 16)
+        .filter(|at| large[*at..].starts_with(b"ispe"))
+        .collect();
+    for at in sizes {
+        large[at + 8..at + 12].copy_from_slice(&16_320_u32.to_be_bytes());
+        large[at + 12..at + 16].copy_from_slice(&12_240_u32.to_be_bytes());
+    }
+    assert_eq!(fake.helper.limit_for(&large), fake.helper.limit * 4);
+}
+
 /// A driver that crashes is not the photo's fault. FFmpeg reads it, and what comes after it.
 #[test]
 fn a_photo_the_graphics_card_crashes_at_is_read_without_it() {

@@ -10367,32 +10367,32 @@
   "app.viewer.info.date_from": {
     "message": "Origem da data",
     "origin": "machine",
-    "source": "c6753fcec3bd15d6"
+    "source": "49136e4ee8a7ea20"
   },
   "app.viewer.info.date_from.container": {
-    "message": "O arquivo de vídeo",
+    "message": "Metadados do arquivo de vídeo",
     "origin": "machine",
-    "source": "3b564cdf856836e6"
+    "source": "9a9e98e57df17b30"
   },
   "app.viewer.info.date_from.embedded": {
-    "message": "A própria foto ou o próprio vídeo",
+    "message": "Metadados",
     "origin": "machine",
-    "source": "c2f9fb90fe14fcb6"
+    "source": "9eddf573cb509f1f"
   },
   "app.viewer.info.date_from.exporter": {
-    "message": "O serviço de onde foi exportado",
+    "message": "Registro de exportação",
     "origin": "machine",
-    "source": "6b9fc58bdb20368f"
+    "source": "7fc84f69feb702fd"
   },
   "app.viewer.info.date_from.filesystem": {
-    "message": "A data do arquivo. Não se sabe quando foi feita.",
+    "message": "Data do arquivo. Não se sabe quando foi tirada.",
     "origin": "machine",
-    "source": "2ccfdf674b4cf010"
+    "source": "e9d787706ff152be"
   },
   "app.viewer.info.date_from.import_clock": {
-    "message": "O momento da importação. Não se sabe quando foi feita.",
+    "message": "Desconhecida. A data exibida é a da importação.",
     "origin": "machine",
-    "source": "c69c0adce4927173"
+    "source": "d99c5a7be0b70ca1"
   },
   "app.viewer.info.dimensions": {
     "message": "Dimensões",

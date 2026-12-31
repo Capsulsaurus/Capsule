@@ -337,6 +337,8 @@ design/clients	G7	404a07c7c9ab81e2
 design/clients	G8	0dc7535b8251f570
 design/clients	G9	b4142569023c182c
 design/clients	G10	c8fbef7a79a7441d
+design/clients	G11	8230758a0b0ded4f
+design/clients	G12	a6799ba98045e6fb
 design/clients	I1	a151bc67d29d6129
 design/clients	I2	7ffe380d7471b3bd
 design/clients	I3	55b5a190fbd11e28
@@ -1220,7 +1222,7 @@ design/import/pipeline	A3	6298156cf9298ee8
 design/import/pipeline	D1	a3853215f207dffa
 design/import/pipeline	D2	759115a221fce62d
 design/import/pipeline	D3	bd001f298b213736
-design/import/pipeline	D4	2de7f884bee6207b
+design/import/pipeline	D4	f4e6ef1abb467f03
 design/import/pipeline	D5	e3885635cc1af7f3
 design/import/pipeline	E1	dee77e10fd5c6c21
 design/import/pipeline	E2	0a98905b3b33770c
@@ -2338,8 +2340,9 @@ design/thumbnails	B2	ff862de7b88ea2cb
 design/thumbnails	B3	3fffe2c696634c74
 design/thumbnails	B4	ecbff88b4edb78c9
 design/thumbnails	B5	aebd22ddc5351949
-design/thumbnails	B6	299ca52ac720b76d
+design/thumbnails	B6	527275fed434e849
 design/thumbnails	B7	eac8d759834de1fa
+design/thumbnails	B8	41f50059021d9f60
 design/thumbnails	D1	d7281b244dc48cd2
 design/thumbnails	D2	300df088c5097787
 design/thumbnails	D3	0c060462cede30da

@@ -2044,11 +2044,11 @@
     <string name="app_viewer_info_coordinates">निर्देशांक</string>
     <string name="app_viewer_info_date">तारीख़</string>
     <string name="app_viewer_info_date_from">तारीख का स्रोत</string>
-    <string name="app_viewer_info_date_from_container">वीडियो फ़ाइल</string>
-    <string name="app_viewer_info_date_from_embedded">खुद फ़ोटो या वीडियो</string>
-    <string name="app_viewer_info_date_from_exporter">वह सेवा जहाँ से एक्सपोर्ट किया गया</string>
+    <string name="app_viewer_info_date_from_container">वीडियो फ़ाइल का मेटाडेटा</string>
+    <string name="app_viewer_info_date_from_embedded">मेटाडेटा</string>
+    <string name="app_viewer_info_date_from_exporter">एक्सपोर्ट रिकॉर्ड</string>
     <string name="app_viewer_info_date_from_filesystem">फ़ाइल की तारीख। कब लिया गया, यह पता नहीं है।</string>
-    <string name="app_viewer_info_date_from_import_clock">आयात का समय। कब लिया गया, यह पता नहीं है।</string>
+    <string name="app_viewer_info_date_from_import_clock">अज्ञात। दिखाई गई तारीख इंपोर्ट की है।</string>
     <string name="app_viewer_info_dimensions">आयाम</string>
     <string name="app_viewer_info_duration">अवधि</string>
     <string name="app_viewer_info_exposure_bias">एक्सपोज़र कंपनसेशन</string>
