@@ -82,9 +82,14 @@ static REVISION: LazyLock<String> = LazyLock::new(|| {
 )]
 pub(crate) struct Cli {
     /// The command to run. Absent only for a bare `capsule`, which opens the TUI on a terminal
-    /// and prints this help anywhere else ([`try_parse_from`]).
+    /// and prints this help anywhere else ([`parse`]).
     #[command(subcommand)]
     pub command: Option<Commands>,
+
+    /// Show the log of this run on stderr as well. Its file is written either way, and
+    /// `capsule status` prints the folder. `RUST_LOG` chooses what is shown.
+    #[arg(long, global = true)]
+    pub verbose: bool,
 }
 
 /// Whether `args` ask for JSON, before they are parsed: a line the parser refuses still has to be
@@ -101,20 +106,32 @@ pub(crate) fn wants_json(args: impl IntoIterator<Item = std::ffi::OsString>) -> 
 /// caller opens the TUI for it. Off a terminal it is what a missing subcommand always was for a
 /// script: clap's help on stderr and exit status 2, so a pipeline never blocks on a full-screen
 /// UI.
-pub(crate) fn try_parse_from<I, T>(interactive: bool, args: I) -> Result<Cli, clap::Error>
+///
+/// The names of the command come with it, empty for a bare `capsule`. They are for the log, and
+/// the arguments are not: one can be a link with its secret, a join code or a search.
+pub(crate) fn parse<I, T>(interactive: bool, args: I) -> Result<(Cli, String), clap::Error>
 where
     I: IntoIterator<Item = T>,
     T: Into<std::ffi::OsString> + Clone,
 {
     use clap::FromArgMatches as _;
-    let matches = Cli::command()
-        .arg_required_else_help(!interactive)
-        .try_get_matches_from(args)?;
-    // The command alone: its arguments can be a link with its secret, a join code or a search.
-    tracing::debug!(command = command_path(&matches), "the command line is read");
+    let mut command = Cli::command()
+        .subcommand_required(!interactive)
+        .arg_required_else_help(!interactive);
+    let matches = command.try_get_matches_from_mut(args)?;
     let cli = Cli::from_arg_matches(&matches)?;
     refuse_placed_groups(&cli)?;
-    Ok(cli)
+    Ok((cli, command_path(&matches)))
+}
+
+/// [`parse`] without the names.
+#[cfg(test)]
+pub(crate) fn try_parse_from<I, T>(interactive: bool, args: I) -> Result<Cli, clap::Error>
+where
+    I: IntoIterator<Item = T>,
+    T: Into<std::ffi::OsString> + Clone,
+{
+    parse(interactive, args).map(|(cli, _)| cli)
 }
 
 /// The names of the command `matches` chose, as typed after `capsule`.

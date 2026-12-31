@@ -10,9 +10,11 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use capsule_library::import::CancellationToken;
 
 use crate::failure::{self, Failure};
+use crate::output::tell;
+use crate::run_log;
 
 /// The status a shell gives a process that Ctrl-C ended.
-const INTERRUPTED: i32 = 130;
+const INTERRUPTED: u8 = 130;
 
 /// The stop of one import run.
 #[derive(Clone, Default)]
@@ -30,19 +32,19 @@ impl ImportStopper {
         let stopper = self.clone();
         tokio::spawn(async move {
             let ended = stopper.ended(tokio::signal::ctrl_c, || {
-                eprintln!("Stopping after the file in hand. Press Ctrl-C again to stop at once.");
+                tell("Stopping after the file in hand. Press Ctrl-C again to stop at once.");
             });
-            let status = match ended.await {
-                Ended::Late => INTERRUPTED,
+            match ended.await {
+                Ended::Late => {}
                 Ended::CutOff => {
                     let cut_off = Failure::partial(
                         "The import was cut off; run the same command again to go on.",
                     );
-                    failure::print(json, &cut_off);
-                    cut_off.kind.exit_status().into()
+                    failure::exit(json, &cut_off)
                 }
-            };
-            std::process::exit(status);
+            }
+            run_log::end(INTERRUPTED);
+            std::process::exit(INTERRUPTED.into());
         });
     }
 

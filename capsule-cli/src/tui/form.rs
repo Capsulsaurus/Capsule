@@ -8,7 +8,7 @@
 //! redacted from `Debug`, a [`FormKey::Char`] never prints its character (it may be a password),
 //! and a value that leaves the form for an effect travels as a [`Secret`], whose `Debug` is
 //! redacted too. The reducer and the ports log actions and effects at `trace`/`debug`, so this is
-//! what keeps a typed passphrase out of `tui.log`.
+//! what keeps a typed passphrase out of the log.
 
 use ratatui::style::{Color, Modifier, Style, Stylize};
 use ratatui::text::{Line, Span};

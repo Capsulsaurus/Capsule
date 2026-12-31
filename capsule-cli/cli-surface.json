@@ -1,5 +1,16 @@
 {
   "about": "A command line interface for Capsule - the photo management platform",
+  "args": [
+    {
+      "help": "Show the log of this run on stderr as well. Its file is written either way, and `capsule status` prints the folder. `RUST_LOG` chooses what is shown",
+      "id": "verbose",
+      "long": "verbose",
+      "positional": false,
+      "repeatable": false,
+      "required": false,
+      "takes_value": false
+    }
+  ],
   "long_about": "Capsule CLI provides tools for managing your photos and albums:\n\n- Authentication management\n- Sync local and remote data\n- Check status and list files\n- Manage albums and collections",
   "name": "capsule",
   "schema": 1,
@@ -5068,6 +5079,46 @@
           "name": "check"
         },
         {
+          "about": "Delete what this computer remembers of a library, which then asks for its passphrase again",
+          "args": [
+            {
+              "help": "Path to the Capsule library",
+              "id": "library",
+              "long": "library",
+              "positional": false,
+              "repeatable": false,
+              "required": false,
+              "takes_value": true,
+              "value_names": [
+                "PATH"
+              ]
+            },
+            {
+              "help": "The library's id from 'capsule library remembered', for one that is not here any more",
+              "id": "id",
+              "long": "id",
+              "positional": false,
+              "repeatable": false,
+              "required": false,
+              "takes_value": true,
+              "value_names": [
+                "ID"
+              ]
+            },
+            {
+              "help": "Print the outcome as one JSON document on stdout",
+              "id": "json",
+              "long": "json",
+              "positional": false,
+              "repeatable": false,
+              "required": false,
+              "takes_value": false
+            }
+          ],
+          "long_about": "Delete what this computer remembers of a library, which then asks for its passphrase again\n\nWhoever took the key before can still open the library with it. 'capsule auth rotate-keys' ends that.",
+          "name": "forget"
+        },
+        {
           "about": "Show library information",
           "args": [
             {
@@ -5334,6 +5385,58 @@
             }
           ],
           "name": "rebuild"
+        },
+        {
+          "about": "Let this computer open a library without its passphrase",
+          "args": [
+            {
+              "help": "Path to the Capsule library",
+              "id": "library",
+              "long": "library",
+              "positional": false,
+              "repeatable": false,
+              "required": true,
+              "takes_value": true,
+              "value_names": [
+                "PATH"
+              ]
+            },
+            {
+              "help": "Read the library passphrase from stdin instead of prompting, so the command works in scripts and CI where there is no terminal",
+              "id": "passphrase_stdin",
+              "long": "passphrase-stdin",
+              "positional": false,
+              "repeatable": false,
+              "required": false,
+              "takes_value": false
+            },
+            {
+              "help": "Print the library as one JSON document on stdout",
+              "id": "json",
+              "long": "json",
+              "positional": false,
+              "repeatable": false,
+              "required": false,
+              "takes_value": false
+            }
+          ],
+          "long_about": "Let this computer open a library without its passphrase\n\nThe key store of the system, such as GNOME Keyring or KWallet, then holds a key that opens the library, and never the passphrase. Any program you run on this computer, and anyone who can sign in as you, could then open this library. Hidden photos and the trash still ask for the passphrase, and so does 'capsule auth rotate-keys'. The library is known by its id, so it can be moved. Keep the passphrase: another computer needs it.",
+          "name": "remember"
+        },
+        {
+          "about": "List the libraries this computer remembers",
+          "args": [
+            {
+              "help": "Print the list as one JSON document on stdout",
+              "id": "json",
+              "long": "json",
+              "positional": false,
+              "repeatable": false,
+              "required": false,
+              "takes_value": false
+            }
+          ],
+          "name": "remembered"
         },
         {
           "about": "Write the library's config again when it is lost or damaged",

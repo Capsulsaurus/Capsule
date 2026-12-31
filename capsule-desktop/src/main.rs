@@ -1,12 +1,14 @@
 //! `capsule-desktop [FOLDER]...`: the Linux app. Each folder is a library, and gets a window.
 
+use std::io::Write as _;
+
+use capsule_app::logging::{self, Client, Options, Shown};
 use capsule_desktop::library::Intent;
 use capsule_desktop::strings::Strings;
 use capsule_desktop::window::Window;
 use gtk4::prelude::*;
 use gtk4::{gio, glib};
 use libadwaita as adw;
-use tracing_subscriber::EnvFilter;
 
 /// The name the desktop knows the app by, which its `.desktop` file and its icon carry too.
 const APP_ID: &str = "com.justin13888.capsule";
@@ -14,15 +16,20 @@ const APP_ID: &str = "com.justin13888.capsule";
 fn main() -> glib::ExitCode {
     // First, because this may be the process that reads one photo and nothing else.
     capsule_library::decoder::start();
-    let default = if cfg!(debug_assertions) {
-        "debug"
-    } else {
-        "warn"
+    let options = Options {
+        client: Client::Desktop,
+        version: env!("CARGO_PKG_VERSION"),
+        command: "",
+        shown: Shown::WhenAsked,
     };
-    tracing_subscriber::fmt()
-        .with_env_filter(EnvFilter::try_from_default_env().unwrap_or_else(|_| default.into()))
-        .with_writer(std::io::stderr)
-        .init();
+    // For who started it in a terminal; the app itself works without a log.
+    let log = logging::start(
+        options,
+        Box::new(|trouble| {
+            // No `eprintln!`, which panics when nobody reads stderr.
+            let _ = writeln!(std::io::stderr(), "capsule-desktop: the log: {trouble}");
+        }),
+    );
 
     let app = adw::Application::builder()
         .application_id(APP_ID)
@@ -46,7 +53,9 @@ fn main() -> glib::ExitCode {
             }
         }
     });
-    app.run()
+    let ended = app.run();
+    log.end(ended.get());
+    ended
 }
 
 fn show_window(app: &adw::Application) -> Window {

@@ -158,3 +158,33 @@ fn another_process_holds_the_lock_until_it_ends() {
     }
     LibraryLock::try_acquire(tmp.path()).expect("a killed holder holds nothing");
 }
+
+/// Whoever is refused is told which program to go to, and how to free the library there.
+#[test]
+fn a_refusal_names_the_program_and_says_how_to_close_the_library() {
+    let app = describe_holder(Some(APP), 7, "here");
+    for part in ["Capsule app", "process 7", "Close Library", "Ctrl+W"] {
+        assert!(app.contains(part), "{app}");
+    }
+    let other = describe_holder(Some(CLI), 7, "here");
+    assert!(
+        other.contains("another capsule command (process 7)"),
+        "{other}"
+    );
+    let stranger = describe_holder(Some("firefox"), 7, "here");
+    assert!(!stranger.contains("firefox") && stranger.contains("process 7 on here"));
+    let far = held_by(7, "another-computer");
+    assert!(far.contains("process 7 on another-computer"), "{far}");
+    let unknown = held_by(0, "unknown");
+    assert!(!unknown.contains("process"), "{unknown}");
+}
+
+/// The system cuts the name of a process after 15 bytes, so a longer one would never be met.
+#[test]
+#[cfg(target_os = "linux")]
+fn the_system_names_this_process() {
+    assert!(APP.len() <= 15);
+    let program = program_of(std::process::id()).unwrap();
+    assert_eq!(program, program.trim());
+    assert_eq!(program_of(u32::MAX), None);
+}

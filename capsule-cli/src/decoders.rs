@@ -15,7 +15,7 @@ use serde::Serialize;
 
 use crate::docs::DocsReport;
 use crate::failure::Failure;
-use crate::output::Report;
+use crate::output::{Report, tell};
 
 /// What `capsule decoders --json` prints.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -234,10 +234,11 @@ fn notice(report: &HeicReport) -> String {
     )
 }
 
-/// What to tell at the end of a command that left a HEIC without a picture. `None` where none was.
-#[must_use]
-pub fn heic_notice() -> Option<String> {
-    heic_turned_away().as_ref().map(notice)
+/// Say at the end of a command that it left a HEIC without a picture, if it did.
+pub fn tell_heic_notice() {
+    if let Some(report) = heic_turned_away() {
+        tell(notice(&report));
+    }
 }
 
 #[cfg(test)]

@@ -773,7 +773,7 @@ pub struct SidecarEnrichment {
     /// file's own fix does not say is written as the user's correction. Where the file has no fix,
     /// only the first counts.
     pub gps_users: Vec<Gps>,
-    /// The exporter's user-typed description, bounded to the schema's caption limit.
+    /// The exporter's user-typed description. What is over the schema's caption limit is left out.
     pub caption: Option<String>,
     /// The exporter's favorite/star flag, already mapped onto the sidecar's star scale.
     pub rating: Option<u8>,
@@ -1163,6 +1163,12 @@ impl Workspace {
     /// minimum-headroom check.
     pub fn root(&self) -> &Path {
         &self.root
+    }
+
+    /// What the person called the library.
+    #[must_use]
+    pub fn library_name(&self) -> &str {
+        &self.library.config().library_name
     }
 
     fn provenance_path(&self, asset: &AssetState) -> PathBuf {

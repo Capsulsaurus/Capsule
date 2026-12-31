@@ -20,6 +20,7 @@ A client is where Capsule is open: it holds the keys, decrypts the photos and de
 | [](/design/apps/shared/ui-inventory/)     | UI elements                                 |
 | [](/design/apps/shared/inspection-tools/) | Image inspection tools                      |
 | [](/design/apps/shared/client-floor/)     | Client OS floors                            |
+| [](/design/apps/shared/client-logs/)      | Client logs                                 |
 | [](/development/visual-language/)         | Brand and docs-site presentation            |
 
 ## Platforms

@@ -325,7 +325,7 @@ fn nothing_secret_reaches_debug() {
 #[test]
 fn no_debug_print_of_an_effect_holds_the_code_the_password_or_the_challenge() {
     // `state.rs`, `ports.rs` and `runtime.rs` log effects with `?effect`; whatever `Debug`
-    // prints reaches `tui.log`.
+    // prints reaches the log.
     let verify = Effect::Auth(AuthEffect::VerifySecondFactor {
         mfa_token: Secret::new("challenge-4417"),
         code: Secret::new("918273"),
@@ -753,7 +753,7 @@ fn each_failed_provider_effect_reports_its_own_outcome() {
 #[test]
 fn no_debug_print_of_a_provider_sign_in_holds_the_code_or_the_address() {
     // `perform` logs every action with `?action`, and the reducer every action at trace:
-    // whatever `Debug` prints reaches `tui.log`.
+    // whatever `Debug` prints reaches the log.
     let begun = [device_prompt(), browser_prompt(true)].map(|prompt| {
         Action::Auth(AuthAction::ProviderBegun {
             attempt: 1,

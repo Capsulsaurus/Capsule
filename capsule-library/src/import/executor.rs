@@ -2053,6 +2053,9 @@ pub(crate) fn persist_stack(
     // member rows already indexed.
     let db = workspace.db();
     db.with_transaction(|| {
+        // Where the index refused a row, a held photo that joined has had the stack written already
+        // (`Workspace::settle_index`).
+        db.delete_stack(stack_id)?;
         db.insert_stack(&stack_row)?;
         insert_members(workspace, stack_id, 0, imported, now)
     })?;

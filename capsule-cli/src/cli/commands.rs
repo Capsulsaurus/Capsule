@@ -1106,6 +1106,46 @@ pub(crate) enum LibraryCommands {
         #[arg(long)]
         json: bool,
     },
+    /// Let this computer open a library without its passphrase
+    ///
+    /// The key store of the system, such as GNOME Keyring or KWallet, then holds a key that opens the
+    /// library, and never the passphrase. Any program you run on this computer, and anyone who can
+    /// sign in as you, could then open this library. Hidden photos and the trash still ask for the
+    /// passphrase, and so does 'capsule auth rotate-keys'. The library is known by its id, so it can be
+    /// moved. Keep the passphrase: another computer needs it.
+    Remember {
+        /// Path to the Capsule library
+        #[arg(long, value_name = "PATH")]
+        library: PathBuf,
+        /// Read the library passphrase from stdin instead of prompting, so the command
+        /// works in scripts and CI where there is no terminal.
+        #[arg(long)]
+        passphrase_stdin: bool,
+        /// Print the library as one JSON document on stdout
+        #[arg(long)]
+        json: bool,
+    },
+    /// Delete what this computer remembers of a library, which then asks for its passphrase again
+    ///
+    /// Whoever took the key before can still open the library with it. 'capsule auth rotate-keys' ends
+    /// that.
+    Forget {
+        /// Path to the Capsule library
+        #[arg(long, value_name = "PATH", required_unless_present = "id")]
+        library: Option<PathBuf>,
+        /// The library's id from 'capsule library remembered', for one that is not here any more
+        #[arg(long, value_name = "ID", conflicts_with = "library")]
+        id: Option<Uuid>,
+        /// Print the outcome as one JSON document on stdout
+        #[arg(long)]
+        json: bool,
+    },
+    /// List the libraries this computer remembers
+    Remembered {
+        /// Print the list as one JSON document on stdout
+        #[arg(long)]
+        json: bool,
+    },
     /// Check every asset's files for damage, and with --repair put back what can be
     ///
     /// A damaged sidecar is made again from its sealed metadata. A lost or damaged original is looked

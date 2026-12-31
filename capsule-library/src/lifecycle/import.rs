@@ -35,7 +35,8 @@ use capsule_core::sidecar::sidecar_v1::{
     CullFlag, Gps, GpsSource, SIDECAR_SCHEMA_V1, SidecarV1, StackMembership, StackRole,
 };
 use capsule_core::sidecar::{
-    CaptureSource, Region, Regions, SourceTimes, clean_file_name, normalize_label, write_region,
+    CaptureSource, MAX_CAPTION_BYTES, Region, Regions, SourceTimes, clean_file_name,
+    normalize_label, write_region,
 };
 use jiff::Timestamp;
 use uuid::Uuid;
@@ -1949,7 +1950,11 @@ impl Workspace {
         let mut caption = Lww::new();
         if let Some(text) = enrichment.and_then(|e| e.caption.as_ref()) {
             left_out.retain(|what| !matches!(what, LeftOut::Caption | LeftOut::CaptionEnd));
-            caption.set(text.clone(), stamp.clone());
+            let kept = &text[..text.floor_char_boundary(MAX_CAPTION_BYTES)];
+            if kept.len() < text.len() {
+                left_out.push(LeftOut::CaptionEnd);
+            }
+            caption.set(kept.to_owned(), stamp.clone());
         } else if let Some(text) = &embedded.caption {
             caption.set(text.clone(), stamp.clone());
         }
@@ -1984,6 +1989,7 @@ impl Workspace {
         }
         let not_kept = places_not_kept(users, gps.as_ref(), place);
         if not_kept > 0 {
+            left_out.push(LeftOut::Place);
             tracing::warn!(
                 asset_id = %asset_id,
                 src = %src.display(),
@@ -2003,12 +2009,17 @@ impl Workspace {
                     let add_id = self.counter.issue();
                     tags_user.add(label, add_id);
                 }
-                Err(error) => tracing::warn!(
-                    asset_id = %asset_id,
-                    tag_bytes = tag.len(),
-                    %error,
-                    "import: exporter tag refused by the label rule; dropped"
-                ),
+                Err(error) => {
+                    if !tag.trim().is_empty() && !left_out.contains(&LeftOut::Keyword) {
+                        left_out.push(LeftOut::Keyword);
+                    }
+                    tracing::warn!(
+                        asset_id = %asset_id,
+                        tag_bytes = tag.len(),
+                        %error,
+                        "import: exporter tag refused by the label rule; dropped"
+                    );
+                }
             }
         }
         let mut regions = Regions::new();
@@ -2029,7 +2040,7 @@ impl Workspace {
             tracing::info!(
                 asset_id = %asset_id,
                 ?left_out,
-                "import: not all the text embedded in the file was taken; the original keeps it"
+                "import: not all that the file or its export says was taken; they keep it"
             );
         }
         // Logged for *every* import, enriched or not: which side each contested field came from

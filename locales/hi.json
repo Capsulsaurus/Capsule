@@ -894,6 +894,26 @@
     "origin": "machine",
     "source": "ed1d4b77ff7f229e"
   },
+  "app.culling.review.empty": {
+    "message": "कोई अस्वीकृत फ़ोटो नहीं",
+    "origin": "machine",
+    "source": "5b641cda4657c84e"
+  },
+  "app.culling.review.explanation": {
+    "message": "आपने “{list}” में ये फ़ोटो अस्वीकार किए थे। जब तक आप इन्हें ट्रैश में नहीं ले जाते, ये लाइब्रेरी में रहेंगे। किसी फ़ोटो को रखने के लिए उसे चुनें और “फ़्लैग हटाएँ” दबाएँ।",
+    "origin": "machine",
+    "source": "720036fdfe18ea15"
+  },
+  "app.culling.review.sweep": {
+    "message": "{count, plural, one {# को ट्रैश में ले जाएँ…} other {# को ट्रैश में ले जाएँ…}}",
+    "origin": "machine",
+    "source": "ee0a318651aba552"
+  },
+  "app.culling.review.title": {
+    "message": "अस्वीकृत फ़ोटो",
+    "origin": "machine",
+    "source": "5134a4ef3ae0843b"
+  },
   "app.culling.saved": {
     "message": "सहेजा गया",
     "origin": "machine",
@@ -914,6 +934,11 @@
     "origin": "machine",
     "source": "6d1b24b312642b17"
   },
+  "app.culling.stack.hide": {
+    "message": "वर्शन छिपाएँ",
+    "origin": "machine",
+    "source": "7f2d6efc22632ca4"
+  },
   "app.culling.stack.members": {
     "message": "{count, plural, one {# फ़ोटो} other {# फ़ोटो}}",
     "origin": "machine",
@@ -923,6 +948,16 @@
     "message": "स्टैक, अनिर्णीत",
     "origin": "machine",
     "source": "299e0e1a193d3559"
+  },
+  "app.culling.stack.show": {
+    "message": "{count, plural, one {# वर्शन दिखाएँ} other {# वर्शन दिखाएँ}}",
+    "origin": "machine",
+    "source": "2065e38d00c4089e"
+  },
+  "app.culling.stack.show_any": {
+    "message": "वर्शन दिखाएँ",
+    "origin": "machine",
+    "source": "4dea0e380d94c9b4"
   },
   "app.culling.stack.summary": {
     "message": "{state}, {members}",
@@ -4074,6 +4109,11 @@
     "origin": "machine",
     "source": "5156cfd18f64e1eb"
   },
+  "app.main_menu": {
+    "message": "मुख्य मेनू",
+    "origin": "machine",
+    "source": "35f9896e9461c34e"
+  },
   "app.media.live_photo": {
     "message": "Live Photo",
     "origin": "machine",
@@ -4358,6 +4398,21 @@
     "message": "लाइब्रेरी बंद करें",
     "origin": "machine",
     "source": "b5b817c93bd27ca8"
+  },
+  "app.open_library.close.hint": {
+    "message": "इस लाइब्रेरी को बंद करें, ताकि कमांड लाइन जैसे दूसरे प्रोग्राम इसका इस्तेमाल कर सकें",
+    "origin": "machine",
+    "source": "6f3bcb504fac7add"
+  },
+  "app.open_library.closed": {
+    "message": "“{name}” बंद हो गई है। अब दूसरे प्रोग्राम इसका इस्तेमाल कर सकते हैं।",
+    "origin": "machine",
+    "source": "f930b128ec81979c"
+  },
+  "app.open_library.closing": {
+    "message": "लाइब्रेरी बंद हो रही है…",
+    "origin": "machine",
+    "source": "ffba5cd4713ae627"
   },
   "app.open_library.create": {
     "message": "लाइब्रेरी बनाएँ…",
@@ -8979,6 +9034,11 @@
     "origin": "machine",
     "source": "dbdc6d3a126815a6"
   },
+  "app.timeline.only_here": {
+    "message": "सिर्फ़ इस कंप्यूटर पर",
+    "origin": "machine",
+    "source": "01723430c9642929"
+  },
   "app.timeline.permission.description": {
     "message": "अपनी लाइब्रेरी देखने के लिए फ़ोटो की पहुँच दें, या फ़ोटो सीधे Capsule में इंपोर्ट करें।",
     "origin": "machine",
@@ -9944,10 +10004,30 @@
     "origin": "machine",
     "source": "0a71fc700b4559b4"
   },
+  "app.viewer.back": {
+    "message": "फ़ोटो पर वापस जाएँ",
+    "origin": "machine",
+    "source": "0e8b38f72fb8fb34"
+  },
   "app.viewer.delete": {
     "message": "हटाएँ",
     "origin": "machine",
     "source": "e2d0a54968ead24e"
+  },
+  "app.viewer.details": {
+    "message": "विवरण",
+    "origin": "machine",
+    "source": "45989de49fb7f66d"
+  },
+  "app.viewer.details.failed": {
+    "message": "विवरण पढ़े नहीं जा सके।",
+    "origin": "machine",
+    "source": "3ad464d268e99834"
+  },
+  "app.viewer.details.none": {
+    "message": "कोई जानकारी दर्ज नहीं",
+    "origin": "machine",
+    "source": "44985e2c9d2220fc"
   },
   "app.viewer.favorite": {
     "message": "पसंदीदा",
@@ -9960,9 +10040,9 @@
     "source": "f60db57fb97118b0"
   },
   "app.viewer.grid.undated": {
-    "message": "कोई तारीख़ नहीं",
+    "message": "अज्ञात तारीख",
     "origin": "machine",
-    "source": "a2cec8c8a4fa9a22"
+    "source": "649308085e0e6678"
   },
   "app.viewer.info": {
     "message": "जानकारी",
@@ -9984,6 +10064,16 @@
     "origin": "machine",
     "source": "36098489d074a766"
   },
+  "app.viewer.info.album": {
+    "message": "एल्बम",
+    "origin": "machine",
+    "source": "f05e840e0069d662"
+  },
+  "app.viewer.info.altitude": {
+    "message": "ऊँचाई",
+    "origin": "machine",
+    "source": "cbc2e75740ca7af8"
+  },
   "app.viewer.info.aperture": {
     "message": "अपर्चर",
     "origin": "machine",
@@ -9993,6 +10083,11 @@
     "message": "कैमरा",
     "origin": "machine",
     "source": "03494b0d1f803522"
+  },
+  "app.viewer.info.caption": {
+    "message": "कैप्शन",
+    "origin": "machine",
+    "source": "87d296ec94898c86"
   },
   "app.viewer.info.caption.accessibility": {
     "message": "कैप्शन",
@@ -10014,10 +10109,50 @@
     "origin": "machine",
     "source": "1900b478a5860384"
   },
+  "app.viewer.info.codec": {
+    "message": "कोडेक",
+    "origin": "machine",
+    "source": "e184853401081b4f"
+  },
+  "app.viewer.info.coordinates": {
+    "message": "निर्देशांक",
+    "origin": "machine",
+    "source": "117c132e939b9f65"
+  },
   "app.viewer.info.date": {
     "message": "तारीख़",
     "origin": "machine",
     "source": "99c40ab405926cb5"
+  },
+  "app.viewer.info.date_from": {
+    "message": "तारीख का स्रोत",
+    "origin": "machine",
+    "source": "c6753fcec3bd15d6"
+  },
+  "app.viewer.info.date_from.container": {
+    "message": "वीडियो फ़ाइल",
+    "origin": "machine",
+    "source": "3b564cdf856836e6"
+  },
+  "app.viewer.info.date_from.embedded": {
+    "message": "खुद फ़ोटो या वीडियो",
+    "origin": "machine",
+    "source": "c2f9fb90fe14fcb6"
+  },
+  "app.viewer.info.date_from.exporter": {
+    "message": "वह सेवा जहाँ से एक्सपोर्ट किया गया",
+    "origin": "machine",
+    "source": "6b9fc58bdb20368f"
+  },
+  "app.viewer.info.date_from.filesystem": {
+    "message": "फ़ाइल की तारीख। कब लिया गया, यह पता नहीं है।",
+    "origin": "machine",
+    "source": "2ccfdf674b4cf010"
+  },
+  "app.viewer.info.date_from.import_clock": {
+    "message": "आयात का समय। कब लिया गया, यह पता नहीं है।",
+    "origin": "machine",
+    "source": "c69c0adce4927173"
   },
   "app.viewer.info.dimensions": {
     "message": "आयाम",
@@ -10029,20 +10164,80 @@
     "origin": "machine",
     "source": "4fc52a3c4c558b51"
   },
+  "app.viewer.info.exposure_bias": {
+    "message": "एक्सपोज़र कंपनसेशन",
+    "origin": "machine",
+    "source": "f31488356e01eefc"
+  },
+  "app.viewer.info.file": {
+    "message": "फ़ाइल",
+    "origin": "machine",
+    "source": "50009ce1da4d15e1"
+  },
+  "app.viewer.info.file_name": {
+    "message": "फ़ाइल का नाम",
+    "origin": "machine",
+    "source": "ca4c37cb4476ae2b"
+  },
+  "app.viewer.info.file_size": {
+    "message": "फ़ाइल का आकार",
+    "origin": "machine",
+    "source": "cf18d7d7b624cfde"
+  },
+  "app.viewer.info.flash": {
+    "message": "फ़्लैश",
+    "origin": "machine",
+    "source": "f3577cb543db90ce"
+  },
+  "app.viewer.info.flash.fired": {
+    "message": "चला",
+    "origin": "machine",
+    "source": "614aa365f41e275a"
+  },
+  "app.viewer.info.flash.off": {
+    "message": "नहीं चला",
+    "origin": "machine",
+    "source": "b23edd54c78ca64b"
+  },
   "app.viewer.info.focal_length": {
     "message": "फ़ोकल लंबाई",
     "origin": "machine",
     "source": "602c4a8f8f3d9761"
+  },
+  "app.viewer.info.focal_length_35mm": {
+    "message": "35 mm समतुल्य",
+    "origin": "machine",
+    "source": "58402aae6248a7e7"
+  },
+  "app.viewer.info.frame_rate": {
+    "message": "फ़्रेम दर",
+    "origin": "machine",
+    "source": "e89bfd70fd11cad4"
+  },
+  "app.viewer.info.imported": {
+    "message": "आयात किया गया",
+    "origin": "machine",
+    "source": "321f179c80ba93ea"
   },
   "app.viewer.info.iso": {
     "message": "ISO",
     "origin": "machine",
     "source": "6dc87bf3ac7649b7"
   },
+  "app.viewer.info.labels": {
+    "message": "लेबल",
+    "origin": "machine",
+    "source": "934b8899c3d918d4"
+  },
   "app.viewer.info.lens": {
     "message": "लेंस",
     "origin": "machine",
     "source": "4317a99a9ceae293"
+  },
+  "app.viewer.info.location": {
+    "message": "स्थान",
+    "origin": "machine",
+    "source": "15b61974b2707a7b"
   },
   "app.viewer.info.make": {
     "message": "निर्माता",
@@ -10053,6 +10248,11 @@
     "message": "मॉडल",
     "origin": "machine",
     "source": "5e2c614c23f02239"
+  },
+  "app.viewer.info.place": {
+    "message": "जगह",
+    "origin": "machine",
+    "source": "e9463dccf0541a97"
   },
   "app.viewer.info.resolution": {
     "message": "रिज़ॉल्यूशन",

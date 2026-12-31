@@ -190,7 +190,9 @@ a photo that you lose here then stays in the copy.
 A photo is a `pick`, a `reject`, or `neutral`, which means not reviewed. A flag deletes nothing.
 
 **In the Linux app**, open the library with `capsule-desktop ./photos`. `P` picks, `X` rejects, `U` takes the flag away,
-and `Ctrl+Z` takes back the last one. Close the app before you use the command line again.
+and `Ctrl+Z` takes back the last one. `Escape` goes back one level from everywhere, and `I` shows the camera, the date and
+more beside a photo. Before you use the command line again, press `Close Library` or `Ctrl+W`, or close the window: only
+one program at a time can have the library open.
 
 **On the command line**, a photo has an id, which is its file's name in `photos/media/`. Look at the files there with an
 image viewer, but never change, rename or delete one:
@@ -259,8 +261,8 @@ beside them. Without `--preset archive` it is for somebody else: files named by 
 
 ## When something is wrong
 
-- **A command failed.** Its last line says why, and running it again is safe. `RUST_LOG=info` in front of it shows each
-  step.
+- **A command failed.** It says why, and running it again is safe. Its last line is the path of the log of that run, which has each
+  step. Logs are kept for a year ([](/guides/troubleshooting/#logs)).
 - **An import could not read files.** It names them and imports the rest. Run it again when the disk or share is back, or
   leave out a file that never reads with `--exclude`.
 - **The check finds a problem.** It prints the command that repairs it. A lost or damaged photo comes back from a copy you

@@ -35,7 +35,7 @@ pub struct EmbeddedText {
     pub left_out: Vec<LeftOut>,
 }
 
-/// Something a file carries that was not taken from it.
+/// Something a file, or what its export says of it, carries that was not taken from it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LeftOut {
     /// The end of a caption that is longer than the sidecar holds.
@@ -46,6 +46,8 @@ pub enum LeftOut {
     Keyword,
     /// A rating that is not one of 0 to 5, such as the -1 that marks a reject.
     Rating,
+    /// A place that another copy of the photo in the export was given.
+    Place,
     /// An XMP packet that could not be read, or that is in a format it is not read from.
     Xmp,
 }
@@ -59,6 +61,7 @@ impl LeftOut {
             Self::Caption => "caption",
             Self::Keyword => "keyword",
             Self::Rating => "rating",
+            Self::Place => "place",
             Self::Xmp => "xmp",
         }
     }

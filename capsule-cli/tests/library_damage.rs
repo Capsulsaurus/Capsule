@@ -75,6 +75,7 @@ impl Fixture {
             .env("XDG_CONFIG_HOME", home.join("config"))
             .env("XDG_DATA_HOME", home.join("data"))
             .env("XDG_CACHE_HOME", home.join("cache"))
+            .env("XDG_STATE_HOME", home.join("state"))
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
@@ -110,7 +111,11 @@ impl Fixture {
         ]);
         args.extend_from_slice(extra);
         let out = self.spawn(&args);
-        let shown = String::from_utf8(out.stdout).expect("UTF-8");
+        let mut shown = String::from_utf8(out.stdout).expect("UTF-8");
+        if !extra.contains(&"--json") {
+            // The line of each file is progress.
+            shown.push_str(&String::from_utf8_lossy(&out.stderr));
+        }
         (out.status.code(), shown)
     }
 
