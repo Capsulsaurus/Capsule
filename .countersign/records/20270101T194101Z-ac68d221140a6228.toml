@@ -1,0 +1,16 @@
+version = 2
+repository = "2015e0075586cf4a8eeeadfe0dd50c0b"
+kind = "audit"
+created = "2027-01-01T19:41:01.675162526Z"
+
+[[file]]
+path = ".countersign/config.toml"
+mode = "100644"
+blob = "cf67d587aeffec71f0d571a4cc018cf824bbd173"
+sha256 = "d34c09797ce75c5f588eb53b4cb54c5607456ff59865fbac008533bdf45aab8b"
+
+[[file]]
+path = ".countersign/signers.toml"
+mode = "100644"
+blob = "4d59bb8ce70ba642e8b5f27db26edd45b6718dfb"
+sha256 = "9c860b6d2374a33a2390785933e9f1d1f61d34499b0d6ffdd6233f736853ce1b"

@@ -1,0 +1,11 @@
+# Who may sign. A change here counts once somebody without `only` who was on the list signed it.
+#   keys     public keys, without the comment that follows them in a `.pub` file
+#   retired  keys that sign nothing new; what they signed before still counts
+#   only     areas from config.toml they may sign for, instead of everything
+#   until    the last day of a key, in UTC, like { "ecdsa-sha2-nistp384 AAAA…" = 2027-03-31 }
+version = 2
+# Every record names this, so that none counts in another repository. It never changes.
+repository = "2015e0075586cf4a8eeeadfe0dd50c0b"
+
+[signer."justin13888"]
+keys = ["ecdsa-sha2-nistp384 AAAAE2VjZHNhLXNoYTItbmlzdHAzODQAAAAIbmlzdHAzODQAAABhBKAj4eW2pLDMc8P8hRaDM1W2yV43uTRx1MLcvbZFOi0BTX1fyexKxtC8GhOg4r6SiUtzni8Zdw5bLTxcSt7w9G2loajFDH5oAopLHByVPZL0WtGE2zco1bj4iB+QrR63oA=="]
