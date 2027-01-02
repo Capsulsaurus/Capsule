@@ -1,8 +1,9 @@
 //! View-only share links — the [`ShareLinkIssuer`] half of the workspace and the scope
 //! material it encapsulates.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
+use capsule_core::crypto::hash::Hash32;
 use capsule_core::crypto::provenance::ManifestCore;
 use capsule_core::sharing::{
     HiddenAssets, LinkKeys, RevocationRecord, ScopeKind, ScopeMaterial, ShareLink, ShareLinkId,
@@ -49,13 +50,61 @@ impl Workspace {
         let left_out: BTreeSet<Uuid> = all
             .into_iter()
             .filter(|asset| self.is_hidden_with_photo(&asset.asset_id))
-            .map(|asset| self.photo_of(&asset.asset_id).unwrap_or(asset.asset_id))
-            .map(|photo| {
-                let stack = self.assets.get(&photo).and_then(stack_of);
-                stack.unwrap_or(photo)
-            })
+            .map(|asset| self.counts_as(&asset.asset_id))
             .collect();
         Ok(left_out.len())
+    }
+
+    /// The one thing a person counts `asset_id` as: the stack of its photo, or the photo.
+    fn counts_as(&self, asset_id: &Uuid) -> Uuid {
+        let photo = self.photo_of(asset_id).unwrap_or(*asset_id);
+        let stack = self.assets.get(&photo).and_then(stack_of);
+        stack.unwrap_or(photo)
+    }
+
+    /// Every address that a link gives a hidden photo out under, to compare with what the server says
+    /// its links name (#2164). With `photos`, only those of these photos, each with its whole stack and
+    /// the files attached to it. Under each address are the hidden files that have it, each with what a
+    /// person counts it as: its stack, or else the photo it is attached to, or else itself.
+    ///
+    /// It has each address the file was ever signed under, because a link keeps the one of the day it
+    /// was made. A hidden photo in the trash is in it for as long as it can be restored, because a link
+    /// serves it until then. What a move to another album left behind is not: the photo is where it
+    /// went, and only its mark there counts.
+    ///
+    /// A photo has one address in every album it is in. So a photo that is hidden in one album and
+    /// shown in another is found in a link to either.
+    #[must_use]
+    pub fn hidden_files(&self, photos: Option<&[Uuid]>) -> BTreeMap<Hash32, BTreeMap<Uuid, Uuid>> {
+        let now = jiff::Timestamp::now();
+        let wanted: Option<BTreeSet<Uuid>> =
+            photos.map(|photos| photos.iter().map(|id| self.counts_as(id)).collect());
+        let mut files: BTreeMap<Hash32, BTreeMap<Uuid, Uuid>> = BTreeMap::new();
+        for asset in self.assets.values() {
+            let asset_id = asset.asset_id;
+            let is_served = self
+                .trash_entry(&asset_id)
+                .is_none_or(|entry| !entry.departed && entry.is_restorable_at(now));
+            if !is_served || !self.is_hidden_with_photo(&asset_id) {
+                continue;
+            }
+            let photo = self.counts_as(&asset_id);
+            if wanted
+                .as_ref()
+                .is_some_and(|wanted| !wanted.contains(&photo))
+            {
+                continue;
+            }
+            for record in asset.chain.records() {
+                let address = record.manifest.core.ciphertext_hash;
+                files.entry(address).or_default().insert(asset_id, photo);
+            }
+        }
+        tracing::debug!(
+            addresses = files.len(),
+            "the addresses of hidden photos were gathered"
+        );
+        files
     }
 
     /// The assets a link over `scope` covers, in asset-id order: the one asset, or every asset of

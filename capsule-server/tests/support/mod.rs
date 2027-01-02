@@ -109,7 +109,9 @@ use capsule_server::quota::{
     QuotaStore, StoredUsage,
 };
 use capsule_server::serve::ServeContext;
-use capsule_server::share::{InMemoryShares, IssueOutcome, ShareContext, ShareRecord, ShareStore};
+use capsule_server::share::{
+    InMemoryShares, IssueOutcome, LivePage, ShareContext, ShareRecord, ShareStore,
+};
 use capsule_server::store::memory::{
     InMemoryAuthState, InMemoryChallenges, InMemoryChannels, InMemoryCohorts, InMemoryEnrollments,
     InMemoryOidcAuthorizations, InMemoryUploadSessions, ManualClock,
@@ -1761,6 +1763,18 @@ impl ShareStore for SwitchableShares {
             return Box::pin(async { Self::refuse() });
         }
         self.inner.revoke(owner, opaque_id, at)
+    }
+
+    fn live_of<'a>(
+        &'a self,
+        owner: &'a UserId,
+        now: Timestamp,
+        after: Option<&'a str>,
+    ) -> StoreFuture<'a, LivePage> {
+        if self.is_down() {
+            return Box::pin(async { Self::refuse() });
+        }
+        self.inner.live_of(owner, now, after)
     }
 
     fn holds_record<'a>(

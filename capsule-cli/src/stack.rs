@@ -9,6 +9,8 @@ use crate::cli::{StackArgs, StackCommands};
 use crate::failure::{Failure, usage};
 use crate::left_behind::{self, LeftFile};
 use crate::output::{Report, finish};
+use crate::remote::RemoteConfig;
+use crate::share::{self, LinksAfterHiding};
 
 /// One photo that changed, or would.
 #[derive(Debug, Serialize)]
@@ -25,6 +27,9 @@ struct Changed {
     assets: Vec<Change>,
     /// The files that did not go to the trash, or come back, with their photo.
     left_behind: Vec<LeftFile>,
+    /// The links that still show what was hidden, of a run that hid something.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    share_links: Option<LinksAfterHiding>,
 }
 
 impl Report for Changed {
@@ -34,7 +39,7 @@ impl Report for Changed {
 }
 
 /// Run a `capsule stack` command. The records it signs reach the server with the next `push`.
-pub(crate) fn run(command: StackCommands) -> Result<()> {
+pub(crate) async fn run(command: StackCommands) -> Result<()> {
     let (verb, done, args) = match command {
         StackCommands::Hide { args } => (BulkVerb::Hide, "hidden", args),
         StackCommands::Unhide { args } => (BulkVerb::Unhide, "shown again", args),
@@ -54,7 +59,15 @@ pub(crate) fn run(command: StackCommands) -> Result<()> {
         // Every other command shows the photo from then on.
         gate.open(&ws)?;
     }
-    let changed = change(&mut ws, &asset, verb, dry_run, confirm_many)?;
+    let mut changed = change(&mut ws, &asset, verb, dry_run, confirm_many)?;
+    if changed.applied && verb == BulkVerb::Hide {
+        // With the photos that were hidden already, so that the same command again asks again.
+        let hidden = ws.hidden_files(Some(&asset));
+        changed.share_links = Some(match crate::session_store() {
+            Ok(store) => share::after_hiding(&RemoteConfig::from_env(), &store, &hidden).await,
+            Err(error) => LinksAfterHiding::unchecked(error.to_string()),
+        });
+    }
     finish(args.json, &changed, |changed| {
         for change in &changed.assets {
             println!("{}", change.asset_id);
@@ -66,6 +79,9 @@ pub(crate) fn run(command: StackCommands) -> Result<()> {
             println!("{count} photos {done}.");
         }
         left_behind::show(&changed.left_behind);
+        if let Some(links) = &changed.share_links {
+            share::render_after_hiding(links);
+        }
     })
 }
 
@@ -106,6 +122,7 @@ fn change(
             })
             .collect(),
         left_behind,
+        share_links: None,
     })
 }
 

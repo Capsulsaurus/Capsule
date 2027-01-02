@@ -21,6 +21,12 @@
 //! `UPDATE … WHERE owner_id = $2 AND revoked_at IS NULL`, whose row count is the answer. The
 //! owner check and the write cannot be separated, so two concurrent revocations cannot race
 //! into one being lost — which for a revocation is the direction that keeps a link alive.
+//!
+//! # `live_of` reads no more than a page
+//!
+//! The candidate links are cut to a page before their serve sets are joined, and a running count
+//! of addresses drops the ones past the page's bound in the database, so a page of large album
+//! links never leaves it whole. `COLLATE "C"` is the byte order the in-memory store has.
 
 use std::collections::BTreeSet;
 
@@ -31,7 +37,10 @@ use sea_orm::{
 };
 use uuid::Uuid;
 
-use super::{IssueOutcome, ShareRecord, ShareStore};
+use super::{
+    IssueOutcome, LIVE_PAGE_ADDRESSES, LIVE_PAGE_LINKS, LivePage, LiveShare, ShareRecord,
+    ShareStore, page_of,
+};
 use crate::blob::ContentAddress;
 use crate::postgres::address;
 use crate::postgres::error::Port;
@@ -242,6 +251,79 @@ impl ShareStore for PostgresShares {
                 tracing::info!(%owner, "a share link was revoked");
             }
             Ok(revoked)
+        })
+    }
+
+    fn live_of<'a>(
+        &'a self,
+        owner: &'a UserId,
+        now: jiff::Timestamp,
+        after: Option<&'a str>,
+    ) -> StoreFuture<'a, LivePage> {
+        Box::pin(async move {
+            // `addresses_before` counts what the links ahead in the page name, so the link that
+            // crosses the bound still comes back, and so does the second when the first alone
+            // crosses it: one link too many is how `page_of` knows that there is a next page.
+            let rows = self
+                .connection
+                .query_all_raw(Statement::from_sql_and_values(
+                    DbBackend::Postgres,
+                    "WITH candidate AS ( \
+                       SELECT opaque_id, metadata, wrapped_secret IS NOT NULL AS has_passphrase, \
+                              expires_at \
+                       FROM shares \
+                       WHERE owner_id = $1 AND revoked_at IS NULL \
+                         AND (expires_at IS NULL OR expires_at > $2) \
+                         AND ($3::text IS NULL OR opaque_id COLLATE \"C\" > $3) \
+                       ORDER BY opaque_id COLLATE \"C\" LIMIT $4 \
+                     ), counted AS ( \
+                       SELECT c.*, COALESCE(SUM(n.addresses) OVER ( \
+                                ORDER BY c.opaque_id COLLATE \"C\" \
+                                ROWS BETWEEN UNBOUNDED PRECEDING AND 1 PRECEDING), 0) \
+                              AS addresses_before, \
+                              ROW_NUMBER() OVER (ORDER BY c.opaque_id COLLATE \"C\") AS place \
+                       FROM candidate c CROSS JOIN LATERAL ( \
+                         SELECT COUNT(*) AS addresses FROM share_serves v \
+                         WHERE v.opaque_id = c.opaque_id AND v.address <> c.metadata) n \
+                     ) \
+                     SELECT k.opaque_id, k.has_passphrase, k.expires_at, v.address \
+                     FROM counted k \
+                     LEFT JOIN share_serves v \
+                       ON v.opaque_id = k.opaque_id AND v.address <> k.metadata \
+                     WHERE k.addresses_before <= $5 OR k.place = 2 \
+                     ORDER BY k.opaque_id COLLATE \"C\"",
+                    [
+                        Value::from(owner.as_str().to_owned()),
+                        Value::from(to_micros(now)),
+                        Value::from(after.map(str::to_owned)),
+                        Value::from(i64::try_from(LIVE_PAGE_LINKS + 1).unwrap_or(i64::MAX)),
+                        Value::from(i64::try_from(LIVE_PAGE_ADDRESSES).unwrap_or(i64::MAX)),
+                    ],
+                ))
+                .await
+                .map_err(PORT.failing("listing an account's live share links"))?;
+            let failed = PORT.failing("listing an account's live share links");
+            let mut links: Vec<LiveShare> = Vec::new();
+            for row in &rows {
+                let opaque_id: String = row.try_get("", "opaque_id").map_err(&failed)?;
+                let address: Option<ContentAddress> =
+                    row.try_get("", "address").map_err(&failed)?;
+                if links.last().is_none_or(|link| link.opaque_id != opaque_id) {
+                    let expires_at: Option<i64> = row.try_get("", "expires_at").map_err(&failed)?;
+                    links.push(LiveShare {
+                        opaque_id,
+                        files: BTreeSet::new(),
+                        is_passphrase_protected: row
+                            .try_get("", "has_passphrase")
+                            .map_err(&failed)?,
+                        expires_at: optional_instant(expires_at)?,
+                    });
+                }
+                if let (Some(link), Some(address)) = (links.last_mut(), address) {
+                    link.files.insert(address);
+                }
+            }
+            Ok(page_of(links))
         })
     }
 

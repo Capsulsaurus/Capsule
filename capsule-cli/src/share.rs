@@ -1,4 +1,5 @@
-//! `capsule share create|open|revoke` — view-only share links on a real server (#654, #1469).
+//! `capsule share create|open|hidden|revoke` — view-only share links on a real server (#654, #1469,
+//! #2164).
 //!
 //! The CLI is a client: every leg here is a primitive somebody else owns, and this module only
 //! orders them.
@@ -27,6 +28,12 @@
 //! decrypts each file into the output folder. A file is named by its asset id and content type,
 //! never by a name the issuer chose, and gets that name only once all of it has authenticated.
 //!
+//! `hidden` asks the server for the account's live links, each with the addresses of the files it
+//! names, and compares them with the addresses of the library's hidden photos
+//! ([`Workspace::hidden_files`]). The server cannot do it: it knows files, and not which photo one is
+//! or that it is hidden. `capsule stack hide` asks the same of the photos it just hid
+//! (`after_hiding`), when the photos are hidden already, so no answer of the server's undoes that.
+//!
 //! `revoke` checks the opaque id's shape locally and calls [`ShareClient::revoke`]. The server
 //! answers `204` whether the link was the caller's, was already revoked, or never existed, so a
 //! success says the link is not live for this account, which is what the user asked for.
@@ -34,10 +41,11 @@
 //! The library's own link record ([`capsule_core::sharing::ShareLinkRecord`]) is in-memory and
 //! is not persisted by the workspace, so revocation is server-side only, by opaque id.
 
-use std::collections::HashSet;
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::fs::{self, File};
 use std::io::BufWriter;
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use capsule_core::crypto::hash::Hash32;
 use capsule_core::sharing::{
@@ -46,10 +54,11 @@ use capsule_core::sharing::{
 use capsule_core::sidecar::ExportPrivacy;
 use capsule_library::lifecycle::Workspace;
 use capsule_sdk::share::open::{OpenShareError, ShareUrl, SharedLink};
-use capsule_sdk::share::{ShareClient, ShareError, share_url};
+use capsule_sdk::share::{ListedShare, ShareClient, ShareError, share_url};
 use colored::Colorize as _;
 use thiserror::Error;
 use tracing::instrument;
+use uuid::Uuid;
 
 use crate::i18n::error_message;
 use crate::output::say;
@@ -117,6 +126,9 @@ impl std::fmt::Debug for IssuedShare {
             .finish()
     }
 }
+
+/// How long the server may take to list the account's links.
+const LIST_TIMEOUT: Duration = Duration::from_secs(20);
 
 /// Everything `capsule share` can fail with.
 #[derive(Debug, Error)]
@@ -372,6 +384,143 @@ pub async fn revoke(
     Ok(id)
 }
 
+/// The hidden photos of a library by the address a link names them under, as
+/// [`Workspace::hidden_files`] gives them.
+type HiddenFiles = BTreeMap<Hash32, BTreeMap<Uuid, Uuid>>;
+
+/// One live link that still shows hidden photos.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct LinkWithHidden {
+    /// The link's opaque id: what `capsule share revoke` takes.
+    pub opaque_id: String,
+    /// Whether a viewer also needs the link passphrase.
+    pub passphrase_protected: bool,
+    /// When it stops opening, RFC 3339, if ever.
+    pub expires_at: Option<String>,
+    /// How many hidden photos it shows, each stack counted once and an attached file with its photo.
+    pub hidden_photos: usize,
+    /// The asset of each hidden file it names.
+    pub asset_ids: BTreeSet<Uuid>,
+}
+
+/// What the account's links still show of a library's hidden photos.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct HiddenInLinks {
+    /// The server that was asked. The links of any other are not known to it.
+    pub server: String,
+    /// How many live links the account has there.
+    pub live_links: usize,
+    /// Those with hidden photos in them.
+    pub links: Vec<LinkWithHidden>,
+}
+
+// The links are a finding for the person to act on, and the check itself ran whole.
+crate::output::complete!(HiddenInLinks);
+
+/// The links among `listed` that name one of `hidden`.
+#[must_use]
+fn with_hidden(listed: &[ListedShare], hidden: &HiddenFiles) -> Vec<LinkWithHidden> {
+    listed
+        .iter()
+        .filter_map(|link| {
+            let found = link
+                .files
+                .iter()
+                .filter_map(|file| hidden.get(file))
+                .flatten();
+            let (asset_ids, photos): (BTreeSet<Uuid>, BTreeSet<Uuid>) = found.unzip();
+            (!asset_ids.is_empty()).then(|| LinkWithHidden {
+                opaque_id: link.opaque_id.clone(),
+                passphrase_protected: link.is_passphrase_protected,
+                expires_at: link.expires_at.clone(),
+                hidden_photos: photos.len(),
+                asset_ids,
+            })
+        })
+        .collect()
+}
+
+/// `capsule share hidden`: the signed-in account's live links that name one of `hidden`.
+///
+/// # Errors
+///
+/// What the session or the server answered. A list that was read in part is an error, never a
+/// shorter answer.
+#[instrument(skip_all, fields(addresses = hidden.len()))]
+pub async fn hidden_in_links(
+    remote: &RemoteConfig,
+    store: &SessionStore,
+    hidden: &HiddenFiles,
+) -> Result<HiddenInLinks, ShareCommandError> {
+    let session = remote::resume_session(remote, store).await?;
+    let asking = async {
+        let client = ShareClient::new(session.clone(), &remote.sync_endpoint)?;
+        tokio::time::timeout(LIST_TIMEOUT, client.list())
+            .await
+            .map_err(|_| ShareError::Transport(format!("no answer in {LIST_TIMEOUT:?}")))?
+            .map_err(ShareCommandError::from)
+    };
+    let listed = asking.await;
+    remote::checkpoint(store, &session).await;
+    let listed = listed?;
+    let found = HiddenInLinks {
+        server: remote.sync_endpoint.clone(),
+        live_links: listed.len(),
+        links: with_hidden(&listed, hidden),
+    };
+    tracing::info!(
+        live_links = found.live_links,
+        with_hidden = found.links.len(),
+        "share: the account's links were compared with the hidden photos"
+    );
+    Ok(found)
+}
+
+/// What `capsule stack hide` reports of the links that still show what it hid.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct LinksAfterHiding {
+    /// Whether the server answered. When it did not, `links` is empty and says nothing.
+    pub checked: bool,
+    /// The links that still show one of the photos.
+    pub links: Vec<LinkWithHidden>,
+    /// Why the links were not checked, in English.
+    pub reason: Option<String>,
+}
+
+impl LinksAfterHiding {
+    /// The links were not checked, for `reason`, which is made to end as a sentence.
+    pub(crate) fn unchecked(mut reason: String) -> Self {
+        if !reason.ends_with(['.', '!', '?']) {
+            reason.push('.');
+        }
+        Self {
+            checked: false,
+            links: Vec::new(),
+            reason: Some(reason),
+        }
+    }
+}
+
+/// Which links still show one of `hidden`, which are hidden by now. Never an error: a hide is done
+/// whether or not the server can be asked.
+pub(crate) async fn after_hiding(
+    remote: &RemoteConfig,
+    store: &SessionStore,
+    hidden: &HiddenFiles,
+) -> LinksAfterHiding {
+    match hidden_in_links(remote, store, hidden).await {
+        Ok(found) => LinksAfterHiding {
+            checked: true,
+            links: found.links,
+            reason: None,
+        },
+        Err(error) => {
+            tracing::info!(%error, "the links were not checked after a hide");
+            LinksAfterHiding::unchecked(describe_list_error(&error))
+        }
+    }
+}
+
 /// What a successful `capsule share open` found and saved.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 pub struct OpenedShare {
@@ -494,6 +643,66 @@ pub fn left_out_note(hidden: usize) -> Option<String> {
     }
 }
 
+/// One link with hidden photos in it, in one line: its id, what it shows, until when.
+fn describe_link(link: &LinkWithHidden) -> String {
+    let photos = match link.hidden_photos {
+        1 => "1 hidden photo".to_owned(),
+        count => format!("{count} hidden photos"),
+    };
+    let until = match &link.expires_at {
+        Some(at) => format!("until {at}"),
+        None => "with no end".to_owned(),
+    };
+    format!("{}  shows {photos}, {until}", link.opaque_id)
+}
+
+/// What revoking does, and what it does not undo.
+const HOW_TO_REVOKE: &str = "Stop a link with 'capsule share revoke <id>', and share the album again \
+                             if you still want to. Whoever opened the link may have saved the photos.";
+
+/// What the list of a server cannot tell.
+fn beyond_the_list(server: &str) -> String {
+    format!(
+        "Only the links of your account on {server} were checked, and only for photos this library has \
+         and knows to be hidden. Links you made with another account or on another server are not in \
+         the list."
+    )
+}
+
+/// Print what `capsule share hidden` found.
+pub fn render_hidden(found: &HiddenInLinks) {
+    for link in &found.links {
+        say(describe_link(link));
+    }
+    match found.links.len() {
+        0 => say("No live link shows a hidden photo.".green()),
+        1 => say("1 live link shows hidden photos.".yellow()),
+        count => say(format!("{count} live links show hidden photos.").yellow()),
+    }
+    if !found.links.is_empty() {
+        say(HOW_TO_REVOKE);
+    }
+    say(beyond_the_list(&found.server));
+}
+
+/// Print what `capsule stack hide` knows of the links that still show what it hid.
+pub(crate) fn render_after_hiding(found: &LinksAfterHiding) {
+    if let Some(reason) = &found.reason {
+        say(format!(
+            "Share links were not checked: {reason} A link made before may still show these photos. \
+             'capsule share hidden' lists such links."
+        ));
+    }
+    if found.links.is_empty() {
+        return;
+    }
+    say("Share links that still show them:".yellow());
+    for link in &found.links {
+        say(describe_link(link));
+    }
+    say(HOW_TO_REVOKE);
+}
+
 /// Print what `capsule share create` registered: the count, the URL on a line of its own so it
 /// can be copied or piped, how to revoke it, and what the recipient needs besides the URL.
 pub fn render_issued(issued: &IssuedShare) {
@@ -595,6 +804,21 @@ pub fn describe_error(error: &ShareCommandError) -> String {
             Some(code) => error_message(code),
             None => other.to_string(),
         },
+    }
+}
+
+/// [`describe_error`] for a failure to list the account's links: what a server without the list
+/// answers, and a request that got no whole answer, are said for the list.
+#[must_use]
+pub fn describe_list_error(error: &ShareCommandError) -> String {
+    match error {
+        ShareCommandError::Share(ShareError::Unexpected {
+            status: 404 | 405, ..
+        }) => "The server cannot list share links. It may be too old.".to_owned(),
+        ShareCommandError::Share(ShareError::Transport(cause)) => {
+            format!("The server could not be reached, or did not answer whole: {cause}")
+        }
+        other => describe_error(other),
     }
 }
 

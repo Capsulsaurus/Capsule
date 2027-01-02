@@ -167,7 +167,7 @@ export const API_GROUPS = [
         slug: 'shares',
         label: 'Share links',
         description:
-            'Issuing and revoking a share link, and the unauthenticated surface that serves one.',
+            'Issuing, listing, and revoking share links, and the unauthenticated surface that serves one.',
         pathPrefixes: ['/v1/shares', '/s/'],
         design: ['/design/share-links/'],
     },

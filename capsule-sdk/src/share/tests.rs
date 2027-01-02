@@ -10,6 +10,8 @@
 //! | `a_malformed_refusal_carries_its_code` / `an_unavailable_store_carries_its_code` / `a_forbidden_issue_is_unauthorized` | refusals are switchable by code |
 //! | `an_echo_for_another_link_is_refused` | the server cannot confirm a link this client did not send |
 //! | `revoke_deletes_the_link` / `a_refused_revoke_carries_its_code` | the revoke path |
+//! | `the_list_is_read_page_by_page` / `a_list_that_cannot_be_read_whole_is_refused` | every page is asked for, and a broken one is never a shorter list |
+//! | `every_declared_list_refusal_maps_to_its_class` | as for issue and revoke |
 //! | `the_url_puts_the_secret_in_the_fragment` | the recipient URL's shape |
 //! | `every_declared_issue_refusal_maps_to_its_class` / `every_declared_revoke_refusal_maps_to_its_class` | each documented status lands in its `ShareError` variant with its code |
 //! | `a_session_that_cannot_mint_a_bearer_is_unauthorized` | a dead session is an auth failure, and nothing reaches the share routes |
@@ -511,4 +513,153 @@ fn the_url_puts_the_secret_in_the_fragment() {
             link.fragment_hex()
         )
     );
+}
+
+/// The list's `200`, of links given as their opaque id, files and expiry.
+fn listing(links: &[(&str, &[Hash32], Option<u64>)], next: Option<&str>) -> MockResponse {
+    let links: Vec<_> = links
+        .iter()
+        .map(|(id, files, expires_in)| {
+            let files: Vec<String> = files.iter().map(Hash32::to_hex).collect();
+            let mut link = serde_json::json!({
+                "opaque_id": id, "files": files, "passphrase_protected": expires_in.is_none(),
+            });
+            if let Some(seconds) = expires_in {
+                link["expires_in"] = (*seconds).into();
+            }
+            link
+        })
+        .collect();
+    let mut body = serde_json::json!({ "links": links });
+    if let Some(next) = next {
+        body["next"] = next.into();
+    }
+    MockResponse::new(200, "OK").json_body(body.to_string())
+}
+
+#[tokio::test]
+async fn the_list_is_read_page_by_page() {
+    let (first, second) = ("1".repeat(32), "2".repeat(32));
+    let (one, two) = (Hash32([1; 32]), Hash32([2; 32]));
+    let ids = (first.clone(), second.clone());
+    let (_server, client, seen) = recording(move |request| {
+        if request.query.contains("after=") {
+            listing(&[(&ids.1, &[], Some(60))], None)
+        } else {
+            listing(&[(&ids.0, &[one, two], None)], Some(&ids.0))
+        }
+    })
+    .await;
+
+    let links = client.list().await.unwrap();
+    assert_eq!(links.len(), 2);
+    assert_eq!(
+        links[0],
+        ListedShare {
+            opaque_id: first.clone(),
+            files: vec![one, two],
+            is_passphrase_protected: true,
+            expires_at: None,
+        }
+    );
+    assert_eq!(links[1].opaque_id, second);
+    assert!(links[1].expires_at.is_some());
+
+    let requests = seen.lock().unwrap();
+    assert!(requests.iter().all(|request| request.method == "GET"));
+    assert!(
+        requests
+            .iter()
+            .all(|request| request.header("authorization") == Some("Bearer test-access"))
+    );
+    let asked: Vec<(&str, &str)> = requests
+        .iter()
+        .map(|request| (request.path.as_str(), request.query.as_str()))
+        .collect();
+    let next = format!("after={first}");
+    assert_eq!(asked, [("/v1/shares", ""), ("/v1/shares", &next)]);
+}
+
+#[test]
+fn a_listed_expiry_is_placed_on_this_devices_clock() {
+    let wire = serde_json::from_value(serde_json::json!({
+        "opaque_id": "1".repeat(32), "files": [], "passphrase_protected": false, "expires_in": 90,
+    }))
+    .unwrap();
+    let now = "2026-01-01T00:00:00Z".parse().unwrap();
+    let listed = ListedShare::read(wire, now).unwrap();
+    assert_eq!(listed.expires_at.as_deref(), Some("2026-01-01T00:01:30Z"));
+}
+
+/// A list that would be cut short says nothing of the links it lacks, so it is no list.
+#[tokio::test]
+async fn a_list_that_cannot_be_read_whole_is_refused() {
+    let (_server, client, seen) = recording(|_| listing(&[], Some(&"1".repeat(32)))).await;
+    let error = client.list().await.unwrap_err();
+    assert!(matches!(error, ShareError::Transport(_)), "{error:?}");
+    assert_eq!(seen.lock().unwrap().len(), 2, "the same page twice ends it");
+
+    let (_server, client, _) = recording(|_| {
+        MockResponse::new(200, "OK").json_body(
+            r#"{"links":[{"opaque_id":"a","files":["beef"],"passphrase_protected":false}]}"#,
+        )
+    })
+    .await;
+    let error = client.list().await.unwrap_err();
+    assert!(matches!(error, ShareError::Transport(_)), "{error:?}");
+
+    // The second page fails.
+    let (_server, client, _) = recording(|request| {
+        if request.query.contains("after=") {
+            problem(503, "Service Unavailable", error_codes::SHARE_UNAVAILABLE)
+        } else {
+            listing(&[], Some(&"1".repeat(32)))
+        }
+    })
+    .await;
+    let error = client.list().await.unwrap_err();
+    assert!(matches!(error, ShareError::Unavailable { .. }), "{error:?}");
+}
+
+#[tokio::test]
+async fn every_declared_list_refusal_maps_to_its_class() {
+    let cases: [RefusalCase; 6] = [
+        (
+            400,
+            "Bad Request",
+            Some(error_codes::SHARE_MALFORMED),
+            |e| matches!(e, ShareError::Malformed { .. }),
+        ),
+        (401, "Unauthorized", Some(REFUSED_CREDENTIAL), |e| {
+            matches!(e, ShareError::Unauthorized { .. })
+        }),
+        (
+            403,
+            "Forbidden",
+            Some(error_codes::REQUEST_FORBIDDEN),
+            |e| matches!(e, ShareError::Unauthorized { .. }),
+        ),
+        (
+            413,
+            "Payload Too Large",
+            Some(error_codes::REQUEST_TOO_LARGE),
+            |e| matches!(e, ShareError::Unexpected { status: 413, .. }),
+        ),
+        (
+            503,
+            "Service Unavailable",
+            Some(error_codes::SHARE_UNAVAILABLE),
+            |e| matches!(e, ShareError::Unavailable { .. }),
+        ),
+        // A server from before the list: the path is there, and the method is not.
+        (405, "Method Not Allowed", None, |e| {
+            matches!(e, ShareError::Unexpected { status: 405, .. })
+        }),
+    ];
+    for (status, reason, code, expected) in cases {
+        let (_server, client, _) = recording(move |_| refusal_response(status, reason, code)).await;
+        let error = client.list().await.unwrap_err();
+        assert!(expected(&error), "{status}: {error:?}");
+        assert_eq!(error.error_code(), code, "{status}");
+    }
 }

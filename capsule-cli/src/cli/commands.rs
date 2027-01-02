@@ -482,7 +482,7 @@ pub(crate) enum Commands {
         #[command(subcommand)]
         command: MetadataCommands,
     },
-    /// Issue and revoke view-only share links on the server
+    /// Issue and revoke view-only share links on the server, and find those with hidden photos
     Share {
         #[command(subcommand)]
         command: ShareCommands,
@@ -2008,6 +2008,22 @@ pub(crate) enum ShareCommands {
         link_passphrase_stdin: bool,
         /// Print the outcome as one JSON document on stdout: what was shared, and each file's asset
         /// id, content type, size, path, and whether it was written
+        #[arg(long)]
+        json: bool,
+    },
+    /// List the links of your account that still show a photo you have hidden, with the id that
+    /// revokes each one. A photo that is hidden after its link was made stays in that link
+    Hidden {
+        /// Path to the Capsule library, which knows what is hidden. The server does not
+        #[arg(long, value_name = "PATH")]
+        library: PathBuf,
+        /// Read the library passphrase from stdin instead of prompting, so the command
+        /// works in scripts and CI where there is no terminal.
+        #[arg(long)]
+        passphrase_stdin: bool,
+        /// Print the outcome as one JSON document on stdout: the server asked, how many live links
+        /// the account has there, and each link with hidden photos: its opaque id, whether it is
+        /// passphrase-protected, its expiry, and the hidden photos it still shows
         #[arg(long)]
         json: bool,
     },

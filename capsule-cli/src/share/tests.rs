@@ -311,3 +311,111 @@ fn a_server_refusal_is_described_by_its_error_code() {
         "Capsule couldn't reach that share. Please try again."
     );
 }
+
+fn listed(id: &str, files: &[Hash32]) -> ListedShare {
+    ListedShare {
+        opaque_id: id.to_owned(),
+        files: files.to_vec(),
+        is_passphrase_protected: false,
+        expires_at: None,
+    }
+}
+
+/// Links are told apart by the files they name, and a photo is counted once whatever number of its
+/// files the link has.
+#[test]
+fn only_a_link_that_names_a_hidden_file_is_reported() {
+    let [photo, raw, other, stack] = std::array::from_fn(|_| Uuid::now_v7());
+    let at = |byte| Hash32([byte; 32]);
+    let hidden: HiddenFiles = [
+        (at(1), BTreeMap::from([(photo, stack)])),
+        (at(2), BTreeMap::from([(raw, stack)])),
+        (at(3), BTreeMap::from([(other, other)])),
+    ]
+    .into();
+    let links = [
+        listed("a", &[at(1), at(2), at(9)]),
+        listed("b", &[at(9)]),
+        listed("c", &[at(3), at(1)]),
+        listed("d", &[]),
+    ];
+    let found = with_hidden(&links, &hidden);
+    let found: Vec<_> = found
+        .iter()
+        .map(|link| (link.opaque_id.as_str(), link.hidden_photos, &link.asset_ids))
+        .collect();
+    assert_eq!(
+        found,
+        [
+            ("a", 1, &BTreeSet::from([photo, raw])),
+            ("c", 2, &BTreeSet::from([photo, other])),
+        ]
+    );
+    assert!(with_hidden(&links, &HiddenFiles::new()).is_empty());
+}
+
+/// A server that takes the connection and never answers ends the wait, and a hide that is done
+/// says that the links were not checked.
+#[tokio::test(start_paused = true)]
+async fn a_server_that_never_answers_leaves_the_links_unchecked() {
+    let silent = tokio::net::TcpListener::bind("127.0.0.1:0")
+        .await
+        .expect("a port");
+    let endpoint = format!("http://{}", silent.local_addr().expect("an address"));
+    let fixture = EmptyScopeFixture::with_assets(0);
+    fixture
+        .store
+        .save(&capsule_sdk::auth::PersistedSession {
+            access_token: "access".to_owned().into(),
+            refresh_token: "refresh".to_owned().into(),
+            access_expires_at_unix: 4_102_444_800,
+        })
+        .expect("a session");
+    let remote = RemoteConfig::for_server(&endpoint);
+    let told = after_hiding(&remote, &fixture.store, &HiddenFiles::new()).await;
+    assert!(!told.checked);
+    let reason = told.reason.expect("a reason");
+    assert!(reason.contains("could not be reached"), "{reason}");
+}
+
+/// Only a command that lists the links speaks of the list, and each keeps what broke the connection.
+#[test]
+fn a_failed_list_is_described_apart_from_a_failed_create_or_revoke() {
+    for status in [404, 405] {
+        let error = ShareCommandError::Share(ShareError::Unexpected { status, code: None });
+        assert!(describe_list_error(&error).contains("too old"), "{status}");
+        let other = describe_error(&error);
+        assert!(other.contains(&status.to_string()), "{other}");
+        assert!(!other.contains("list"), "{other}");
+    }
+    let error = ShareCommandError::Share(ShareError::Transport("dns error".to_owned()));
+    assert!(describe_list_error(&error).contains("could not be reached"));
+    for described in [describe_list_error(&error), describe_error(&error)] {
+        assert!(described.contains("dns error"), "{described}");
+    }
+}
+
+/// Another sentence follows the reason.
+#[test]
+fn the_reason_the_links_were_not_checked_ends_as_a_sentence() {
+    let unauthorized = ShareCommandError::Share(ShareError::Unauthorized { code: None });
+    let too_old = ShareCommandError::Share(ShareError::Unexpected {
+        status: 404,
+        code: None,
+    });
+    for (error, end) in [(unauthorized, "authorized."), (too_old, "too old.")] {
+        let told = LinksAfterHiding::unchecked(describe_list_error(&error));
+        let reason = told.reason.expect("a reason");
+        assert!(reason.ends_with(end), "{reason}");
+    }
+}
+
+#[test]
+fn the_list_says_what_it_cannot_know() {
+    let note = beyond_the_list("https://capsule.example");
+    assert!(
+        note.contains("your account on https://capsule.example"),
+        "{note}"
+    );
+    assert!(note.contains("another server"), "{note}");
+}
