@@ -63,8 +63,9 @@ pub struct DerivativesToMake {
     pub previews_missing: usize,
     /// Previews that were made and are gone, empty or short.
     pub previews_torn: usize,
-    /// Photos that lack one that is not made, because it may have been sent and the record of it is
-    /// lost.
+    /// Photos that lack one that is not made, because the photo may have been sent and nothing here
+    /// says which the server has: the record of them is lost, or names an `original` marker that an
+    /// early build may have sent.
     pub maybe_sent: usize,
     /// Photos whose record of thumbnails cannot be read, as one of a newer version. They are left.
     pub unread: usize,

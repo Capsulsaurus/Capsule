@@ -167,6 +167,9 @@ pub struct AssetBlobs {
     /// The original's width and height, from the signed sidecar's `dimensions`. They are how a
     /// reader knows that a small original is its own thumbnail and that none is missing.
     pub dimensions: Option<(u32, u32)>,
+    /// The original's media type, from the signed sidecar's `content_type`. An original in a format
+    /// that not every client shows stands for no tier, and neither does one whose type is not given.
+    pub content_type: Option<String>,
 }
 
 impl AssetBlobs {
@@ -214,8 +217,8 @@ pub enum DerivativeQuarantine {
     /// that name the same predecessor, which a receiver cannot choose between.
     Rejected(RejectReason),
     /// It is the `original` marker, which its writer keeps to itself. It verifies, so the role's
-    /// chain goes on behind it, and nothing acts on it: the sidecar's `dimensions` say that the
-    /// original is the tier.
+    /// chain goes on behind it, and nothing acts on it: the sidecar's `dimensions` and
+    /// `content_type` say whether the original is the tier.
     LocalMarker,
 }
 
@@ -1468,8 +1471,8 @@ pub enum FetchResolution {
         /// The ciphertext bytes (integrity-verified).
         bytes: Vec<u8>,
     },
-    /// The original's dimensions are within the tier's cap, so the original is the tier and
-    /// nothing was fetched. Never a missing derivative.
+    /// The original's dimensions are within the tier's cap and every client shows its format, so the
+    /// original is the tier and nothing was fetched. Never a missing derivative.
     ReferencesOriginal {
         /// The representation that the original satisfies.
         representation: Representation,
@@ -1496,7 +1499,7 @@ pub enum FetchResolution {
 /// Before any byte moves, a thumbnail or preview is resolved against its signed manifest
 /// in [`AssetBlobs::derivative_manifests`]:
 ///
-/// - no blob, and an original within the tier's cap →
+/// - no blob, and an original within the tier's cap in a format every client shows →
 ///   [`FetchResolution::ReferencesOriginal`], no fetch.
 /// - a format outside the closed still set, or no AMK epoch →
 ///   [`DegradeReason::ManifestRejected`], no fetch (the receiver half of the tier table's
@@ -1612,7 +1615,8 @@ fn plan_opening<K: AmkSource>(
     let blob = asset.blob_for(desired);
     if blob.is_none()
         && let Some((width, height)) = asset.dimensions
-        && original_satisfies(role, width, height)
+        && let Some(content_type) = &asset.content_type
+        && original_satisfies(role, content_type, width, height)
     {
         return Err(PreFetch::ReferencesOriginal);
     }

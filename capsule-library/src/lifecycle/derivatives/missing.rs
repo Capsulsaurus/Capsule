@@ -15,7 +15,7 @@ use std::time::Duration;
 use capsule_core::crypto::hash::{self, Hash32};
 use capsule_core::crypto::keys::{Amk, AmkVersion};
 use capsule_core::crypto::provenance::{DerivativeManifest, DerivativeRole};
-use capsule_core::derivative_format::{DerivativeFormat, is_original_marker};
+use capsule_core::derivative_format::{DerivativeFormat, is_original_marker, is_shown_everywhere};
 use capsule_core::media::{
     DerivativeTier, EncodedStill, MediaError, SealedDerivative, StillFormat, StillVariant,
     encode_still_derivatives, still_variants,
@@ -53,7 +53,8 @@ pub struct MissingDerivatives {
     /// Photos whose original is not on this device, or that another device added. That device's
     /// derivatives come from the server.
     pub elsewhere: usize,
-    /// Photos that may have been sent and whose record of derivatives does not say what was. A
+    /// Photos that may have been sent, where nothing here says which derivatives the server has: the
+    /// record of them is lost, or names an `original` marker that an early build may have sent. A
     /// later push can make what the server does not have, once the feed lists the photo without it.
     pub maybe_sent: usize,
     /// Photos nothing could be made of, or not everything, and why.
@@ -115,8 +116,14 @@ struct Kept {
     refused: Vec<StillVariant>,
 }
 
-/// The variants that `manifests` name none of and this build can encode. A tier the original stands
-/// for is complete.
+/// Whether `manifest` is an `original` marker that does not stand: an earlier build wrote it for a
+/// photo in a format that not every client shows, such as a HEIC. Its tier is missing.
+fn is_void_marker(asset: &AssetState, manifest: &DerivativeManifest) -> bool {
+    is_original_marker(manifest) && !is_shown_everywhere(&asset.sidecar.content_type)
+}
+
+/// The variants that `manifests`, none of them a void marker, name none of and this build can encode.
+/// A tier the original stands for is complete.
 fn missing_from(manifests: &[DerivativeManifest]) -> Vec<StillVariant> {
     still_variants(DerivativeTier::GENERATED)
         .into_iter()
@@ -427,7 +434,8 @@ impl Workspace {
                 return;
             }
         };
-        let manifests = record.manifests();
+        let mut manifests = record.manifests();
+        manifests.retain(|manifest| !is_void_marker(asset, manifest));
         let has = |role| manifests.iter().any(|m| m.core.role == role);
         if has(DerivativeRole::Thumbnail) && self.is_known_sent(asset) {
             return;
@@ -542,11 +550,13 @@ impl Workspace {
         let is_whole = |manifest: &&DerivativeManifest| {
             let core = &manifest.core;
             let name = derivative_role_name(core.role);
-            is_original_marker(manifest)
-                || read_derivative_bytes(&dir, &stem, name, &core.format).is_some_and(|bytes| {
-                    self.derivative_ciphertext(asset, album, album.current_epoch, manifest, &bytes)
-                        .is_some()
-                })
+            if is_original_marker(manifest) {
+                return !is_void_marker(asset, manifest);
+            }
+            read_derivative_bytes(&dir, &stem, name, &core.format).is_some_and(|bytes| {
+                self.derivative_ciphertext(asset, album, album.current_epoch, manifest, &bytes)
+                    .is_some()
+            })
         };
         manifests.iter().filter(is_whole).cloned().collect()
     }
@@ -618,15 +628,17 @@ impl Workspace {
     fn has_signed_size(&self, asset: &AssetState, manifest: &DerivativeManifest) -> bool {
         let core = &manifest.core;
         let ending = DerivativeFormat::parse(&core.format).and_then(DerivativeFormat::extension);
-        is_original_marker(manifest)
-            || ending.is_some_and(|ending| {
-                let stem = asset.asset_id.simple();
-                let name = derivative_role_name(core.role);
-                let picture = self
-                    .pictures_dir(&self.home_folder(asset))
-                    .join(format!("{stem}.{name}.{ending}"));
-                fs::metadata(picture).is_ok_and(|meta| meta.len() == core.plaintext_size)
-            })
+        if is_original_marker(manifest) {
+            return !is_void_marker(asset, manifest);
+        }
+        ending.is_some_and(|ending| {
+            let stem = asset.asset_id.simple();
+            let name = derivative_role_name(core.role);
+            let picture = self
+                .pictures_dir(&self.home_folder(asset))
+                .join(format!("{stem}.{name}.{ending}"));
+            fs::metadata(picture).is_ok_and(|meta| meta.len() == core.plaintext_size)
+        })
     }
 
     /// What is recorded of the derivatives of `asset`.
@@ -667,19 +679,32 @@ impl Workspace {
     /// A record is flushed before anything is sent, so one that was not lost names all that was. One
     /// made after a loss must not pass for it. So a record is taken for whole when it names a
     /// thumbnail, and a thumbnail is begun only where that leaves no other tier unaccounted for.
+    ///
+    /// A void marker names nothing. Early builds sent markers, so a tier with one is begun only where
+    /// the feed lists the photo without that tier: a server may have the marker at the chain's start.
     fn lost_tiers(
         &self,
         asset: &AssetState,
         manifests: &[DerivativeManifest],
     ) -> Vec<DerivativeRole> {
-        let is_named = |role| manifests.iter().any(|m| m.core.role == role);
-        if is_named(DerivativeRole::Thumbnail) || !self.may_be_sent(asset) {
+        let (void, named): (Vec<_>, Vec<_>) =
+            manifests.iter().partition(|m| is_void_marker(asset, m));
+        let is_in = |those: &[&DerivativeManifest], role| those.iter().any(|m| m.core.role == role);
+        let is_whole = is_in(&named, DerivativeRole::Thumbnail);
+        if (is_whole && void.is_empty()) || !self.may_be_sent(asset) {
             return Vec::new();
         }
         let tiers = DerivativeTier::GENERATED.iter().map(|tier| tier.role());
         let mut lost: Vec<_> = tiers
-            .filter(|role| !is_named(*role) && !self.is_listed_without(&asset.asset_id, *role))
+            .filter(|role| {
+                !is_in(&named, *role)
+                    && (!is_whole || is_in(&void, *role))
+                    && !self.is_listed_without(&asset.asset_id, *role)
+            })
             .collect();
+        if is_whole {
+            return lost;
+        }
         if !lost.is_empty() && !lost.contains(&DerivativeRole::Thumbnail) {
             lost.push(DerivativeRole::Thumbnail);
         }

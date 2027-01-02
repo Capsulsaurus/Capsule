@@ -34,7 +34,7 @@ use capsule_core::crypto::hash::{self, Hash32};
 use capsule_core::crypto::keys::{Amk, AmkVersion};
 use capsule_core::crypto::primitives::{CRYPTO_SUITE_ID, PROTOCOL_VERSION};
 use capsule_core::crypto::provenance::{DerivativeManifest, DerivativeRole, KeyMode, ManifestCore};
-use capsule_core::derivative_format::{DerivativeFormat, is_original_marker};
+use capsule_core::derivative_format::{DerivativeFormat, is_original_marker, original_satisfies};
 use capsule_core::lqip::Lqip;
 use capsule_core::media::{
     DecodedImage, DerivativeContext, DerivativeSealer, DerivativeTier, EncodedStill,
@@ -192,9 +192,12 @@ impl DecodedStill {
 
 /// Whether the original is itself the preview, so that there is none to encode.
 fn preview_is_original(decoded: &DecodedImage) -> bool {
-    DerivativeTier::Preview
-        .max_long_edge()
-        .is_some_and(|cap| decoded.width().max(decoded.height()) <= cap)
+    original_satisfies(
+        DerivativeRole::Preview,
+        decoded.format.mime(),
+        decoded.width(),
+        decoded.height(),
+    )
 }
 
 /// What [`DecodedStill::derive`] made of a still. Only the sealing and the signatures are missing.

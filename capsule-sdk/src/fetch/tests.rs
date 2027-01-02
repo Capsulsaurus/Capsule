@@ -906,6 +906,7 @@ async fn preview_opens_through_the_preview_manifest() {
             manifest(DerivativeRole::Preview, "image/avif", &preview),
         ],
         dimensions: None,
+        content_type: None,
     };
     let source = serving(&preview);
     let held = BTreeSet::from([Representation::Lqip]);
@@ -1004,8 +1005,10 @@ async fn corrupt_after_resync_is_reported_as_corrupt() {
 /// dimensions say so, and no request is made. A thumbnail the feed does list is opened all the same.
 #[tokio::test]
 async fn an_original_within_the_cap_satisfies_the_thumbnail_without_a_fetch() {
+    let jpeg = || Some("image/jpeg".to_owned());
     let small = AssetBlobs {
         dimensions: Some((256, 8)),
+        content_type: jpeg(),
         ..AssetBlobs::default()
     };
     let source = serving(b"never served");
@@ -1021,12 +1024,14 @@ async fn an_original_within_the_cap_satisfies_the_thumbnail_without_a_fetch() {
     };
     let large = AssetBlobs {
         dimensions: Some((257, 8)),
+        content_type: jpeg(),
         ..AssetBlobs::default()
     };
     assert_eq!(open_thumbnail(&source, &large, &no_keys()).await, missing);
     let preview_at = async |width| {
         let asset = AssetBlobs {
             dimensions: Some((width, 8)),
+            content_type: jpeg(),
             ..AssetBlobs::default()
         };
         open_representation(
@@ -1048,6 +1053,7 @@ async fn an_original_within_the_cap_satisfies_the_thumbnail_without_a_fetch() {
     let sealed = seal(&album_key(), b"a thumbnail all the same");
     let listed = AssetBlobs {
         dimensions: Some((8, 8)),
+        content_type: jpeg(),
         ..thumbnail_asset(
             &sealed,
             vec![manifest(DerivativeRole::Thumbnail, "image/jxl", &sealed)],
@@ -1057,6 +1063,46 @@ async fn an_original_within_the_cap_satisfies_the_thumbnail_without_a_fetch() {
         open_thumbnail(&serving(&sealed), &listed, &reader_keys()).await,
         FetchResolution::Opened { .. }
     ));
+}
+
+/// **A small original that this client may not show is taken for no tier.** An earlier sender made none
+/// for it, so the tier is missing. One of a type nobody gave is no different. What a sender did make
+/// is opened.
+#[tokio::test]
+async fn a_small_original_not_every_client_shows_satisfies_no_tier() {
+    let source = serving(b"never served");
+    let types = ["image/heic", "image/avif", "image/x-adobe-dng"].map(|t| Some(t.to_owned()));
+    for content_type in types.into_iter().chain([None]) {
+        let small = AssetBlobs {
+            dimensions: Some((8, 8)),
+            content_type: content_type.clone(),
+            ..AssetBlobs::default()
+        };
+        for desired in [Representation::Thumbnail, Representation::Preview] {
+            let held = BTreeSet::from([Representation::Lqip]);
+            let resolution =
+                open_representation(&source, &small, desired, &held, &no_keys(), async || {}).await;
+            let missing = FetchResolution::Degraded {
+                shown: Representation::Lqip,
+                reason: DegradeReason::PermanentlyGone,
+            };
+            assert_eq!(resolution, missing, "{content_type:?}");
+        }
+
+        let sealed = seal(&album_key(), b"its own thumbnail");
+        let made = AssetBlobs {
+            dimensions: Some((8, 8)),
+            content_type,
+            ..thumbnail_asset(
+                &sealed,
+                vec![manifest(DerivativeRole::Thumbnail, "image/jpeg", &sealed)],
+            )
+        };
+        assert!(matches!(
+            open_thumbnail(&serving(&sealed), &made, &reader_keys()).await,
+            FetchResolution::Opened { .. }
+        ));
+    }
 }
 
 /// **The `original` marker is never acted on.** A peer that sends one has its tier refused.

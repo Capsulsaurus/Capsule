@@ -126,24 +126,45 @@ fn a_video_format_is_a_previews_and_a_segment_has_no_manifest() {
     }
 }
 
-/// The tier an original already is follows from its dimensions.
+/// The tier an original already is follows from its dimensions, in a format every client shows.
 #[test]
 fn an_original_within_the_cap_is_its_own_tier() {
-    let thumbnail = |w, h| original_satisfies(DerivativeRole::Thumbnail, w, h);
+    let thumbnail = |w, h| original_satisfies(DerivativeRole::Thumbnail, "image/jpeg", w, h);
     assert!(thumbnail(256, 256));
     assert!(thumbnail(1, 256));
     assert!(!thumbnail(257, 1));
     assert!(!thumbnail(1, 257));
     assert!(!thumbnail(0, 0), "no dimensions say nothing");
-    let preview = |w, h| original_satisfies(DerivativeRole::Preview, w, h);
+    let preview = |w, h| original_satisfies(DerivativeRole::Preview, "image/jpeg", w, h);
     assert!(preview(3072, 2048));
     assert!(preview(1, 3072));
     assert!(!preview(3073, 1));
     assert!(!preview(1, 3073));
     assert!(!preview(0, 0), "no dimensions say nothing");
-    assert!(!original_satisfies(DerivativeRole::Embedding, 8, 8));
+    let embedding = DerivativeRole::Embedding;
+    assert!(!original_satisfies(embedding, "image/jpeg", 8, 8));
     assert_eq!(
         verify_blob_format(DerivativeRole::Thumbnail, "original"),
         Err("original".to_owned())
     );
+}
+
+/// An original in a format that some client cannot show stands for no tier, however small, and
+/// neither does one of a type this version does not know.
+#[test]
+fn a_small_original_not_every_client_shows_is_no_tier() {
+    use crate::content_type::{IMAGE_TYPES, RAW_TYPES, VIDEO_TYPES};
+
+    let shown = ["image/jpeg", "image/png", "image/webp", "image/gif"];
+    let known = [&IMAGE_TYPES[..], &RAW_TYPES, &VIDEO_TYPES].concat();
+    assert!(shown.iter().all(|shown| known.contains(shown)));
+    for content_type in known.into_iter().chain(["application/octet-stream", ""]) {
+        for role in [DerivativeRole::Thumbnail, DerivativeRole::Preview] {
+            assert_eq!(
+                original_satisfies(role, content_type, 64, 64),
+                shown.contains(&content_type),
+                "{content_type}"
+            );
+        }
+    }
 }

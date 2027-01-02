@@ -189,6 +189,24 @@ fn a_photo_within_the_preview_has_all_it_needs_at_import() {
     assert_eq!(run(&ws).complete, 1);
 }
 
+/// A photo as small in a format that not every client shows is not its own preview, so the import
+/// says that one is still to make.
+#[test]
+fn a_small_photo_not_every_client_shows_has_its_preview_to_make() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut ws, album) = workspace(&dir.path().join("library"));
+    let path = dir.path().join("a.ppm");
+    let mut ppm = b"P6\n600 40\n255\n".to_vec();
+    ppm.extend((0..600_u32 * 40 * 3).map(|n| (n % 251) as u8));
+    fs::write(&path, ppm).unwrap();
+    let imported = ws.import_asset_with(album, &path, &LATER).unwrap();
+    assert!(imported.preview_to_make);
+    let id = imported.asset_id;
+    assert_eq!(held(&ws, id), one_tier(DerivativeRole::Thumbnail));
+    assert_eq!(run(&ws).previews, 1);
+    assert_eq!(held(&ws, id), both_tiers());
+}
+
 /// A cancelled run keeps what it made, says what is left, and the next goes on from there. A bundle
 /// cut in half, which a power cut can leave of an import, counts as none.
 #[test]
@@ -1104,6 +1122,102 @@ fn an_avif_of_ones_own_in_a_second_album_is_told_from_a_guests() {
         let theirs = if withheld { Vec::new() } else { all.clone() };
         assert_eq!(held(&ws, id), theirs);
     }
+}
+
+/// An AVIF of the user's own, 512 pixels wide, with the record that an earlier build left: the
+/// `original` marker for the preview, and for the thumbnail too if `small`, as for a photo of 256.
+fn with_void_markers(ws: &mut Workspace, album: Uuid, small: bool) -> Uuid {
+    let id = import_avif(ws, album);
+    assert!(is_both_tiers_once(held(ws, id)), "an import makes both now");
+    let manifests = stored(ws, id).into_iter().map(|manifest| {
+        if manifest.core.role == DerivativeRole::Thumbnail && !small {
+            return manifest;
+        }
+        let mut core = manifest.core;
+        core.format = DerivativeFormat::Original.mime().to_owned();
+        let write_tier = ws.album(&album).unwrap().write_tier_signer().unwrap();
+        core.sign(ws.device_signer.as_ref(), write_tier).unwrap()
+    });
+    let record = cbor::to_canonical_vec(&manifests.collect::<Vec<_>>()).unwrap();
+    for name in files(ws, id).into_keys() {
+        if name.contains(".preview.") || (small && name.contains(".thumbnail.")) {
+            fs::remove_file(place(ws, &id, &name)).unwrap();
+        }
+    }
+    fs::write(record_of(ws, &id), record).unwrap();
+    id
+}
+
+/// An earlier build took a small original for its own tier whatever its format. That counts as missing
+/// where not every client shows the format: a check says so, and a run or the first upload makes it.
+#[test]
+fn a_marker_on_a_photo_not_every_client_shows_counts_as_missing() {
+    for small in [false, true] {
+        for by_upload in [false, true] {
+            let dir = tempfile::tempdir().unwrap();
+            let (mut ws, album) = workspace(&dir.path().join("library"));
+            let id = with_void_markers(&mut ws, album, small);
+            let found = ws.derivatives_to_make(false);
+            let missing = (found.thumbnails_missing, found.previews_missing);
+            assert_eq!(missing, (usize::from(small), 1));
+
+            if !by_upload {
+                let report = run(&ws);
+                assert_eq!((report.made, report.maybe_sent), (1, 0));
+                assert_eq!(report.thumbnails, usize::from(small));
+            }
+            assert!(is_both_tiers_once(sent(&ws.upload_bundle(&id).unwrap())));
+            assert!(is_both_tiers_once(held(&ws, id)), "no marker is left");
+            assert!(is_linked(&ws, album, id, &stored(&ws, id)));
+            assert_eq!(run(&ws).complete, 1);
+        }
+    }
+}
+
+/// A server may have the marker of an early build at the start of the chain. So a photo that may have
+/// been sent gets the tier only once the feed lists the photo without it, and its record only grows.
+#[test]
+fn a_marker_that_may_have_been_sent_waits_for_the_feed() {
+    for small in [false, true] {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut ws, album) = workspace(&dir.path().join("library"));
+        let id = with_void_markers(&mut ws, album, small);
+        let before = stored(&ws, id);
+        let listed = before.iter().map(|m| m.core.role);
+        ws.note_sent([id]);
+        assert_eq!(run(&ws).maybe_sent, 1);
+        ws.note_listed(id, listed);
+        assert_eq!(run(&ws).maybe_sent, 1);
+        ws.upload_bundle(&id).unwrap();
+        assert_eq!(stored(&ws, id), before);
+
+        let has = if small {
+            vec![]
+        } else {
+            vec![DerivativeRole::Thumbnail]
+        };
+        ws.note_listed(id, has);
+        assert_eq!(run(&ws).previews, 1);
+        let after = stored(&ws, id);
+        assert_eq!(after[..before.len()], before);
+        let (_, pictures): (Vec<_>, Vec<_>) = after.into_iter().partition(is_original_marker);
+        assert!(is_linked(&ws, album, id, &pictures));
+        assert!(is_both_tiers_once(sent(&ws.upload_bundle(&id).unwrap())));
+        assert_eq!(run(&ws).complete, 1);
+    }
+}
+
+/// The marker of a small photo that every client shows still stands.
+#[test]
+fn a_marker_on_a_small_jpeg_stands() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut ws, album) = workspace(&dir.path().join("library"));
+    let id = import(&mut ws, album, dir.path(), "a.jpg", &jpeg(200, 40, None));
+    let before = stored(&ws, id);
+    assert!(before.len() == 2 && before.iter().all(is_original_marker));
+    assert_eq!(run(&ws).complete, 1);
+    assert_eq!(ws.derivatives_to_make(true).photos, 0);
+    assert_eq!(stored(&ws, id), before);
 }
 
 /// A check counts what a run would make, tells a torn picture from one never made, and reads no

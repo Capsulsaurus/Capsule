@@ -50,8 +50,9 @@ pub enum DerivativeFormat {
     Segment,
     /// The recognised `format = "original"` sentinel: the tier **references** the original asset
     /// rather than generating a redundant derivative, because the source is not larger than the
-    /// tier's cap. **Distinct from an absent derivative** — this is an explicit, signed marker,
-    /// where absence means "rebuildable from the original".
+    /// tier's cap and every client shows its format ([`original_satisfies`]). **Distinct from an
+    /// absent derivative** — this is an explicit, signed marker, where absence means "rebuildable
+    /// from the original".
     ///
     /// A sentinel derivative carries **no bytes of its own** (`media::GeneratedDerivative::bytes`
     /// is empty). "References" is the operative word in the contract: the signed manifest's
@@ -183,20 +184,42 @@ pub const THUMBNAIL_LONG_EDGE: u32 = 256;
 /// The long edge of a still preview, in pixels. Zooming past it reads the original.
 pub const PREVIEW_LONG_EDGE: u32 = 3072;
 
-/// Whether an original of these dimensions, as its signed sidecar states them, is `role`'s tier
-/// already, so that no derivative of that role is made or missing.
+/// Whether every client shows an original of this media type without a decoder of its own, browsers
+/// included: JPEG, PNG, WebP and GIF. A HEIC needs one of the system's, a RAW has to be developed, a
+/// guest's AVIF is kept from the decoders of the system, and browsers differ on JPEG XL, TIFF and
+/// Netpbm.
+///
+/// Sender and receiver both follow this set. A type taken out of it makes earlier senders' small
+/// originals count as missing a tier, and one added makes earlier receivers miss a tier, so it changes
+/// only with care for both.
+#[must_use]
+pub fn is_shown_everywhere(content_type: &str) -> bool {
+    matches!(
+        content_type,
+        "image/jpeg" | "image/png" | "image/webp" | "image/gif"
+    )
+}
+
+/// Whether an original of this media type and these dimensions, as its signed sidecar states them, is
+/// `role`'s tier already, so that no derivative of that role is made or missing. One in a format that
+/// not every client shows never is, however small.
 ///
 /// The preview's cap is the still one, so ask it of a still alone: a video's preview is never the
 /// original.
 #[must_use]
-pub const fn original_satisfies(role: DerivativeRole, width: u32, height: u32) -> bool {
-    let long_edge = if width > height { width } else { height };
+pub fn original_satisfies(
+    role: DerivativeRole,
+    content_type: &str,
+    width: u32,
+    height: u32,
+) -> bool {
+    let long_edge = width.max(height);
     let cap = match role {
         DerivativeRole::Thumbnail => THUMBNAIL_LONG_EDGE,
         DerivativeRole::Preview => PREVIEW_LONG_EDGE,
         DerivativeRole::Embedding => return false,
     };
-    0 < long_edge && long_edge <= cap
+    0 < long_edge && long_edge <= cap && is_shown_everywhere(content_type)
 }
 
 /// The closed-set check over the `(role, format)` pair a derivative **blob** declares — the

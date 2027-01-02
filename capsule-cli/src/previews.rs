@@ -48,8 +48,8 @@ pub(crate) struct PreviewsReport {
     pub not_pictures: usize,
     /// Photos whose original is not on this device, or that another device added.
     pub elsewhere: usize,
-    /// Photos that may have been sent and have no record of which pictures were. A later push
-    /// can make what the server does not have.
+    /// Photos that may have been sent, where nothing here says which of their pictures the server
+    /// has. A later push can make what it does not have.
     pub maybe_sent: usize,
     /// What says which photos were sent and could not be read, and why. Every photo then counted as
     /// sent. Empty for a library that has no account.
@@ -123,8 +123,8 @@ fn render(report: &PreviewsReport) -> String {
     );
     say(
         report.maybe_sent,
-        "that may have been sent, with no record left of which pictures were; a later push can \
-         make what the server does not have.",
+        "that may have been sent, and nothing here says which of their pictures the server has; a \
+         later push can make what it does not have.",
     );
     for photo in &report.failed {
         lines.push(format!("{}: {}", photo.asset_id, photo.reason));
@@ -132,7 +132,7 @@ fn render(report: &PreviewsReport) -> String {
     if !report.sent_unread.is_empty() {
         lines.push(format!(
             "Warning: what was sent before could not be read, so every photo was taken as sent, and \
-             one with no record of its pictures got none. Not read: {}.",
+             a picture that the server may have was not made. Not read: {}.",
             report.sent_unread.join("; ")
         ));
     }
