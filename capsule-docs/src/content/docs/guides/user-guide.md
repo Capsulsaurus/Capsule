@@ -287,7 +287,9 @@ is whole.
   when an entry is later missing or changed, and when a photo is not served and no entry says why.
 - `capsule stack hide --asset <id>` hides a photo and every file stacked with it, such as the RAW of a JPEG or the
   rest of a burst. `unhide`, `trash` and `restore` do the same for a whole stack. `--dry-run` lists the files first,
-  and a change of more than 200 files needs `--confirm-many`. The next `capsule push` sends it.
+  and a change of more than 200 files needs `--confirm-many`. The next `capsule push` sends it. Hiding does not take
+  a photo out of a share link that has it: `hide` names the links that still show it, if you are signed in and the
+  server answers.
 - `capsule moderation block <user-id>` shuts somebody out of the albums you own, at once, and keeps either of you from
   adding the other to one. `unblock` lifts it, and `blocks` lists whom you block. What they already downloaded stays
   with them, and an album somebody else owns is theirs to change.
@@ -457,8 +459,11 @@ done step 1: a file that looks like rubbish may be a photo.
   adds a link passphrase and `--expires-at` an expiry. The link carries its key in the URL
   fragment, which never reaches the server. It opens the assets the album holds now: share the
   album again for ones you add later. Hidden photos of an album stay out, and the command says how
-  many: `--include-hidden` shares them too, in that one link. A link made by
-  an older Capsule may have them: revoke it if you do not want that.
+  many: `--include-hidden` shares them too, in that one link.
+- `capsule share hidden --library ./photos` lists the links that still show a photo you have hidden, because it was
+  hidden after the link was made, or because an older Capsule made the link. Revoke those you do not want, and share
+  the album again. It checks your account's links on the server you are signed in to, and the photos this library has.
+  Whoever opened a link may have saved what it showed.
 - `capsule share revoke <id>` stops a link from opening.
 - `capsule share open '<url>' --out ./from-alex` saves the files of a link somebody sent you. It
   needs no account, and it runs no code from their server, which opening the link in a browser

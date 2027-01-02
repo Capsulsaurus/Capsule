@@ -100,6 +100,8 @@ S9. Only the server that issued a link serves it, and the link names that server
 
 S10. A suspended account, or one past its grace period, cannot issue links, and an opaque id already held cannot be issued again by anyone. Reissuing would let a person who has the address take the link over.
 
+S11. The list of an account's links is for that account alone: a request names no account, and the store selects by the owner. It holds the live links, each with the addresses of the files it names, whether it needs a passphrase, and its expiry. It holds neither the wrapped scope nor anything of the fragment, so it opens no link. It comes in pages of whole links, and a page is bounded in links and in addresses.
+
 :::
 
 :::rules[Privacy]{complete}
@@ -119,6 +121,22 @@ L1. A native client that opens a share link opens it itself, with every check th
 L2. Each release publishes the web client and the hash of each of its files, from a build anyone can repeat, so a third party can check what a server serves. `scripts/web-bundle.sh check` compares a server with that list. It proves what the server sent to whoever asked, at that moment: a server can still send one visitor other code. An operator who changes the client publishes their own list or fails the check.
 
 :::
+
+### Finding links with hidden photos
+
+A link never shrinks. A photo that is hidden after its link was made stays in it, and so does one that an earlier Capsule put there. The issuer keeps no record of its links, and a record would not know the links made before it existed or on another device. The server knows every link, and which files each one names, but not which photo a file is or that it is hidden (:rule[S1]). So the client asks for the list and makes the comparison.
+
+:::rules[Hidden photos in links]{complete}
+
+F1. A client names the live links that have a hidden photo in them, by comparing the addresses in the server's list (:rule[S11]) with every address its hidden photos were ever signed under. A hidden stack counts as one photo, with its attached files. A photo in the trash counts until it can no longer be restored, because a link serves it until then (:rule[S8]). The list is shown behind the check in front of the hidden photos (:rule[design/organization#H1]).
+
+F2. Hiding says which live links still have what was hidden. The photos are hidden first, and a server that refuses, is too old or is out of reach undoes nothing: the command succeeds and says that the links were not checked, and why. The command-line client does this (`capsule stack hide`).
+
+F3. A client never presents the list as complete beyond what it can know. It says that only the account's links on that one server were checked, for the photos this library has and knows to be hidden. A list that arrived in part is an error and not a shorter list.
+
+:::
+
+A photo has one address in every album it is in. So a photo that is hidden in one album and shown in another is reported for a link to either, because the server cannot tell them apart and the link does show it. Taking a photo out of a link takes a new link, with the old one revoked. Whoever fetched the photo keeps it.
 
 ### The share metadata record
 
@@ -184,7 +202,9 @@ Q2. Charge and store run to completion even if the request is cancelled, and a f
 
 Core: `sharing/tests.rs::opaque_id_entropy`, `sharing/tests.rs::a_fragment_reads_back_and_nothing_else_reads`, `sharing/record/tests.rs::a_record_or_scope_the_links_key_did_not_sign_is_refused`, `sharing/tests.rs::passphrase_unwrap_is_client_side`, `sharing/record/tests.rs::share_metadata_opens_only_under_its_own_url`, `sharing/record/tests.rs::the_metadata_key_is_not_the_scope_wrap_key` and `sharing/record/tests.rs::a_record_that_breaks_a_rule_is_malformed`. Server: `share.rs::every_refusal_on_the_public_path_is_one_answer`, `share.rs::a_link_cannot_be_walked_into_a_blob_it_does_not_name`, `share.rs::the_public_path_is_rate_limited_per_source_independently_of_the_link`, `share.rs::revocation_takes_effect_immediately_and_is_only_the_owners`, `share.rs::an_unreachable_store_refuses_rather_than_answering_not_found`, `share.rs::a_held_opaque_id_cannot_be_reissued_and_the_refusal_is_one_answer`, `share.rs::a_metadata_record_that_would_cross_the_hard_limit_is_refused`, `share.rs::a_cancelled_issue_still_releases_the_charge_a_failed_store_owes` and `share.rs::the_collector_keeps_a_live_links_record_and_reclaims_a_revoked_ones`. Privacy: `sharing/tests.rs::the_retention_opt_in_applies_to_one_link_only`. `capsule-e2e/tests/case_14_share_link.rs` runs a link end to end.
 
-`sharing/tests.rs::an_album_link_does_not_open_an_asset_added_later` holds :rule[K3] and, with `sharing/tests.rs::an_album_link_leaves_hidden_photos_out_unless_asked`, :rule[K4]. `blob.rs::a_share_link_serves_no_held_blob_and_answers_as_if_it_never_existed`, `blob.rs::a_share_link_stops_when_its_asset_leaves_the_trash`, `blob.rs::a_share_link_does_not_serve_a_purged_asset_again`, `blob.rs::a_photo_named_as_a_links_own_record_ends_with_the_photo` and `blob.rs::a_share_link_reaches_no_further_than_its_issuer` hold :rule[S8]. `gc/conformance.rs::a_link_neither_serves_nor_keeps_purged_bytes` holds it with :rule[I3] in every order of issue, upload and purge, over the in-memory stores and over PostgreSQL, and `share.rs::a_record_that_is_not_the_links_own_is_refused_at_issue` holds :rule[I5]. `capsule-web/src/lib/share-open.test.ts` holds the browser's half of :rule[K7], :rule[S9] and :rule[R4]. `capsule-sdk/src/share/open/tests.rs` holds :rule[L1], and :rule[K1] for a native client. Nothing tests :rule[S5]. For :rule[L2], `xtask/tests/repo_scripts.rs` tests the comparison. That two builds give the same bytes was tried by hand, in two directories with separate package caches, and no gate repeats it.
+`sharing/tests.rs::an_album_link_does_not_open_an_asset_added_later` holds :rule[K3] and, with `sharing/tests.rs::an_album_link_leaves_hidden_photos_out_unless_asked`, :rule[K4]. `blob.rs::a_share_link_serves_no_held_blob_and_answers_as_if_it_never_existed`, `blob.rs::a_share_link_stops_when_its_asset_leaves_the_trash`, `blob.rs::a_share_link_does_not_serve_a_purged_asset_again`, `blob.rs::a_photo_named_as_a_links_own_record_ends_with_the_photo` and `blob.rs::a_share_link_reaches_no_further_than_its_issuer` hold :rule[S8]. `gc/conformance.rs::a_link_neither_serves_nor_keeps_purged_bytes` holds it with :rule[I3] in every order of issue, upload and purge, over the in-memory stores and over PostgreSQL, and `share.rs::a_record_that_is_not_the_links_own_is_refused_at_issue` holds :rule[I5]. `capsule-server/tests/share.rs::the_owner_alone_lists_the_live_links_and_the_files_each_names` holds :rule[S11], and `capsule-server/src/share/conformance.rs::the_list_is_paged_by_links_and_by_addresses` its pages, over both stores. `capsule-library/src/lifecycle/sharing/tests.rs::the_addresses_of_hidden_photos_are_those_an_earlier_link_names` and `capsule-cli/tests/json_contract.rs::stack_hide_and_share_hidden_json_name_the_links_that_still_show_the_photo` hold :rule[F1]. The second also holds :rule[F2], with `capsule-cli/tests/json_contract.rs::stack_hide_json_without_a_server_hides_and_says_the_links_were_not_checked`. `capsule-cli/src/share/tests.rs::the_list_says_what_it_cannot_know` and `capsule-sdk/src/share/tests.rs::a_list_that_cannot_be_read_whole_is_refused` hold :rule[F3].
+
+`capsule-web/src/lib/share-open.test.ts` holds the browser's half of :rule[K7], :rule[S9] and :rule[R4]. `capsule-sdk/src/share/open/tests.rs` holds :rule[L1], and :rule[K1] for a native client. Nothing tests :rule[S5]. For :rule[L2], `xtask/tests/repo_scripts.rs` tests the comparison. That two builds give the same bytes was tried by hand, in two directories with separate package caches, and no gate repeats it.
 
 ## Gaps
 
