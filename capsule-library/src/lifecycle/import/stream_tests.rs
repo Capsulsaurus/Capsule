@@ -3,14 +3,24 @@
 
 use std::fs;
 use std::io::Read;
+use std::time::Duration;
 
+use capsule_core::crypto::hash::{self, Sha256Hasher};
 use capsule_core::media::video::fixtures::{mkv, mov};
+use capsule_core::media::{Decoder as _, video};
 use tempfile::TempDir;
 
+use super::read::{
+    FRAME_BYTES_PER_PIXEL, HELD_AFTER_PICTURE, SNIFF_LEN, derive_bytes, facts_bytes, scan_exif,
+};
+use super::write::{Over, Staged};
 use super::*;
+use crate::decoder::SystemDecoder;
+use crate::exif::ExifExtract;
 use crate::lifecycle::derivatives::ahead::tests::{Asked, Recorded};
 use crate::lifecycle::derivatives::tests::jpeg;
-use crate::lifecycle::fast_workspace;
+use crate::lifecycle::{Previews, fast_workspace};
+use crate::utils::paths::tmp_path;
 
 /// The head read identifies a file without consuming it: the stream that follows starts at
 /// byte 0, and a file shorter than the sniff window is read whole.

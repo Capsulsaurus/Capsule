@@ -1,21 +1,28 @@
-use std::fs;
-use std::path::Path;
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::{fs, io};
 
 use capsule_core::crypto::primitives::Argon2Params;
 use capsule_core::crypto::verify_asset::VerifyOutcome;
-use capsule_core::domain::ImportMode;
+use capsule_core::domain::{ImportMode, MemberRole, StackType};
 use capsule_core::exif::live_photo::fixtures::{iphone_heic, iphone_jpeg, iphone_mov};
+use capsule_core::sidecar::sidecar_v1::StackRole;
 use capsule_core::sidecar::{CaptureSource, CullFlag};
 use tempfile::TempDir;
+use uuid::Uuid;
 
+use super::space::{PREVIEW_ESTIMATE, preview_estimate};
 use super::*;
 use crate::import::archive::SourceFile;
 use crate::import::folders::FolderAlbums;
+use crate::import::importers::ExtractedMetadata;
 use crate::import::planner::{ImportConfig, plan};
+use crate::import::progress::JoinKind;
 use crate::import::roots::SourceGone;
 use crate::import::scanner::scan;
 use crate::import::steady::faults;
-use crate::lifecycle::{BulkVerb, Unwritable};
+use crate::library::LibraryGone;
+use crate::lifecycle::{BulkVerb, Previews, SignedImportOptions, Unwritable};
 
 fn noop_event(_: ImportProgressEvent) {}
 
