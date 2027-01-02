@@ -563,8 +563,7 @@ async fn the_list_is_read_page_by_page() {
         }
     );
     assert_eq!(links[1].opaque_id, second);
-    let expiry: Timestamp = links[1].expires_at.as_deref().unwrap().parse().unwrap();
-    assert!(expiry > Timestamp::now());
+    assert!(links[1].expires_at.is_some());
 
     let requests = seen.lock().unwrap();
     assert!(requests.iter().all(|request| request.method == "GET"));
@@ -579,6 +578,17 @@ async fn the_list_is_read_page_by_page() {
         .collect();
     let next = format!("after={first}");
     assert_eq!(asked, [("/v1/shares", ""), ("/v1/shares", &next)]);
+}
+
+#[test]
+fn a_listed_expiry_is_placed_on_this_devices_clock() {
+    let wire = serde_json::from_value(serde_json::json!({
+        "opaque_id": "1".repeat(32), "files": [], "passphrase_protected": false, "expires_in": 90,
+    }))
+    .unwrap();
+    let now = "2026-01-01T00:00:00Z".parse().unwrap();
+    let listed = ListedShare::read(wire, now).unwrap();
+    assert_eq!(listed.expires_at.as_deref(), Some("2026-01-01T00:01:30Z"));
 }
 
 /// A list that would be cut short says nothing of the links it lacks, so it is no list.

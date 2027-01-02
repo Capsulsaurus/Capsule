@@ -32,7 +32,7 @@
 //! names, and compares them with the addresses of the library's hidden photos
 //! ([`Workspace::hidden_files`]). The server cannot do it: it knows files, and not which photo one is
 //! or that it is hidden. `capsule stack hide` asks the same of the photos it just hid
-//! ([`after_hiding`]), when the photos are hidden already, so no answer of the server's undoes that.
+//! (`after_hiding`), when the photos are hidden already, so no answer of the server's undoes that.
 //!
 //! `revoke` checks the opaque id's shape locally and calls [`ShareClient::revoke`]. The server
 //! answers `204` whether the link was the caller's, was already revoked, or never existed, so a
