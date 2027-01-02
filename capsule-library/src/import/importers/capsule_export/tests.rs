@@ -415,10 +415,12 @@ fn capsules_xmp_is_known_by_its_own_name_and_a_numbered_one_is_the_users() {
 /// a file with the other is the user's, whatever it holds.
 #[test]
 fn a_json_sidecar_is_known_under_both_of_its_names() {
+    type Files<'a> = &'a [(&'a str, &'a [u8])];
+
     let of = |caption: &str| sidecar(json!({ "caption": caption }));
     let (own, old) = (of("own"), of("old"));
     // Of an earlier version, of this one, and of this one with a JSON that an export once wrote.
-    let cases: [(&[(&str, &[u8])], &[&str]); 4] = [
+    let cases: [(Files<'_>, &[&str]); 4] = [
         (
             &[("a.jpg.json", &own), ("a.jpg.2.json", b"{}")],
             &["a.jpg", "a.jpg.2.json"],
