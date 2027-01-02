@@ -3,10 +3,9 @@
 //! A file is written to the run's record under the id it gets before its import begins, so a kill at
 //! any point can be settled, and no source is deleted here.
 //!
-//! Every file ends with an outcome unless the run stops in its group. The file it stops at and those of
-//! the group after it then have none, and a stop for lack of space before the first file leaves the
-//! whole group so. The next run takes them. Two kinds are told all the same: what the decision settled
-//! before any import, such as a duplicate, and a relocated file that could not be put back.
+//! Where the run does not stop in the group, each of its files ends with an outcome, except one that an
+//! earlier run relocated, of which none is told again. A stop can leave files of its group without an
+//! outcome.
 
 use std::path::{Path, PathBuf};
 
