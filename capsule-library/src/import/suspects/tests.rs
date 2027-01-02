@@ -7,6 +7,7 @@ use super::*;
 use crate::import::enrichment::SourceMetadataIndex;
 use crate::import::planner::{ImportConfig, plan, plan_by_reading};
 use crate::import::record::KnownSources;
+use crate::import::record::tests::refuse_rows;
 use crate::import::scanner::scan;
 use crate::import::steady::faults;
 use crate::import::{
@@ -257,6 +258,35 @@ fn a_damaged_file_that_the_library_has_keeps_its_verdict() {
         plan.suspects[&cut].judgement,
         Judgement::Damaged(_)
     ));
+}
+
+/// The same while the index refuses its row, also where files that an earlier run took are not read
+/// again.
+#[test]
+fn a_damaged_file_that_the_library_has_without_a_row_is_a_duplicate() {
+    let (lib, src) = (TempDir::new().unwrap(), TempDir::new().unwrap());
+    let mut workspace = fast_workspace(lib.path());
+    refuse_rows(&workspace);
+    fs::write(src.path().join("cut.mp4"), &video()[..9_000]).unwrap();
+    let all = ImportConfig {
+        include_damaged: true,
+        ..ImportConfig::default()
+    };
+    run(src.path(), &mut workspace, &all);
+    let held = workspace.asset_ids();
+    assert_eq!(held.len(), 1);
+
+    let known = ImportRecords::of(lib.path()).known_sources().unwrap();
+    for known in [KnownSources::default(), known] {
+        let config = ImportConfig {
+            known,
+            ..ImportConfig::default()
+        };
+        let done = run(src.path(), &mut workspace, &config);
+        assert_eq!((done.duplicate_count(), done.damaged_count()), (1, 0));
+        assert_eq!(workspace.asset_ids(), held);
+        assert!(workspace.db().asset_ids().unwrap().is_empty());
+    }
 }
 
 /// What an import with `config` does with the files in `src`.
