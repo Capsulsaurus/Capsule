@@ -30,7 +30,8 @@ capsule-library/src/lifecycle/search/tests/scale.rs	1	A measurement of search ov
 capsule-library/src/progress/tests.rs	2	Origin.
 capsule-sdk/src/enrollment/tests.rs	1	Origin: a deadline that has passed as soon as it is set.
 capsule-sdk/src/federation/tests.rs	2	Origin of a revocation list's age, and the test that a signature carries the system clock's time.
-capsule-sdk/src/net/h3/tcp_leg/tests.rs	1	Bounds a real dial to an address that never answers.
+capsule-sdk/src/ffi/tests/custody.rs	1	The mock server's receipts must carry the present, because an FFI push checks them against the system clock.
+capsule-sdk/src/net/h3/tcp_leg/tests.rs	1Bounds a real dial to an address that never answers.
 capsule-sdk/src/net/h3/transport/tests.rs	11	One wait is paused time. The others delay, or wait for, real QUIC and TCP connections.
 capsule-sdk/src/net/tests.rs	5	Paused time.
 capsule-sdk/src/peering/delegation/tests.rs	4	Slow peers over a real mutual TLS channel, against its I/O timeouts.
