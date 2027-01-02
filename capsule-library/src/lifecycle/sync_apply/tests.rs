@@ -1393,7 +1393,7 @@ fn a_remote_record_for_a_photo_that_is_not_in_its_folder_waits() {
 }
 
 /// `b`'s signed `replace` of the asset with `original`, as the feed would serve it.
-fn replacement(pair: &mut Pair, original: &[u8]) -> Wire {
+pub(in crate::lifecycle) fn replacement(pair: &mut Pair, original: &[u8]) -> Wire {
     use capsule_core::crypto::encryption::encrypt_asset_vec_with_prefix;
 
     let (asset, album) = (pair.asset, pair.album);

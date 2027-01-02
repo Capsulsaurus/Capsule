@@ -881,6 +881,35 @@ fn the_addresses_of_hidden_photos_are_those_an_earlier_link_names() {
     assert_eq!(sorted(given_out(&ws, None)), sorted(stack));
 }
 
+/// A photo whose original was replaced has an address for each original. A link made before the
+/// replacement names the first, and one made after it the second.
+#[test]
+fn a_hidden_photo_with_a_replaced_original_has_the_addresses_of_both() {
+    use super::super::sync_apply::tests::{adopted_pair, entry, replacement};
+
+    let (mut pair, _) = adopted_pair();
+    let (asset, album) = (pair.asset, pair.album);
+    let first = head_core(&pair.a, &asset).ciphertext_hash;
+    let edited = b"\xFF\xD8\xFF the original as edited elsewhere";
+    let wire = replacement(&mut pair, edited);
+    let head = pair.a.asset(&asset).unwrap().chain.head();
+    let plaintext = pair.staging.path().join("edited");
+    fs::write(&plaintext, edited).unwrap();
+    pair.a
+        .adopt_remote_original(entry(album, &wire, head).head(), &plaintext)
+        .unwrap();
+    let second = head_core(&pair.a, &asset).ciphertext_hash;
+    assert_ne!(first, second);
+
+    pair.a.set_hidden(&asset, true).unwrap();
+    let hidden = pair.a.hidden_files(None);
+    let only = BTreeMap::from([(asset, asset)]);
+    assert_eq!(
+        hidden,
+        BTreeMap::from([(first, only.clone()), (second, only)])
+    );
+}
+
 /// A photo that was moved to another album is judged by its mark there. The one it left behind stays
 /// marked and is nobody's to show again.
 #[test]
