@@ -10,6 +10,7 @@ Capsule · Push · Signed in
 │Retrying 1 asset(s) that did not reach custody.                                         │
 │  Library             /photos/lib                                                       │
 │› Library passphrase  ▏                                                                 │
+│Leave the passphrase empty if this computer remembers the library.                      │
 │                                                                                        │
 │Custody verified for 1 of 2 assets; 3 receipts stored in the library.                   │
 │1 of 2 assets in custody, 1 failed.                                                     │
@@ -21,7 +22,6 @@ Capsule · Push · Signed in
 │0192f1a0-0000-7000-8000-00000000000b: connection reset                                  │
 │                                                                                        │
 │Scriptable: `capsule push --library PATH --json`; `--asset ID` pushes one asset again.  │
-│                                                                                        │
 │                                                                                        │
 │                                                                                        │
 │                                                                                        │

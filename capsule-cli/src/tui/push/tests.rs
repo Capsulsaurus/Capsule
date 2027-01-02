@@ -142,17 +142,26 @@ fn a_whole_library_push_runs_and_watches_and_forgets_the_passphrase() {
 
 #[test]
 fn the_form_is_refused_before_any_request() {
-    for (library, passphrase, reason) in [
-        ("", "pw", "Enter the library."),
-        ("/lib", "", "Enter the library passphrase."),
-    ] {
-        let mut screen = PushScreen::default();
-        screen.update(PushAction::Edit);
-        assert!(submit(&mut screen, library, passphrase).is_empty());
-        assert_eq!(screen.notice(), Some(reason));
-        assert!(screen.is_editing());
-        assert_eq!(screen.run(), None);
-    }
+    let mut screen = PushScreen::default();
+    screen.update(PushAction::Edit);
+    assert!(submit(&mut screen, "", "pw").is_empty());
+    assert_eq!(screen.notice(), Some("Enter the library."));
+    assert!(screen.is_editing());
+    assert_eq!(screen.run(), None);
+}
+
+#[test]
+fn a_push_without_a_passphrase_leaves_it_to_what_the_computer_remembers() {
+    let mut screen = PushScreen::default();
+    screen.update(PushAction::Edit);
+    let effects = submit(&mut screen, "/lib", "");
+    let run = Effect::Push(PushEffect::Run(PushRequest {
+        run: 1,
+        library: PathBuf::from("/lib"),
+        passphrase: Secret::default(),
+        assets: None,
+    }));
+    assert!(effects.contains(&run), "{effects:?}");
 }
 
 #[test]

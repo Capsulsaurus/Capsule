@@ -3,6 +3,8 @@
 
 use std::path::PathBuf;
 
+use capsule_app::remember::Notes;
+use capsule_app::remember::testing::MockKeyStore;
 use capsule_core::crypto::primitives::Argon2Params;
 use capsule_library::lifecycle::Workspace;
 use capsule_sdk::auth::PersistedSession;
@@ -679,6 +681,147 @@ async fn the_text_interface_sets_no_passphrase() {
 
     assert!(reason.contains("capsule library list"), "{reason}");
     assert!(!library.join(".library/account.cbor").exists());
+}
+
+/// A library that this computer remembers, with one photo shown, one hidden and one in the trash, and
+/// the ports of this computer.
+struct RememberedLibrary {
+    scratch: Scratch,
+    library: PathBuf,
+    shown: uuid::Uuid,
+    hidden: uuid::Uuid,
+    ports: LocalPorts,
+}
+
+impl RememberedLibrary {
+    fn new() -> Self {
+        let scratch = Scratch::new();
+        let library = scratch.0.join("library");
+        std::fs::create_dir(&library).expect("a folder");
+        // A cheap one, so that the library opens in milliseconds.
+        let cost = Argon2Params {
+            mem_kib: 64,
+            t_cost: 1,
+            p_cost: 1,
+        };
+        let mut ws = Workspace::create_with_params(&library, b"pw", cost).expect("a library");
+        let album = ws.default_album_id();
+        ws.create_album_with_id(album, "Imports").expect("an album");
+        let [shown, hidden, trashed] = ["shown", "hidden", "trashed"].map(|name| {
+            let source = scratch.0.join(format!("{name}.jpg"));
+            std::fs::write(&source, [b"\xFF\xD8\xFF", name.as_bytes()].concat()).expect("a photo");
+            ws.import_asset(album, &source).expect("an import")
+        });
+        ws.set_hidden(&hidden, true).expect("hide");
+        ws.soft_delete(&trashed, 30).expect("delete");
+        let id = ws.device_id();
+        drop(ws);
+
+        let store = MockKeyStore::new();
+        let key = Workspace::unlock_key(&library, b"pw").expect("its key");
+        store.add(id, key.as_bytes());
+        let notes = Notes::new(scratch.0.join("notes"));
+        let mut ports = LocalPorts::new(Some(scratch.session_path()));
+        ports.keys = Arc::new(Keys::of(Box::new(Arc::new(store)), notes));
+        Self {
+            scratch,
+            library,
+            shown,
+            hidden,
+            ports,
+        }
+    }
+
+    async fn open(&self, passphrase: &str) -> Catalogue {
+        let request = OpenRequest {
+            library: self.library.clone(),
+            passphrase: Secret::new(passphrase),
+        };
+        self.ports.open_library(request).await.expect("it opens")
+    }
+}
+
+/// SR4: what the computer remembers opens the browser without the hidden photos and the trash, and so
+/// does the snapshot after an edit. The passphrase shows them.
+#[tokio::test]
+async fn a_remembered_library_opens_in_the_browser_without_the_gated_photos() {
+    let fixture = RememberedLibrary::new();
+    let whole = fixture.open("pw").await;
+    assert_eq!((whole.assets().len(), whole.left_out()), (3, 0));
+
+    let only_shown = |catalogue: &Catalogue| {
+        let ids: Vec<_> = catalogue.assets().iter().map(|a| a.asset_id).collect();
+        assert_eq!(ids, [fixture.shown]);
+        assert_eq!(catalogue.left_out(), 2);
+    };
+    only_shown(&fixture.open("").await);
+
+    let edited = fixture
+        .ports
+        .apply_edit(EditRequest {
+            library: fixture.library.clone(),
+            passphrase: Secret::default(),
+            edit: crate::edit::Edit::AddLabel {
+                target: crate::edit::LabelTarget::Asset(fixture.shown),
+                label: "beach".to_owned(),
+            },
+        })
+        .await
+        .expect("an edit needs no passphrase");
+    only_shown(&edited.catalogue);
+    let asset = edited.catalogue.asset(fixture.shown).expect("the photo");
+    assert_eq!(asset.labels, ["beach"]);
+}
+
+#[tokio::test]
+async fn a_remembered_library_takes_an_import_without_its_passphrase() {
+    let fixture = RememberedLibrary::new();
+    let source = fixture.scratch.0.join("new.png");
+    image::RgbaImage::from_pixel(8, 8, image::Rgba([1, 2, 3, 255]))
+        .save(&source)
+        .expect("a photo");
+    let request = ImportRequest {
+        passphrase: Secret::default(),
+        sources: vec![source],
+        ..import_request(fixture.library.clone())
+    };
+    let report = fixture.ports.import(request).await.expect("it runs");
+    assert_eq!(fixture.open("").await.assets().len(), 2, "{report:?}");
+}
+
+/// SR4: a restore and a link to a hidden photo need the passphrase. Both are refused before the
+/// session is read, which these ports have none of.
+#[tokio::test]
+async fn a_remembered_library_gives_out_no_hidden_photo_without_its_passphrase() {
+    const REFUSED: &str = "Type it in the form.";
+    let fixture = RememberedLibrary::new();
+    let link = |asset, passphrase: &str| {
+        fixture.ports.create_link(CreateLinkRequest {
+            library: fixture.library.clone(),
+            passphrase: Secret::new(passphrase),
+            scope: capsule_core::sharing::ShareScope::Asset(asset),
+            ..create_request()
+        })
+    };
+    let hidden = link(fixture.hidden, "").await.expect_err("it is hidden");
+    assert!(hidden.ends_with(REFUSED), "{hidden}");
+    for (asset, passphrase) in [(fixture.hidden, "pw"), (fixture.shown, "")] {
+        let reason = link(asset, passphrase).await.expect_err("no session");
+        assert!(!reason.contains(REFUSED), "{reason}");
+    }
+
+    let restore = |passphrase: &str| {
+        fixture.ports.restore(RestoreRequest {
+            library: fixture.library.clone(),
+            passphrase: Secret::new(passphrase),
+            out: fixture.scratch.0.join("out"),
+            ..restore_request()
+        })
+    };
+    let refused = restore("").await.expect_err("no passphrase");
+    assert!(refused.ends_with(REFUSED), "{refused}");
+    let reason = restore("pw").await.expect_err("no session");
+    assert_eq!(reason, crate::NOT_AUTHENTICATED);
 }
 
 /// The server the relayed runs push to.

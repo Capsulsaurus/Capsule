@@ -13,9 +13,9 @@ Capsule · Import · Signed in
 │                                                                                        │
 │› Library             /photos/lib▏                                                      │
 │  Library passphrase                                                                    │
+│Leave the passphrase empty if this computer remembers the library.                      │
 │                                                                                        │
 │Scriptable: `capsule import PATH… --library PATH [--provider takeout] --json`.          │
-│                                                                                        │
 │                                                                                        │
 │                                                                                        │
 │                                                                                        │

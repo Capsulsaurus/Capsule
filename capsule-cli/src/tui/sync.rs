@@ -13,7 +13,7 @@ use ratatui::style::{Color, Stylize};
 use ratatui::text::Line;
 use ratatui::widgets::{Block, Borders, Paragraph, Wrap};
 
-use super::form::{Field, Form, FormKey, FormOutcome, Secret};
+use super::form::{Field, Form, FormKey, FormOutcome, REMEMBERED_HINT, Secret};
 use super::state::{Effect, Loadable, ResolvedLibrary, Writer, refused_by};
 use crate::remote::SyncSummary;
 
@@ -26,7 +26,7 @@ pub const NOT_APPLIED_SHOWN: usize = 5;
 pub struct SyncRequest {
     /// The library that verifies what the server sends and takes it in.
     pub library: PathBuf,
-    /// Its passphrase.
+    /// Its passphrase, empty to open it with what this computer remembers.
     pub passphrase: Secret,
     /// Discard the saved cursor and drain the feed again (`capsule sync --force`).
     pub from_start: bool,
@@ -202,9 +202,6 @@ impl SyncScreen {
         if library.is_empty() {
             return Err("Enter the library.".to_owned());
         }
-        if passphrase.is_empty() {
-            return Err("Enter the library passphrase.".to_owned());
-        }
         if let Some(reason) = refused_by(writers, &self.library_identity(), "sync") {
             return Err(reason);
         }
@@ -299,6 +296,9 @@ pub fn render(frame: &mut Frame, area: Rect, screen: &SyncScreen, title: &'stati
         Line::default(),
     ];
     lines.extend(screen.form.lines(screen.editing));
+    if screen.editing {
+        lines.push(Line::from(REMEMBERED_HINT.fg(Color::DarkGray)));
+    }
     if screen.from_start && screen.editing {
         lines.push(Line::from("This sync starts over from the first change."));
     }

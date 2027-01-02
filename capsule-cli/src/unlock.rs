@@ -55,14 +55,30 @@ impl Person for Terminal {
 }
 
 /// The key store of this computer, whether it may ask the person to unlock it, and the notes about it.
-struct Keys {
+pub(crate) struct Keys {
     store: Option<Box<dyn KeyStore>>,
     asks: bool,
     notes: Notes,
 }
 
+impl std::fmt::Debug for Keys {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Keys").finish_non_exhaustive()
+    }
+}
+
 impl Keys {
-    fn of_this_computer() -> Self {
+    /// `store`, which asks the person nothing, and the `notes` about it.
+    #[cfg(test)]
+    pub(crate) fn of(store: Box<dyn KeyStore>, notes: Notes) -> Self {
+        Self {
+            store: Some(store),
+            asks: false,
+            notes,
+        }
+    }
+
+    pub(crate) fn of_this_computer() -> Self {
         let is_set = |name: &str| std::env::var_os(name).is_some_and(|value| !value.is_empty());
         Self {
             store: remember::system(),
@@ -156,6 +172,44 @@ fn unlock_from(
     })
 }
 
+/// What opens the library at `library` from a form of the text interface: the passphrase `typed`
+/// there, else what this computer remembers.
+///
+/// # Errors
+///
+/// Nothing was typed, and this computer remembers nothing that opens the library. The message says why
+/// the passphrase is needed.
+pub(crate) fn unlock_typed(library: &Path, typed: &str, keys: &Keys) -> Result<Unlock> {
+    if !typed.is_empty() {
+        return Ok(Unlock::Passphrase {
+            passphrase: Zeroizing::new(typed.to_owned()),
+            is_outdated: false,
+        });
+    }
+    let id = library_id(library)?;
+    let mut message = "Enter the library passphrase.".to_owned();
+    if let Some(remembered) = keys.remembered() {
+        let found = remembered
+            .key(id, |key| Workspace::key_fits(library, key))
+            .map_err(|error| failed(&error, describe_open_error(&error)))?;
+        let why = match found {
+            Ok(key) => return Ok(Unlock::Key(key)),
+            Err(why) => why,
+        };
+        if let Some(reason) = reason(&why, library, remembered.is_noted(id), true) {
+            message = format!("{message} {reason}");
+        }
+        // A form offers nothing by itself, so it names the command that replaces the item.
+        if why == NotOpened::DoesNotFit {
+            message = format!(
+                "{message} `capsule library remember --library {}` replaces it.",
+                library.display()
+            );
+        }
+    }
+    Err(usage(message))
+}
+
 /// What is said before the passphrase is asked for. Of a library that is not remembered, a person
 /// learns that it can be. That the key store does not answer concerns only who let it remember this
 /// library, which is what `is_noted` tells. For the others it is in the log.
@@ -226,7 +280,7 @@ fn keep(remembered: &Remembered<'_>, ws: &Workspace, key: &UnlockKey) -> Result<
 }
 
 /// That the person typed the passphrase in this run or sent it: the fresh credential a gated view asks
-/// for (design/local-gallery, SR1). Only [`Gate::open`] makes one.
+/// for (design/local-gallery, SR1). Only a [`Gate`] makes one.
 pub(crate) struct Fresh(());
 
 impl LocalAuthGate for Fresh {
@@ -262,6 +316,23 @@ impl Gate {
     /// Nobody can be asked, or the passphrase is not the library's.
     pub(crate) fn open(&self, ws: &Workspace) -> Result<Fresh> {
         self.open_for(ws, &mut Terminal)
+    }
+
+    /// Go through to the hidden photos or the trash from a form of the text interface. The form has a
+    /// field for the passphrase, so nothing more is asked.
+    ///
+    /// # Errors
+    ///
+    /// No passphrase was typed there.
+    pub(crate) fn open_typed(&self) -> Result<Fresh> {
+        if self.is_passed {
+            return Ok(Fresh(()));
+        }
+        tracing::info!("a gated view is refused: no passphrase was typed in the form");
+        Err(usage(
+            "Hidden photos and the trash need the library's passphrase, also where this computer \
+             remembers the library. Type it in the form.",
+        ))
     }
 
     fn open_for(&self, ws: &Workspace, person: &mut dyn Person) -> Result<Fresh> {

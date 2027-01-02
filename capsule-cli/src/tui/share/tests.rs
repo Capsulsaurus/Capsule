@@ -62,14 +62,14 @@ fn issuing_over_an_album_sends_the_request_and_forgets_the_passphrases() {
 }
 
 #[test]
-fn an_asset_link_without_expiry_or_passphrase() {
-    let mut screen = creating(&["/lib", "pw", "", ASSET_ID]);
+fn an_asset_link_without_expiry_or_any_passphrase() {
+    let mut screen = creating(&["/lib", "", "", ASSET_ID]);
     let effects = screen.on_form_key(FormKey::Submit);
     assert_eq!(
         effects,
         vec![Effect::Share(ShareEffect::Create(CreateLinkRequest {
             library: PathBuf::from("/lib"),
-            passphrase: Secret::new("pw"),
+            passphrase: Secret::default(),
             scope: ShareScope::Asset(ASSET_ID.parse().expect("uuid")),
             expires_at: None,
             link_passphrase: None,
@@ -80,10 +80,7 @@ fn an_asset_link_without_expiry_or_passphrase() {
 #[test]
 fn the_issue_form_is_refused_before_any_request() {
     let cases = [
-        (
-            vec!["", "pw", ALBUM_ID],
-            "Enter the library and its passphrase.",
-        ),
+        (vec!["", "pw", ALBUM_ID], "Enter the library."),
         (
             vec!["/lib", "pw"],
             "Give an album id or an asset id: exactly one.",

@@ -45,7 +45,7 @@ use uuid::Uuid;
 pub use self::catalogue::{
     AlbumEntry, AssetEntry, Catalogue, HistoryEntry, Outline, Place, RegionEntry, StackEntry,
 };
-use super::form::{Field, Form, FormKey, FormOutcome, Secret};
+use super::form::{Field, Form, FormKey, FormOutcome, REMEMBERED_HINT, Secret};
 use super::state::{Effect, Loadable};
 use crate::show::{MADE_BY_NEWER, NEWER_VERSION_ADVICE};
 use crate::utils::ids::short_id as short;
@@ -68,7 +68,8 @@ pub const NO_IMAGE_PROTOCOL: &str =
 pub struct OpenRequest {
     /// The library directory.
     pub library: PathBuf,
-    /// Its passphrase.
+    /// Its passphrase, empty to open it with what this computer remembers. The hidden photos and the
+    /// trash are shown only with it.
     pub passphrase: Secret,
 }
 
@@ -349,7 +350,8 @@ pub struct LibraryScreen {
     /// The library last asked for, which the title names.
     library: Option<PathBuf>,
     /// The library and passphrase the open catalogue was read with, kept while it is open so
-    /// the label editor and metadata repair can write to it without asking again. Dropped
+    /// the label editor and metadata repair can write to it without asking again. The passphrase
+    /// is empty for a remembered library, which each edit opens from the key store again. Dropped
     /// when an open fails or another is asked for.
     credentials: Option<OpenRequest>,
     catalogue: Option<Loadable<Catalogue>>,
@@ -704,8 +706,8 @@ impl LibraryScreen {
             FormOutcome::Submitted => {
                 let library = self.form.value(LIBRARY).trim().to_owned();
                 let passphrase = self.form.secret(PASSPHRASE);
-                if library.is_empty() || passphrase.is_empty() {
-                    self.invalid = Some("Enter the library and its passphrase.".to_owned());
+                if library.is_empty() {
+                    self.invalid = Some("Enter the library.".to_owned());
                     return Vec::new();
                 }
                 self.invalid = None;
@@ -1033,6 +1035,9 @@ fn render_open(frame: &mut Frame, area: Rect, screen: &LibraryScreen, title: &'s
         Line::default(),
     ];
     lines.extend(screen.form.lines(screen.editing));
+    if screen.editing {
+        lines.push(Line::from(REMEMBERED_HINT.fg(Color::DarkGray)));
+    }
     if let Some(reason) = &screen.invalid {
         lines.push(Line::from(reason.clone().fg(Color::Red)));
     }
@@ -1109,6 +1114,13 @@ fn render_browser(
     if unreadable > 0 {
         spans
             .push(format!("  · {unreadable} {MADE_BY_NEWER}, not readable here").fg(Color::Yellow));
+    }
+    let left_out = catalogue.left_out();
+    if left_out > 0 {
+        spans.push(
+            format!("  · {left_out} hidden or in the trash: open with the passphrase")
+                .fg(Color::Yellow),
+        );
     }
     frame.render_widget(Paragraph::new(Line::from(spans)), tabs);
 

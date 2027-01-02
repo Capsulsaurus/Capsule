@@ -15,7 +15,7 @@ use ratatui::style::{Color, Stylize};
 use ratatui::text::Line;
 use ratatui::widgets::{Block, Borders, Paragraph, Wrap};
 
-use super::form::{Field, Form, FormKey, FormOutcome, Secret};
+use super::form::{Field, Form, FormKey, FormOutcome, REMEMBERED_HINT, Secret};
 use super::state::{Effect, Loadable, ResolvedLibrary, Writer, refused_by};
 use crate::cli::ImportProviderArg;
 use crate::import_report::{FileImportStatus, ImportReport, totals};
@@ -69,7 +69,7 @@ impl SourceKind {
 pub struct ImportRequest {
     /// The library to import into.
     pub library: PathBuf,
-    /// Its passphrase.
+    /// Its passphrase, empty to open it with what this computer remembers.
     pub passphrase: Secret,
     /// What the sources are.
     pub kind: SourceKind,
@@ -366,9 +366,6 @@ impl ImportScreen {
             return Err("Enter the library.".to_owned());
         }
         let passphrase = self.form.secret(PASSPHRASE);
-        if passphrase.is_empty() {
-            return Err("Enter the library passphrase.".to_owned());
-        }
         if let Some(reason) = refused_by(writers, &self.library_identity(), "import") {
             return Err(reason);
         }
@@ -463,6 +460,9 @@ pub fn render(frame: &mut Frame, area: Rect, screen: &ImportScreen, title: &'sta
     }
     lines.push(Line::default());
     lines.extend(screen.form.lines(screen.editing == Some(Editing::Library)));
+    if screen.editing == Some(Editing::Library) {
+        lines.push(Line::from(REMEMBERED_HINT.fg(Color::DarkGray)));
+    }
     if let Some(reason) = &screen.invalid {
         lines.push(Line::from(reason.clone().fg(Color::Red)));
     }

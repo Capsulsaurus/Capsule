@@ -28,7 +28,7 @@ pub const FAILURES_SHOWN: usize = 5;
 pub struct RestoreRequest {
     /// The library whose album keys open the originals.
     pub library: PathBuf,
-    /// Its passphrase.
+    /// Its passphrase, never empty: a restore can write out hidden photos.
     pub passphrase: Secret,
     /// The directory the originals are written to.
     pub out: PathBuf,
@@ -61,6 +61,12 @@ impl RestoreEffect {
         }
     }
 }
+
+/// Why the form is refused without a passphrase, which the other forms take a remembered library
+/// without.
+const PASSPHRASE_NEEDED: &str = "Enter the library passphrase. A restore can write out hidden \
+                                 photos, so it needs it also where this computer remembers the \
+                                 library.";
 
 const LIBRARY: usize = 0;
 const OUT: usize = 1;
@@ -175,7 +181,7 @@ impl RestoreScreen {
             return Err("Enter the library and the output directory.".to_owned());
         }
         if passphrase.is_empty() {
-            return Err("Enter the library passphrase.".to_owned());
+            return Err(PASSPHRASE_NEEDED.to_owned());
         }
         let album = parse_id(self.form.value(ALBUM), "album")?;
         let asset = parse_id(self.form.value(ASSET), "asset")?;

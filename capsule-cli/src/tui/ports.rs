@@ -6,9 +6,10 @@
 //! without a session file, a library or a network.
 
 use std::future::Future;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use capsule_library::lifecycle::Workspace;
 use capsule_sdk::diagnostics::{self, DiagnosticsSnapshot};
 use capsule_sdk::events::{TransferEvent, TransferEvents};
 use ratatui_image::picker::Picker;
@@ -37,6 +38,7 @@ use crate::restore::RestoreSummary;
 use crate::server_wait::Watcher;
 use crate::session::SessionStore;
 use crate::status::AuthStatus;
+use crate::unlock::{Gate, Keys};
 
 /// The reason a port gives for work its implementation does not offer.
 pub const NOT_OFFERED: &str = "this build of the TUI cannot do that";
@@ -359,6 +361,8 @@ pub struct LocalPorts {
     remote: RemoteConfig,
     transfer_events: TransferEvents,
     picker: Option<Picker>,
+    /// What this computer remembers of libraries.
+    keys: Arc<Keys>,
 }
 
 impl LocalPorts {
@@ -374,6 +378,7 @@ impl LocalPorts {
             remote: RemoteConfig::from_env(),
             transfer_events: TransferEvents::default_channel(),
             picker: None,
+            keys: Arc::new(Keys::of_this_computer()),
         }
     }
 
@@ -741,10 +746,26 @@ pub async fn browser_sign_in<C: crate::oidc::Ceremony<Outcome = crate::remote::L
 }
 
 /// The library browser's snapshot of `workspace`, with the origin ledger's line beside each
-/// asset handed to another device and not yet held by the server.
-fn snapshot(workspace: &capsule_library::lifecycle::Workspace) -> Catalogue {
-    super::library::catalogue::collect(workspace)
-        .with_delegations(crate::peer::delegation_lines_for(workspace.device_id()))
+/// asset handed to another device and not yet held by the server. The hidden photos and the trash are
+/// in it only when `gate` is passed.
+fn snapshot(workspace: &Workspace, gate: &Gate) -> Catalogue {
+    let catalogue = super::library::catalogue::collect(workspace)
+        .with_delegations(crate::peer::delegation_lines_for(workspace.device_id()));
+    if gate.is_passed() {
+        catalogue
+    } else {
+        catalogue.without(&super::library::catalogue::gated(workspace))
+    }
+}
+
+/// Open the library a form names, with the passphrase typed there or, where that is empty, with what
+/// this computer remembers.
+fn open_from_form(
+    library: &Path,
+    passphrase: &Secret,
+    keys: &Keys,
+) -> Result<(Workspace, Gate), String> {
+    crate::open_used_workspace(library, passphrase.expose(), keys).map_err(|e| e.to_string())
 }
 
 /// The English reason for a networked failure, as the CLI's own lines word it.
@@ -889,10 +910,9 @@ impl Ports for LocalPorts {
 
     async fn sync(&self, request: SyncRequest) -> Result<SyncSummary, String> {
         let (remote, store) = (self.remote.clone(), self.store()?);
+        let keys = self.keys.clone();
         off_loop(move || async move {
-            let mut workspace =
-                crate::open_used_workspace(&request.library, request.passphrase.expose())
-                    .map_err(|e| e.to_string())?;
+            let (mut workspace, _) = open_from_form(&request.library, &request.passphrase, &keys)?;
             let db = crate::db::init_sqlite()
                 .await
                 .map_err(|e| format!("could not open the local store: {e}"))?;
@@ -913,10 +933,11 @@ impl Ports for LocalPorts {
 
     async fn restore(&self, request: RestoreRequest) -> Result<RestoreSummary, String> {
         let (remote, store) = (self.remote.clone(), self.store()?);
+        let keys = self.keys.clone();
         off_loop(move || async move {
-            let workspace =
-                crate::open_used_workspace(&request.library, request.passphrase.expose())
-                    .map_err(|e| e.to_string())?;
+            let (workspace, gate) = open_from_form(&request.library, &request.passphrase, &keys)?;
+            // Which of the originals are hidden is not known before the server's records are read.
+            gate.open_typed().map_err(|e| e.to_string())?;
             let options = crate::restore_options(request.scope, request.out);
             remote::restore(&remote, &store, &workspace, &options)
                 .await
@@ -927,13 +948,17 @@ impl Ports for LocalPorts {
 
     async fn create_link(&self, request: CreateLinkRequest) -> Result<IssuedLink, String> {
         let (remote, store) = (self.remote.clone(), self.store()?);
+        let keys = self.keys.clone();
         off_loop(move || async move {
-            let mut workspace =
-                crate::open_used_workspace(&request.library, request.passphrase.expose())
-                    .map_err(|e| e.to_string())?;
+            let (mut workspace, gate) =
+                open_from_form(&request.library, &request.passphrase, &keys)?;
+            let hidden = capsule_core::sharing::HiddenAssets::LeftOut;
+            if workspace.shares_hidden(request.scope, hidden) {
+                gate.open_typed().map_err(|e| e.to_string())?;
+            }
             let create = crate::share::CreateRequest {
                 scope: request.scope,
-                hidden: capsule_core::sharing::HiddenAssets::LeftOut,
+                hidden,
                 expires_at: request.expires_at,
                 passphrase: request.link_passphrase.map(|p| p.expose().to_owned()),
             };
@@ -963,10 +988,9 @@ impl Ports for LocalPorts {
 
     async fn import(&self, request: ImportRequest) -> Result<ImportReport, String> {
         // Unlocking the library and sealing each file are CPU work: off the async workers.
+        let keys = self.keys.clone();
         off_loop(move || async move {
-            let mut workspace =
-                crate::open_used_workspace(&request.library, request.passphrase.expose())
-                    .map_err(|e| e.to_string())?;
+            let (mut workspace, _) = open_from_form(&request.library, &request.passphrase, &keys)?;
             crate::import_run::import_sources(
                 &mut workspace,
                 request.kind.provider(),
@@ -988,11 +1012,10 @@ impl Ports for LocalPorts {
         // The TUI's one transfer channel: the transfer screen watches this run's uploads on it
         // too, and the relay below reads its custody steps for the push screen.
         let events = self.transfer_events.clone();
+        let keys = self.keys.clone();
         off_loop(move || async move {
             let _closed = closed;
-            let mut workspace =
-                crate::open_used_workspace(&request.library, request.passphrase.expose())
-                    .map_err(|e| e.to_string())?;
+            let (mut workspace, _) = open_from_form(&request.library, &request.passphrase, &keys)?;
             let (run_done, done) = oneshot::channel();
             let forwarder = events.subscribe().map(|subscriber| {
                 let (server, tx) = (remote.upload_endpoint.clone(), tx.clone());
@@ -1039,11 +1062,10 @@ impl Ports for LocalPorts {
     async fn open_library(&self, request: OpenRequest) -> Result<Catalogue, String> {
         // Unlocking runs Argon2: off the async workers. The workspace is dropped, and the
         // library's lock with it, as soon as the snapshot is taken.
+        let keys = self.keys.clone();
         off_loop(move || async move {
-            let workspace =
-                crate::open_used_workspace(&request.library, request.passphrase.expose())
-                    .map_err(|e| e.to_string())?;
-            Ok(snapshot(&workspace))
+            let (workspace, gate) = open_from_form(&request.library, &request.passphrase, &keys)?;
+            Ok(snapshot(&workspace, &gate))
         })
         .await
     }
@@ -1085,19 +1107,19 @@ impl Ports for LocalPorts {
     async fn apply_edit(&self, request: EditRequest) -> Result<Edited, String> {
         // Unlocking runs Argon2 and the edit signs and seals: off the async workers. The
         // workspace, and the library's lock with it, is dropped once the snapshot is taken.
+        let keys = self.keys.clone();
         off_loop(move || async move {
             let EditRequest {
                 library,
                 passphrase,
                 edit,
             } = request;
-            let mut workspace = crate::open_used_workspace(&library, passphrase.expose())
-                .map_err(|e| e.to_string())?;
+            let (mut workspace, gate) = open_from_form(&library, &passphrase, &keys)?;
             let report = crate::edit::apply(&mut workspace, &edit)
                 .map_err(|error| crate::edit::describe_error(&error))?;
             Ok(Edited {
                 summary: crate::edit::summary(&report),
-                catalogue: snapshot(&workspace),
+                catalogue: snapshot(&workspace, &gate),
                 library,
             })
         })

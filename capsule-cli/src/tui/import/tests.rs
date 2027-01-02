@@ -150,7 +150,6 @@ fn the_form_is_refused_before_any_request() {
             "Pick at least one source first: press a to add one.",
         ),
         (vec!["/a"], "", "pw", "Enter the library."),
-        (vec!["/a"], "/lib", "", "Enter the library passphrase."),
     ];
     for (sources, library, passphrase, reason) in cases {
         let mut screen = picked(&sources);
@@ -160,6 +159,20 @@ fn the_form_is_refused_before_any_request() {
         assert!(screen.is_editing(), "the form stays open to fix: {reason}");
         assert_eq!(screen.run(), None);
     }
+}
+
+#[test]
+fn an_import_without_a_passphrase_leaves_it_to_what_the_computer_remembers() {
+    let mut screen = picked(&["/a"]);
+    assert_eq!(
+        run(&mut screen, "/lib", ""),
+        [Effect::Import(ImportEffect::Run(ImportRequest {
+            library: PathBuf::from("/lib"),
+            passphrase: Secret::default(),
+            kind: SourceKind::Files,
+            sources: paths(&["/a"]),
+        }))]
+    );
 }
 
 #[test]
