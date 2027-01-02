@@ -1,8 +1,12 @@
 //! The import of one candidate: each of its files in turn, then the stack they form.
 //!
 //! A file is written to the run's record under the id it gets before its import begins, so a kill at
-//! any point can be settled, and no source is deleted here. Every file ends with an outcome, but for
-//! one that the run stops at, which the next run takes.
+//! any point can be settled, and no source is deleted here.
+//!
+//! Every file ends with an outcome unless the run stops in its group. The file it stops at and those of
+//! the group after it then have none, and a stop for lack of space before the first file leaves the
+//! whole group so. The next run takes them. Two kinds are told all the same: what the decision settled
+//! before any import, such as a duplicate, and a relocated file that could not be put back.
 
 use std::path::{Path, PathBuf};
 

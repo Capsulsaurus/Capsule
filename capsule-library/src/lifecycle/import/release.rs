@@ -1,7 +1,11 @@
 //! Letting go of the source of an import that moves.
 //!
-//! A source is deleted only when it and the library's copy both read back as the signed original, neither
-//! has changed since, and the server holds the asset.
+//! The release here deletes a source only when it and the library's copy both read back as the signed
+//! original, neither has changed since, and the server holds the asset.
+//!
+//! It is not the only deletion of a source. `commit_signed_create` (`lifecycle/import.rs`) deletes it
+//! right after the local commit, with none of these checks, where `move_source` is set without
+//! `defer_source_release`. The executor and the streaming import always defer.
 
 use std::fs;
 use std::path::{Path, PathBuf};

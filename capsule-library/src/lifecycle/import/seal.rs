@@ -3,7 +3,11 @@
 //! Nothing is signed unless the sealed bytes open to the original and the original is what was read, and
 //! the original is flushed by then. The order is that of the design: the original, the signed sidecar,
 //! the sealed metadata, the manifest over both, the chain. What was signed is verified as any reader of it
-//! will, and only then returned. Nothing here writes a file of the library.
+//! will, and only then returned.
+//!
+//! Sealing an import writes no byte to a file of the library. [`Tee`] does where its caller gives it a
+//! `copy`: a guest drop that is taken in (`lifecycle/drops.rs`) has its plaintext written so, into the
+//! staged file that becomes the original.
 
 use std::fs;
 use std::io::{self, Read, Write};

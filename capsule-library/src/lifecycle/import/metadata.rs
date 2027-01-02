@@ -1,8 +1,9 @@
 //! What an import records of a photo: its date, place, name, caption, rating, labels and regions.
 //!
 //! Every part has one order of precedence, decided here and nowhere else. What is left out is told, in
-//! [`Recorded::left_out`] and the log, which names sizes and counts and no text of the user. Nothing here
-//! has a key or writes.
+//! [`Recorded::left_out`] and the log. The log keeps out the text of captions, labels and album titles,
+//! of which it has sizes and counts at most. It can name the source by its path, and so the user's
+//! folders and files. Nothing here has a key or writes.
 
 use std::path::Path;
 

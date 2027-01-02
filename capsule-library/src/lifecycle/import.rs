@@ -4,7 +4,11 @@
 //! This file is the entry points and the order of the steps. `read` takes a file as far as it goes
 //! without the workspace, `metadata` resolves what is recorded of it, `seal` seals, signs and verifies,
 //! and `write` puts the files into the library. `index` writes the rows, `observe` tells how far an import
-//! is, and `release` lets go of a source that was moved.
+//! is, and `release` lets go of a source that was moved, once the server holds the asset.
+//!
+//! One deletion of a source is in this file and not in `release`: where `move_source` is set without
+//! `defer_source_release`, `commit_signed_create` deletes the source after the local commit and asks no
+//! server. The executor and the streaming import always defer.
 
 mod content_type;
 mod index;
