@@ -94,6 +94,8 @@ mod imp {
         /// Counts what the user did about opening a library. An answer of the key store to what was
         /// asked before comes too late.
         pub(super) turn: Cell<u64>,
+        /// The folder that was chosen, until its library is open, is refused or needs its passphrase.
+        pub(super) chosen: RefCell<Option<PathBuf>>,
         /// The library is opening with what the key store had.
         pub(super) is_opening: Cell<bool>,
         /// What the open library is remembered by.
@@ -372,7 +374,7 @@ impl Window {
         } else {
             // A place that the system does not mount, such as a phone.
             tracing::warn!(uri = %folder.uri(), "not a local folder");
-            self.say(Some(&Refusal::NoLibrary));
+            self.give_up(&Refusal::NoLibrary);
         }
     }
 
@@ -384,12 +386,20 @@ impl Window {
     }
 
     /// [`choose`](Self::choose) the library at `path`, with what `look` says has to be asked.
+    ///
+    /// Nothing is begun again for the folder that is opening: the library is locked until that has
+    /// ended, and would be refused as in use.
     fn choose_by(
         &self,
         path: PathBuf,
         look: impl FnOnce() -> Result<Step, Refusal> + Send + 'static,
     ) {
-        let turn = self.next_turn();
+        if self.imp().chosen.borrow().as_ref() == Some(&path) {
+            tracing::debug!("the library that is chosen is opening already");
+            return;
+        }
+        let turn = self.turn_from_first_page();
+        self.imp().chosen.replace(Some(path.clone()));
         glib::spawn_future_local(glib::clone!(
             #[weak(rename_to = window)]
             self,
@@ -398,11 +408,14 @@ impl Window {
                 if window.imp().turn.get() != turn {
                     return;
                 }
-                window.say(step.as_ref().err());
+                window.say(None);
                 match step {
                     Ok(Step::Unlock) => window.open_remembered(path, turn).await,
-                    Ok(step) => window.show_form(&window.passphrase(path, step)),
-                    Err(_) => {}
+                    Ok(step) => {
+                        window.next_turn();
+                        window.show_form(&window.passphrase(path, step));
+                    }
+                    Err(refusal) => window.give_up(&refusal),
                 }
             }
         ));
@@ -413,6 +426,19 @@ impl Window {
         let turn = self.imp().turn.get() + 1;
         self.imp().turn.set(turn);
         self.imp().is_opening.set(false);
+        self.imp().chosen.take();
+        turn
+    }
+
+    /// [`next_turn`](Self::next_turn) from the first page: what waits or asks for a passphrase on behalf
+    /// of the choice before is taken down. It can have come up behind the folder chooser.
+    fn turn_from_first_page(&self) -> u64 {
+        let turn = self.next_turn();
+        let is_waiting = self.imp().waiting.take().is_some();
+        let is_asking = self.imp().form.take().is_some();
+        if is_waiting || is_asking {
+            self.imp().pages.replace_with_tags(&[WELCOME]);
+        }
         turn
     }
 
@@ -421,6 +447,7 @@ impl Window {
     async fn open_remembered(&self, path: PathBuf, turn: u64) {
         let keys = self.imp().keys.borrow().clone();
         let Some(keys) = keys else {
+            self.next_turn();
             self.ask_for_passphrase(path, &Question::default());
             return;
         };
@@ -473,10 +500,7 @@ impl Window {
 
     /// Say on the first page why a library does not open, whatever passphrase is given.
     fn give_up(&self, refusal: &Refusal) {
-        self.next_turn();
-        if self.imp().waiting.take().is_some() {
-            self.imp().pages.replace_with_tags(&[WELCOME]);
-        }
+        self.turn_from_first_page();
         self.say(Some(refusal));
     }
 
