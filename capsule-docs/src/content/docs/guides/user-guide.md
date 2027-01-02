@@ -244,7 +244,16 @@ a library that you let the computer remember, and asks for the passphrase.
 
 In the Linux app, turn on `Remember on This Computer` where it asks for the passphrase. The app and the commands
 remember the same libraries, so one that you let either remember opens in both. `Forget on This Computer` in the app's
-menu ends it. You can type the passphrase at any time instead of waiting for the key store.
+menu ends it. When the key store
+takes long to answer, `Enter Passphrase Instead` asks for the passphrase without it.
+
+**Open a library again.** The first page of the Linux app lists the libraries you opened in it, the last one first. Click
+one to open it. One whose disk is not connected stays in the list and says so. `Open the Last Library at Start` has the app
+open it when it starts. It is off until you turn it on, and a library that this computer does not remember still asks for its
+passphrase. The list is a file in your home folder, so whoever can read your files can see which libraries there are and
+where. The button beside a library takes it off the list, `Clear List` empties it, and `List Opened Libraries` turns it off.
+`capsule library recent` shows the same list, and its `--remove`, `--clear`, `--keep` and `--open-last` change it. None of
+this changes a library.
 
 **The passphrase cannot be changed.** No command does that yet, and nobody can reset it. The copies are locked with
 it, so keep it written down, and not beside them.

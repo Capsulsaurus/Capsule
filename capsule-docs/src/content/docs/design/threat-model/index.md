@@ -247,6 +247,10 @@ with a few thousand rounds of SHA-256, far less work for each guess than Argon2i
 login password, and not safe at all where that is empty. How KWallet keeps its file was not checked. A program that can
 write both the key store and the library's folder can also put a library of its own in the place of this one.
 
+N9. Which libraries there are on a computer and where. The app keeps a list of those it opened, in a file that only its
+user can read (:rule[design/cryptography/keys#M11]). Any program of that person reads it, and so does whoever has a copy
+of the home folder. It opens no library, and it can be switched off.
+
 :::
 
 ## Damage Containment Layers
@@ -275,6 +279,7 @@ Every defense is tested where it is owned; [](/design/threat-model/validation/) 
 [](/design/threat-model/scenarios/) the one of each scenario. Nothing tests that this model is complete.
 
 - Not tested: :rule[N8], because it is a limit that a person accepts and not a defense.
+- Who can read the list of opened libraries, :rule[N9]: `capsule-app/src/recent/tests.rs::only_the_user_can_read_the_list`, `capsule-app/src/recent/tests.rs::a_list_that_is_switched_off_goes_and_takes_no_library`.
 
 ## Gaps
 
