@@ -190,6 +190,7 @@ fn sync_before_the_first_run() {
 fn sync_while_running() {
     let mut state = on_sync();
     state.update(Action::Sync(SyncAction::Edit { from_start: false }));
+    assert!(draw(&state).contains(REMEMBERED_HINT));
     for key in [FormKey::Char('l'), FormKey::Next, FormKey::Char('p')] {
         state.update(Action::Form(key));
     }

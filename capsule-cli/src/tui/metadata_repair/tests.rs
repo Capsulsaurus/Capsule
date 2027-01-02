@@ -327,7 +327,7 @@ fn a_written_correction_moves_the_asset_and_the_browser_follows_it() {
         summary: "Capture time now 2020-01-01T00:00:00Z.".to_owned(),
         catalogue: Catalogue::new(assets, Vec::new(), Vec::new()),
     };
-    repair(&mut state, RepairAction::Applied(Ok(edited)));
+    repair(&mut state, RepairAction::Applied(Ok(Box::new(edited))));
     assert_eq!(
         state.repair().status(),
         &Status::Done("Capture time now 2020-01-01T00:00:00Z.".to_owned())
@@ -402,7 +402,7 @@ fn reopening_on_another_asset_keeps_the_correction_in_flight_and_names_it() {
         summary: "No location recorded.".to_owned(),
         catalogue: catalogue(),
     };
-    repair(&mut state, RepairAction::Applied(Ok(edited)));
+    repair(&mut state, RepairAction::Applied(Ok(Box::new(edited))));
     assert_eq!(
         state.repair().status(),
         &Status::Done("Earlier correction on asset 00000102: No location recorded.".to_owned())

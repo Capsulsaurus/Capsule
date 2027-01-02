@@ -343,7 +343,8 @@ pub async fn perform<P: Ports>(ports: &P, effect: Effect) -> Action {
             })
         }
         Effect::Repair(RepairEffect::Apply(request)) => {
-            Action::Repair(RepairAction::Applied(ports.apply_edit(request).await))
+            let applied = ports.apply_edit(request).await;
+            Action::Repair(RepairAction::Applied(applied.map(Box::new)))
         }
     };
     tracing::debug!(target: "capsule_cli::tui", ?effect, ?action, "effect finished");

@@ -282,6 +282,17 @@ fn share_links_before_any_request() {
     insta::assert_snapshot!(draw(&on_share()));
 }
 
+/// Only the form that opens a library says that it may need no passphrase.
+#[test]
+fn the_issue_form_says_that_a_remembered_library_needs_no_passphrase() {
+    let mut state = on_share();
+    state.update(Action::Share(ShareAction::BeginCreate));
+    assert!(draw(&state).contains(REMEMBERED_HINT));
+    state.update(Action::Form(FormKey::Cancel));
+    state.update(Action::Share(ShareAction::BeginRevoke));
+    assert!(!draw(&state).contains(REMEMBERED_HINT));
+}
+
 #[test]
 fn share_links_after_issuing_a_protected_link() {
     let mut state = on_share();

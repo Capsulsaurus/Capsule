@@ -49,7 +49,7 @@ pub enum RepairAction {
     SelectPrevious,
     /// [`RepairEffect::Apply`] finished. The root hands the new snapshot to the browser before
     /// the screen sees this.
-    Applied(Result<Edited, String>),
+    Applied(Result<Box<Edited>, String>),
 }
 
 /// The work the metadata repair screen asks the ports for.
