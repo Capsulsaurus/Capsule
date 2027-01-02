@@ -249,6 +249,10 @@ pub(crate) const XMP_ASIDE: &str = ".capsule.xmp";
 /// **A change here must leave the old name recognised**, or older exports lose what this JSON says.
 pub(crate) const JSON_ASIDE: &str = ".capsule.json";
 
+/// [`JSON_ASIDE`] without the ending of a JSON sidecar. An export that may use that name gives no
+/// file this one, because the JSON would be the usual sidecar of such a file.
+pub(super) const JSON_ASIDE_PHOTO: &str = ".capsule";
+
 /// How every XMP sidecar of an export begins. A program that rewrites one writes its own beginning, so
 /// an import takes a file that has this one for the export's, and any other for the user's.
 ///

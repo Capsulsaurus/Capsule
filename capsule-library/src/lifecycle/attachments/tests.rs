@@ -879,7 +879,7 @@ fn the_users_files_keep_their_names_beside_capsules_xmp() {
 #[test]
 fn the_users_json_keeps_its_name_and_capsules_is_still_read() {
     // The files, and the names of Capsule's own JSON.
-    let cases: [(&[&str], &[&str]); 5] = [
+    let cases: [(&[&str], &[&str]); 7] = [
         (&["a.jpg", "a.jpg.json"], &["a.jpg.capsule.json"]),
         (&["a.jpg", "a.jpg.JSON"], &["a.jpg.capsule.json"]),
         (&["a.jpg", "a.json"], &["a.jpg.json"]),
@@ -891,20 +891,41 @@ fn the_users_json_keeps_its_name_and_capsules_is_still_read() {
             &["a.arw", "a.jpg", "a.arw.json", "a.jpg.json", "a.jpg.xmp"],
             &["a.arw.capsule.json", "a.jpg.capsule.json"],
         ),
+        // The JSON would be the usual one of the last file, if that kept its name.
+        (
+            &["a.jpg", "a.jpg.json", "a.jpg.capsule"],
+            &["a.jpg.capsule.json"],
+        ),
+        (&["a.jpg", "a.jpg.capsule"], &["a.jpg.json"]),
     ];
     for (names, own) in cases {
+        let gives_way = |name: &str| name == "a.jpg.capsule" && names.contains(&"a.jpg.json");
+        let leaves_as = |name: &str| {
+            if gives_way(name) {
+                "a.capsule".to_owned()
+            } else {
+                name.to_owned()
+            }
+        };
         let mut lib = Fixture::with(names);
         let photo = lib.holding("a.jpg");
         lib.ws.set_rating(&photo, 4).unwrap();
         let out = TempDir::new().unwrap();
         let options = ExportOptions::archive(Selection::Library);
         let planned = plan_of(&lib.ws, options, &out.path().join("planned"));
-        assert_eq!(planned.renamed, [], "{names:?}");
+        let renamed = planned.renamed.iter().map(|of| {
+            let name = Path::new(&of.path).file_name().unwrap();
+            (&*of.imported, name.to_str().unwrap())
+        });
+        let renamed: Vec<_> = renamed.collect();
+        let moved = names.iter().filter(|name| gives_way(name));
+        let moved: Vec<_> = moved.map(|name| (*name, "a.capsule")).collect();
+        assert_eq!(renamed, moved, "{names:?}");
 
         let to = archive(&lib, &out);
         let files = files_in(&to);
         for name in names {
-            assert_eq!(files[*name], *name, "{names:?}");
+            assert_eq!(files[&leaves_as(name)], *name, "{names:?}");
         }
         let written = files
             .iter()
@@ -916,8 +937,10 @@ fn the_users_json_keeps_its_name_and_capsules_is_still_read() {
         import(&mut back.ws, &to);
         assert_eq!(back.shown(), lib.shown(), "{names:?}");
         assert_eq!(back.ws.asset_ids().len(), names.len(), "{names:?}");
-        let sorted = |lib: &Fixture| lib.files_of("a.jpg").into_iter().collect::<BTreeSet<_>>();
-        assert_eq!(sorted(&back), sorted(&lib), "{names:?}");
+        let attached: BTreeSet<_> = back.files_of("a.jpg").into_iter().collect();
+        let before = lib.files_of("a.jpg").into_iter();
+        let before = before.map(|(name, current)| (leaves_as(&name), current));
+        assert_eq!(attached, before.collect(), "{names:?}");
         let none = Exclusions::new::<&str>(&[]).unwrap();
         let (found, said) = scan_with_records(&[to], &none, ForeignExports::Refuse).unwrap();
         let mut paths = found.candidates.iter().flat_map(|c| &c.source_paths);

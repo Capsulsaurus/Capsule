@@ -880,8 +880,13 @@ fn name_media(
         }
         let mut kept = photos.clone();
         for (is_written, ending, aside) in [
-            (sidecars.xmp, "xmp", document::XMP_ASIDE),
-            (sidecars.json, "json", document::JSON_ASIDE),
+            (sidecars.xmp, "xmp", &[document::XMP_ASIDE][..]),
+            // An import would take a file with the second for the photo of the first.
+            (
+                sidecars.json,
+                "json",
+                &[document::JSON_ASIDE, document::JSON_ASIDE_PHOTO],
+            ),
         ] {
             if !is_written {
                 continue;
@@ -891,7 +896,9 @@ fn name_media(
                 .iter()
                 .zip(&photos)
                 .filter(|(item, _)| item.has_attached(ending));
-            kept.extend(with_users.map(|(_, photo)| format!("{photo}{aside}")));
+            let asides = with_users
+                .flat_map(|(_, photo)| aside.iter().map(move |end| format!("{photo}{end}")));
+            kept.extend(asides);
         }
         if taken.files(kept.iter().map(String::as_str)) {
             let photos: Vec<PathBuf> = photos.into_iter().map(PathBuf::from).collect();
