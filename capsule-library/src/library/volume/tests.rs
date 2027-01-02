@@ -1,4 +1,4 @@
-use super::faults::{BROKEN, FULL, fail};
+use super::faults::{BROKEN, FULL, fail, set_apart};
 use super::*;
 
 fn library() -> tempfile::TempDir {
@@ -44,10 +44,11 @@ fn a_full_volume_is_known_by_what_is_left_of_its_error() {
     ));
 }
 
-/// The library's volume is tried before it is blamed, whatever the message says.
+/// The library's volume is tried before it is blamed, where the disk may be another.
 #[test]
 fn a_volume_with_room_is_not_blamed_for_a_full_disk() {
     let dir = library();
+    set_apart(dir.path());
     let message = "database or disk is full";
     assert_eq!(trouble_of(dir.path(), message, 0), None);
     let told = elsewhere_full(dir.path(), message, 0).unwrap();
@@ -60,23 +61,58 @@ fn a_volume_with_room_is_not_blamed_for_a_full_disk() {
     assert_eq!(trouble_of(dir.path(), message, 0), full);
 }
 
+/// What failed gave back what it took, so the trial finds room. No other disk can be the full one: a
+/// write of Capsule's own was to the library, and so was that of SQLite where its temporary files are
+/// on the same volume.
+#[test]
+fn another_disk_is_not_blamed_for_a_write_to_the_librarys() {
+    let dir = library();
+    crate::library::space::room::say(dir.path(), 8 << 30);
+    let failed = io::Error::from_raw_os_error(FULL).to_string();
+    let sqlite = "database or disk is full";
+    assert!(may_be_elsewhere(dir.path(), sqlite) != is_same_volume(dir.path(), &temporary_files()));
+    set_apart(dir.path());
+    assert!(may_be_elsewhere(dir.path(), sqlite));
+    assert!(!may_be_elsewhere(dir.path(), &failed));
+    assert_eq!(trouble(dir.path()), None);
+    assert_eq!(elsewhere_full(dir.path(), &failed, 0), None);
+    let told = volume_failure(dir.path(), &failed).unwrap();
+    assert!(
+        told.contains("takes no more files, although it shows 8 GiB free"),
+        "{told}"
+    );
+}
+
+#[test]
+fn folders_of_one_volume_are_known_as_such() {
+    let dir = library();
+    let inner = dir.path().join(".library");
+    assert!(is_same_volume(dir.path(), &inner));
+    assert!(!is_same_volume(dir.path(), &dir.path().join("absent")));
+    set_apart(dir.path());
+    assert!(!is_same_volume(dir.path(), &inner));
+}
+
+/// The kernel's own file systems are never that of a library.
+#[cfg(target_os = "linux")]
+#[test]
+fn folders_of_two_volumes_are_told_apart() {
+    assert!(!is_same_volume(library().path(), Path::new("/proc")));
+}
+
 /// The folder of temporary files is named only when its volume is full itself.
 #[test]
 fn only_a_disk_that_is_full_is_named_as_full() {
     let message = "database or disk is full";
     let folder = tempfile::tempdir().unwrap();
     let name = folder.path().display().to_string();
-    for told in [
-        full_elsewhere(message, Some(folder.path())),
-        full_elsewhere(message, None),
-    ] {
-        assert!(
-            told.contains("It may be") && !told.contains(&name),
-            "{told}"
-        );
-    }
+    let told = full_elsewhere(message, folder.path());
+    assert!(
+        told.contains("It may be") && !told.contains(&name),
+        "{told}"
+    );
     fail(folder.path(), FULL, 0);
-    let told = full_elsewhere(message, Some(folder.path()));
+    let told = full_elsewhere(message, folder.path());
     assert!(told.contains("the disk for temporary files is full") && told.contains(&name));
 }
 
