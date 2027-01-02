@@ -21,6 +21,9 @@ struct Blob {
     hash: String,
     size: u64,
     role: String,
+    /// When its session opened. A push checks its receipt against the real clock, so a fixed date
+    /// would expire.
+    received_at: String,
 }
 
 /// The custody half of a server: it watches an upload mock's sessions, holds each blob whose
@@ -76,6 +79,7 @@ impl Custody {
                 hash: text(&create["hash"]),
                 size: create["size"].as_u64().unwrap(),
                 role: text(&create["blob_role"]),
+                received_at: jiff::Timestamp::now().to_string(),
             };
             sessions.insert(text(&opened["id"]), (blob, 0));
         } else if req.method == "PATCH"
@@ -196,7 +200,7 @@ impl Custody {
                     envelope_hash: (blob.role == "provenance").then_some(hash),
                     uploaded_by_user: "someone".into(),
                     uploaded_by_device: None,
-                    received_at: "2026-01-01T00:00:00Z".into(),
+                    received_at: blob.received_at.clone(),
                     unknown: std::collections::BTreeMap::default(),
                 };
                 let receipt = CustodyReceipt {
