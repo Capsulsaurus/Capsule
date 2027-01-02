@@ -1657,13 +1657,18 @@ async fn dispatch(command: Commands) -> Result<()> {
                 link_passphrase_stdin,
                 json,
             } => share_open(&url, &out, link_passphrase_stdin, json).await?,
+            ShareCommands::Hidden {
+                library,
+                passphrase_stdin,
+                json,
+            } => Box::pin(share_hidden(&library, passphrase_stdin, json)).await?,
             ShareCommands::Revoke { opaque_id, json } => share_revoke(&opaque_id, json).await?,
         },
 
         // ── Drop ──────────────────────────────────────────────────────────
         Commands::Album { command } => album::run(command).await?,
         Commands::Duplicates { command } => duplicates::run(command)?,
-        Commands::Stack { command } => stack::run(command)?,
+        Commands::Stack { command } => Box::pin(stack::run(command)).await?,
         Commands::Moderation { command } => moderation::run(command).await?,
         Commands::Contact { command } => contact::run(command).await?,
         Commands::Device { command } => device::run(command).await?,
@@ -4934,6 +4939,27 @@ async fn share_open(url: &str, out: &Path, passphrase_stdin: bool, json: bool) -
         Err(error) => Err(failed(
             &error,
             format!("Share link not opened: {}", share::describe_error(&error)),
+        )),
+    }
+}
+
+/// `capsule share hidden`: list the account's links that still show a hidden photo of `library`.
+///
+/// With `json`, stdout carries exactly one document, the [`share::HiddenInLinks`].
+async fn share_hidden(library: &Path, passphrase_stdin: bool, json: bool) -> Result<()> {
+    let remote = remote::RemoteConfig::from_env();
+    let store = session_store()?;
+    let (ws, gate) = open_gated(library, passphrase_stdin)?;
+    gate.open(&ws)?;
+    match share::hidden_in_links(&remote, &store, &ws.hidden_files(None)).await {
+        Ok(found) if json => print_json(&found),
+        Ok(found) => {
+            share::render_hidden(&found);
+            Ok(())
+        }
+        Err(error) => Err(failed(
+            &error,
+            format!("Share links not checked: {}", share::describe_error(&error)),
         )),
     }
 }

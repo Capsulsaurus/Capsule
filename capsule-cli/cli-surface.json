@@ -7923,7 +7923,7 @@
       "name": "server-keys"
     },
     {
-      "about": "Issue and revoke view-only share links on the server",
+      "about": "Issue and revoke view-only share links on the server, and find those with hidden photos",
       "name": "share",
       "subcommands": [
         {
@@ -8024,6 +8024,42 @@
             }
           ],
           "name": "create"
+        },
+        {
+          "about": "List the links of your account that still show a photo you have hidden, with the id that revokes each one. A photo that is hidden after its link was made stays in that link",
+          "args": [
+            {
+              "help": "Path to the Capsule library, which knows what is hidden. The server does not",
+              "id": "library",
+              "long": "library",
+              "positional": false,
+              "repeatable": false,
+              "required": true,
+              "takes_value": true,
+              "value_names": [
+                "PATH"
+              ]
+            },
+            {
+              "help": "Read the library passphrase from stdin instead of prompting, so the command works in scripts and CI where there is no terminal",
+              "id": "passphrase_stdin",
+              "long": "passphrase-stdin",
+              "positional": false,
+              "repeatable": false,
+              "required": false,
+              "takes_value": false
+            },
+            {
+              "help": "Print the outcome as one JSON document on stdout: the server asked, how many live links the account has there, and each link with hidden photos: its opaque id, whether it is passphrase-protected, its expiry, and the hidden photos it still shows",
+              "id": "json",
+              "long": "json",
+              "positional": false,
+              "repeatable": false,
+              "required": false,
+              "takes_value": false
+            }
+          ],
+          "name": "hidden"
         },
         {
           "about": "Open a share link somebody sent you, and save the files it shows. Needs no account: the files are decrypted here, and the server that has them learns neither the link's secret nor its passphrase",
@@ -8164,7 +8200,7 @@
       "name": "stack",
       "subcommands": [
         {
-          "about": "Hide photos, each with its whole stack",
+          "about": "Hide photos, each with its whole stack, and tell which share links still show them",
           "args": [
             {
               "help": "A photo (repeatable). Every other file of its stack is changed with it",

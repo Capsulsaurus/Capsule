@@ -23,7 +23,7 @@ pub(crate) struct StackArgs {
 
 #[derive(Subcommand, Debug)]
 pub(crate) enum StackCommands {
-    /// Hide photos, each with its whole stack
+    /// Hide photos, each with its whole stack, and tell which share links still show them
     Hide {
         #[command(flatten)]
         args: StackArgs,

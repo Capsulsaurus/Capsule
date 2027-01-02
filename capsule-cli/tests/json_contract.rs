@@ -111,6 +111,11 @@
 //!   any request: non-zero exit, empty stdout, the reason on stderr.
 //! - `share_open_json_of_a_cut_link_prints_nothing_on_stdout` — a URL without its fragment: a local
 //!   refusal, no folder made.
+//! - `stack_hide_and_share_hidden_json_name_the_links_that_still_show_the_photo` — against a loopback
+//!   double that lists two links: each command names the one that has the photo, with exit 0.
+//! - `stack_hide_json_without_a_server_hides_and_says_the_links_were_not_checked` — exit 0, the photo
+//!   hidden, and `share_links` with the reason.
+//! - `share_hidden_json_without_a_session_prints_nothing_on_stdout` — a run-level failure.
 //! - `share_revoke_json_with_a_malformed_id_prints_nothing_on_stdout` — a local refusal before
 //!   any request, as for create.
 //! - `drop_link_create_json_with_a_past_expiry_prints_nothing_on_stdout` and
@@ -1151,6 +1156,11 @@ fn auth_login_oidc_device_json_without_a_server_prints_nothing_on_stdout() {
 /// the CLI's), and answers `404` to everything else. It runs on a thread for the life of the test process; its origin is
 /// returned.
 fn serve_server_info(password_disabled: Option<bool>) -> String {
+    serve_with_links(password_disabled, None)
+}
+
+/// [`serve_server_info`] that also answers `GET /v1/shares` with `links`, when given.
+fn serve_with_links(password_disabled: Option<bool>, links: Option<Value>) -> String {
     use std::io::{BufRead as _, BufReader};
     let mut auth = serde_json::json!({
         "login": "/v1/auth/login",
@@ -1182,6 +1192,7 @@ fn serve_server_info(password_disabled: Option<bool>) -> String {
         "expires_in": 3600,
     })
     .to_string();
+    let links = links.map(|links| links.to_string());
     let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("a loopback port");
     let origin = format!("http://{}", listener.local_addr().expect("an address"));
     std::thread::spawn(move || {
@@ -1212,6 +1223,10 @@ fn serve_server_info(password_disabled: Option<bool>) -> String {
                     ("200 OK", record.as_str())
                 } else if request_line.starts_with("POST /v1/auth/login ") {
                     ("200 OK", token.as_str())
+                } else if let Some(links) = &links
+                    && request_line.starts_with("GET /v1/shares ")
+                {
+                    ("200 OK", links.as_str())
                 } else {
                     ("404 Not Found", "")
                 };
@@ -1443,6 +1458,135 @@ fn share_open_json_of_a_cut_link_prints_nothing_on_stdout() {
         &["share", "open", url, "--out", path(&out), "--json"]
     ));
     assert!(!out.exists());
+}
+
+/// Two links of the account are listed, and the one that names the photo is told of when the photo is
+/// hidden and when the links are asked about later.
+#[test]
+fn stack_hide_and_share_hidden_json_name_the_links_that_still_show_the_photo() {
+    let scratch = Scratch::new();
+    library(&scratch, 2);
+    let (hidden, files) = {
+        let ws = Workspace::open(&scratch.library(), PASSPHRASE.as_bytes(), FAST_KDF)
+            .expect("open the library");
+        let address = |id: &uuid::Uuid| {
+            let records = ws.asset(id).expect("the asset").chain.records();
+            let core = &records.last().expect("a record").manifest.core;
+            core.ciphertext_hash.to_hex()
+        };
+        let ids = ws.asset_ids();
+        (ids[0].to_string(), [address(&ids[0]), address(&ids[1])])
+    };
+    let (with, without) = ("a".repeat(32), "b".repeat(32));
+    let endpoint = serve_with_links(
+        Some(false),
+        Some(json!({ "links": [
+            { "opaque_id": with, "files": files, "passphrase_protected": true },
+            { "opaque_id": without, "files": [files[1]], "passphrase_protected": false },
+        ] })),
+    );
+    let signed_in = spawn_at(
+        &scratch,
+        &[
+            "auth",
+            "login",
+            "--email",
+            "me@example.test",
+            "--password-stdin",
+        ],
+        "off",
+        &endpoint,
+    );
+    assert!(signed_in.status.success(), "{signed_in:?}");
+    let library = scratch.library();
+    let ask = |args: &[&str]| {
+        let args = [args, &["--library", path(&library), "--passphrase-stdin"]].concat();
+        let json = spawn_at(
+            &scratch,
+            &[&args[..], &["--json"]].concat(),
+            "off",
+            &endpoint,
+        );
+        assert!(json.status.success(), "{json:?}");
+        let words = spawn_at(&scratch, &args, "off", &endpoint);
+        assert!(words.status.success(), "{words:?}");
+        let document: Value = serde_json::from_slice(&json.stdout).expect("one document");
+        (
+            document,
+            String::from_utf8_lossy(&words.stdout).into_owned(),
+        )
+    };
+    let link = json!([{
+        "opaque_id": with,
+        "passphrase_protected": true,
+        "expires_at": null,
+        "hidden_photos": 1,
+        "asset_ids": [hidden],
+    }]);
+
+    let (none, words) = ask(&["share", "hidden"]);
+    assert_eq!(none["links"], json!([]));
+    assert_eq!(none["live_links"], 2);
+    assert_eq!(none["server"], endpoint);
+    assert!(
+        words.contains("No live link shows a hidden photo."),
+        "{words}"
+    );
+
+    let planned = ask(&["stack", "hide", "--asset", &hidden, "--dry-run"]).0;
+    assert!(planned.get("share_links").is_none(), "{planned}");
+    // The second run, which hides nothing more, still tells of the link.
+    let (done, again) = ask(&["stack", "hide", "--asset", &hidden]);
+    assert_eq!(done["assets"][0]["asset_id"], hidden);
+    assert_eq!(
+        done["share_links"],
+        json!({ "checked": true, "links": link, "reason": null })
+    );
+    assert!(
+        again.contains(&with) && !again.contains(&without),
+        "{again}"
+    );
+    assert!(again.contains("capsule share revoke"), "{again}");
+
+    let (found, words) = ask(&["share", "hidden"]);
+    assert_eq!(found["links"], link);
+    assert!(
+        words.contains(&with) && words.contains("another server"),
+        "{words}"
+    );
+}
+
+/// Nobody is signed in, and the photo is hidden all the same.
+#[test]
+fn stack_hide_json_without_a_server_hides_and_says_the_links_were_not_checked() {
+    let scratch = Scratch::new();
+    library(&scratch, 1);
+    let asset = only_asset(&scratch);
+    let done = run_json(&scratch, &["stack", "hide", "--asset", &asset]);
+    assert_eq!(done["applied"], true);
+    assert_eq!(done["share_links"]["checked"], false);
+    assert_eq!(done["share_links"]["links"], json!([]));
+    assert!(done["share_links"]["reason"].is_string(), "{done}");
+    let timeline = run_json(&scratch, &["library", "list"]);
+    assert_eq!(timeline["assets"], json!([]));
+}
+
+#[test]
+fn share_hidden_json_without_a_session_prints_nothing_on_stdout() {
+    let scratch = Scratch::new();
+    library(&scratch, 0);
+    let library = scratch.library();
+    insta::assert_snapshot!(run(
+        &scratch,
+        &[
+            "share",
+            "hidden",
+            "--library",
+            path(&library),
+            "--passphrase-stdin",
+            "--json"
+        ],
+    ));
 }
 
 #[test]
