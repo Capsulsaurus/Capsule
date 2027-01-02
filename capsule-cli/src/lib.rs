@@ -49,7 +49,7 @@ use eyre::{Result, eyre};
 pub use crate::decoders::tell_heic_notice;
 use crate::failure::{Failure, Kind, after, failed, not_authenticated, usage};
 use crate::i18n::error_message;
-use crate::import_report::folders::{Filed, FolderReport, map_folders};
+use crate::import_report::folders::{Filed, FolderLines as _, FolderReport, map_folders};
 use crate::import_stop::ImportStopper;
 use crate::import_stream::StreamFileOutcome;
 use crate::kept_report::Kept;
@@ -85,7 +85,7 @@ mod edit_folder;
 pub mod export;
 mod failure;
 pub mod federation;
-pub mod foreign_export;
+mod foreign_export;
 pub mod i18n;
 mod import_paths;
 pub mod import_report;
@@ -121,7 +121,7 @@ mod reset;
 pub mod restore;
 mod run_log;
 pub mod search;
-pub mod sent;
+mod sent;
 mod server_keys;
 mod server_wait;
 pub mod session;
@@ -489,7 +489,9 @@ fn damaged_lines(files: &[import_report::DamagedFileLine]) -> impl Iterator<Item
 
 /// Each file that an import could not put with the photo beside it.
 fn not_joined_lines(files: &[import_report::NotJoinedFile]) -> impl Iterator<Item = ColoredString> {
-    files.iter().map(|file| format!("✗ {}", file.line()).red())
+    files
+        .iter()
+        .map(|file| format!("✗ {}", crate::import_report::not_joined_line(file)).red())
 }
 
 /// The per-file line `capsule import` prints as each file lands. An original imported without
@@ -3567,7 +3569,7 @@ fn stranded_notice(stranded: &StrandedOriginal) -> String {
         stranded.source.display(),
         stranded.library.display(),
         stranded.why,
-        import_report::way_back(stranded)
+        capsule_app::import_report::way_back(stranded)
     )
 }
 

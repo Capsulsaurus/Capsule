@@ -3,6 +3,7 @@
 //! A report that a module keeps to itself says so beside its own definition instead.
 
 use crate::failure::{Failure, Kind};
+use crate::import_report::LeftUndone as _;
 use crate::output::{Report, complete};
 use crate::{
     cache, camera_import, export, import_report, import_stream, integrity, left_behind, peer,

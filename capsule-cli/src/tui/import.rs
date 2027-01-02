@@ -18,7 +18,7 @@ use ratatui::widgets::{Block, Borders, Paragraph, Wrap};
 use super::form::{Field, Form, FormKey, FormOutcome, Secret};
 use super::state::{Effect, Loadable, ResolvedLibrary, Writer, refused_by};
 use crate::cli::ImportProviderArg;
-use crate::import_report::{FileImportStatus, ImportReport, totals};
+use crate::import_report::{FileImportStatus, ImportReport, LeftUndone as _, totals};
 
 /// The most failed files the screen lists; the rest are counted. `capsule import --json` lists
 /// every one.
@@ -423,7 +423,9 @@ pub fn report_lines(report: &ImportReport) -> Vec<Line<'static>> {
         )));
     }
     for file in report.not_joined.iter().take(FAILURES_SHOWN) {
-        lines.push(Line::from(format!("✗ {}", file.line()).fg(Color::Red)));
+        lines.push(Line::from(
+            format!("✗ {}", crate::import_report::not_joined_line(file)).fg(Color::Red),
+        ));
     }
     lines.push(Line::from(
         "Imported assets stay on this device until they are pushed: press p.",

@@ -33,7 +33,7 @@ use crate::import_report::{
     DamagedFileLine, IN_THE_RECORD, IN_TRASH, NotJoinedFile, TextLeft, damaged_files,
     damaged_sentence, empty_sentence, not_joined_sentences, original_lost, say_apart,
     say_attributes, say_copies, say_damaged, say_empty, say_in_trash, say_lost_before,
-    say_not_checked, say_put_back, say_set_aside, say_stand_in_dates,
+    say_not_checked, say_put_back, say_set_aside, say_stand_in_dates, say_text_left,
 };
 use crate::remote::{
     self, AssetPushStatus, MoveReleaseSummary, MovedSource, PushOptions, PushRun, RemoteConfig,
@@ -526,7 +526,7 @@ pub fn summary_lines(report: &StreamImportReport) -> Vec<String> {
         not_taken: report.text_not_taken,
         not_read: report.xmp_not_read,
     };
-    text.say(&mut facts);
+    say_text_left(text, &mut facts);
     say_attributes(&mut facts, report.attributes_not_taken);
     say_stand_in_dates(&mut facts, report.dated_by_filesystem, report.undated);
     let ended = report.paused.is_none();

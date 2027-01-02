@@ -1,7 +1,9 @@
+use std::collections::HashMap;
+
 use capsule_core::domain::MemberRole;
 use capsule_core::import::scan::ImportCandidate;
 use capsule_core::metadata::AssetType;
-use capsule_library::import::{ImportDecision, PlanCounts};
+use capsule_library::import::{ImportActionPlan, ImportDecision, PlanCounts};
 
 use super::*;
 
@@ -37,7 +39,7 @@ fn report(files: &[(&str, Filed)], albums_of: impl Fn(&Uuid) -> Vec<Uuid>) -> Fo
         unfit: vec![],
         suspects: std::collections::BTreeMap::new(),
         lost: Default::default(),
-        looked: std::collections::HashMap::new(),
+        looked: HashMap::new(),
         notes: Vec::new(),
         seen: HashMap::new(),
         streaming_recommended: None,

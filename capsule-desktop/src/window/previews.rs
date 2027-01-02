@@ -146,7 +146,7 @@ impl Maker {
         };
         let note_sent = |ws: &_| {
             // What could not be read is in the log, and every photo then counts as sent.
-            let _ = capsule_cli::sent::note_from_disk(ws);
+            let _ = capsule_app::sent::note_from_disk(ws);
         };
         let stop = match session.make_pictures(first, note_sent) {
             Ok(stop) => stop,
@@ -293,7 +293,7 @@ pub(super) fn how_to(strings: &Strings) -> gtk4::Button {
     let how = pill(&strings.get("app.pictures.how"));
     how.connect_clicked(|how| {
         let window = how.root().and_downcast::<gtk4::Window>();
-        let page = capsule_cli::decoders::heic_guide();
+        let page = capsule_app::docs::heic_guide();
         tracing::debug!(%page, "the page about decoders is opened");
         gtk4::UriLauncher::new(&page).launch(
             window.as_ref(),

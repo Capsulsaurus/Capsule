@@ -19,9 +19,9 @@
 //! ahead of the assets it names.
 
 use std::collections::{HashMap, HashSet};
-use std::path::Path;
 
 use base64::Engine as _;
+use capsule_app::sent::{self, CorruptId};
 use capsule_core::crypto::hash::{Hash32, hash_bytes};
 use capsule_core::crypto::provenance::{Action, ProvenanceRecord};
 use capsule_library::lifecycle::VerifiedHead;
@@ -29,7 +29,7 @@ use capsule_sdk::sync::{
     ChangeKind, FeedEntry, HeldHead, SyncCursor, SyncPage, SyncState, served_head,
 };
 use jiff::{SignedDuration, Timestamp};
-use rusqlite::{Connection, OpenFlags, OptionalExtension};
+use rusqlite::OptionalExtension;
 use thiserror::Error;
 use tracing::instrument;
 use uuid::Uuid;
@@ -69,6 +69,12 @@ pub enum SyncStoreError {
     },
 }
 
+impl From<CorruptId> for SyncStoreError {
+    fn from(CorruptId { value, source }: CorruptId) -> Self {
+        Self::CorruptId { value, source }
+    }
+}
+
 /// Base64 the feed's opaque id bytes for lossless text storage.
 fn encode_id(bytes: &[u8]) -> String {
     base64::engine::general_purpose::STANDARD.encode(bytes)
@@ -76,12 +82,7 @@ fn encode_id(bytes: &[u8]) -> String {
 
 /// Recover the feed's opaque id bytes from their stored base64 form.
 pub(crate) fn decode_id(value: &str) -> Result<Vec<u8>, SyncStoreError> {
-    base64::engine::general_purpose::STANDARD
-        .decode(value)
-        .map_err(|source| SyncStoreError::CorruptId {
-            value: value.to_string(),
-            source,
-        })
+    Ok(sent::decode_id(value)?)
 }
 
 /// The stable string form of a change kind, as stored and displayed.
@@ -893,37 +894,9 @@ pub(crate) async fn unverified_at(
 
 /// Every asset the feed has listed, whether or not its entry verified.
 pub(crate) async fn listed_assets(db: &LocalDb) -> Result<Vec<Uuid>, SyncStoreError> {
-    decoded(db.call(|conn| listed_ids(conn)).await?)
-}
-
-/// [`listed_assets`] of the database at `path`, which is only read. Without one nothing was synced,
-/// and nothing was in one that holds no table yet. Every schema has had the table since the first, so
-/// a database with others and not with this one is damaged, or no database of ours.
-pub(crate) fn listed_at(path: &Path) -> Result<Vec<Uuid>, SyncStoreError> {
-    if matches!(path.try_exists(), Ok(false)) {
-        return Ok(Vec::new());
-    }
-    let read = || {
-        let conn = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
-        let tables = "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table'";
-        if conn.query_row(tables, [], |row| row.get::<_, i64>(0))? == 0 {
-            return Ok(Vec::new());
-        }
-        listed_ids(&conn)
-    };
-    decoded(read().map_err(DbError::from)?)
-}
-
-fn listed_ids(conn: &Connection) -> rusqlite::Result<Vec<String>> {
-    conn.prepare("SELECT asset_id FROM synced_assets")?
-        .query_map([], |row| row.get(0))?
-        .collect()
-}
-
-fn decoded(ids: Vec<String>) -> Result<Vec<Uuid>, SyncStoreError> {
-    let ids = ids.iter().map(|asset| decode_id(asset));
-    ids.filter_map(|id| id.map(|id| feed_asset_uuid(&id)).transpose())
-        .collect()
+    Ok(sent::decoded(
+        &db.call(|conn| sent::listed_ids(conn)).await?,
+    )?)
 }
 
 /// What is remembered of the head of every asset that verified, by the feed's own id bytes.

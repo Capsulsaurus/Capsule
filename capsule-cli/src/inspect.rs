@@ -6,6 +6,7 @@ use std::collections::BTreeMap;
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 
+use capsule_app::import_report::extension;
 use capsule_core::import::group::is_media;
 use capsule_core::import::scan::ScanNote;
 use capsule_core::media::whole::Judgement;
@@ -138,17 +139,6 @@ impl Report for InspectReport {
         (self.errors > 0)
             .then(|| Failure::partial(format!("{} file(s) could not be read.", self.errors)))
     }
-}
-
-/// Whether a file that was `recognised` as this is taken for no picture or video.
-pub(crate) fn is_unrecognised(recognised: Option<Recognised>) -> bool {
-    recognised.is_some_and(|it| it.support == Support::Unrecognised)
-}
-
-/// The extension of `path` in lower case.
-pub(crate) fn extension(path: &str) -> String {
-    let extension = Path::new(path).extension().unwrap_or_default();
-    extension.to_string_lossy().to_lowercase()
 }
 
 fn line(file: Inspected) -> FileLine {
