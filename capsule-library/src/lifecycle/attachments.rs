@@ -69,6 +69,15 @@ struct Behind {
     way: Way,
 }
 
+/// What [`Workspace::look_behind`] finds.
+struct Found {
+    /// What was left behind, and what brings it back.
+    missed: Vec<Behind>,
+    /// Each photo with each file that it has a copy of without [the mark](Workspace::mark_copied) that
+    /// says so.
+    unmarked: Vec<(Uuid, Uuid)>,
+}
+
 /// One stay of an asset in the trash.
 struct Stay {
     /// When the delete was signed.
@@ -167,6 +176,13 @@ impl Turn {
                 && ((self.now && at == last)
                     || (stay.until).is_some_and(|(until, ours)| ours && deleted <= until))
         })
+    }
+
+    /// Whether the photo comes out of the trash now and `file` went there with it, so that what lets the
+    /// photo come back lets the file too. One from an earlier stay has a time of its own.
+    fn brings(&self, file: &AssetState) -> bool {
+        let last = &self.stays[self.stays.len() - 1];
+        self.now && !self.trashed && last_delete(file).is_some_and(|(at, ..)| at >= last.from)
     }
 }
 
@@ -378,7 +394,8 @@ impl Workspace {
                 self.next_state(&id, Action::Delete, Some(deletion), |_, _| {})?
             } else {
                 let entry = self.trash_entry(&id);
-                if !turn.now && !entry.is_some_and(|entry| entry.is_restorable_at(Timestamp::now()))
+                if !turn.brings(&self.assets[&id])
+                    && !entry.is_some_and(|entry| entry.is_restorable_at(Timestamp::now()))
                 {
                     tracing::debug!(%photo, file = %id, "a file's time in the trash is over; the photo gets a copy");
                     continue;
@@ -435,18 +452,30 @@ impl Workspace {
 
     /// What of `photos` was left behind, and what brings it back.
     fn behind(&self, photos: &[Uuid]) -> Vec<Behind> {
+        self.look_behind(photos, false).missed
+    }
+
+    /// What of `photos` was left behind, and what of it they have a copy of. With `as_restored` it is
+    /// what those of them that are in the trash would miss if they came back now.
+    fn look_behind(&self, photos: &[Uuid], as_restored: bool) -> Found {
         let now = Timestamp::now();
         let is_over = |file: &Uuid| {
             let entry = self.trash_entry(file);
             entry.is_some_and(|entry| !entry.is_restorable_at(now))
         };
-        let mut behind: Vec<Behind> = self
-            .astray(&self.turns_as_they_are(photos))
+        let mut turns = self.turns_as_they_are(photos);
+        if as_restored {
+            for turn in turns.values_mut().filter(|turn| turn.trashed) {
+                (turn.trashed, turn.now) = (false, true);
+            }
+        }
+        let mut missed: Vec<Behind> = self
+            .astray(&turns)
             .into_iter()
             .map(|(photo, file)| Behind {
                 photo,
                 file,
-                way: if is_over(&file) {
+                way: if !turns[&photo].brings(&self.assets[&file]) && is_over(&file) {
                     Way::CopyExpired
                 } else {
                     Way::Follow
@@ -458,7 +487,8 @@ impl Workspace {
         // or by one that could not know of it.
         let device = self.account.device.device_id;
         let (mut turns, mut now_in) = (BTreeMap::new(), BTreeMap::new());
-        for photo in photos.iter().filter(|id| !self.is_trashed(id)) {
+        let is_out = |id: &&Uuid| as_restored || !self.is_trashed(id);
+        for photo in photos.iter().filter(is_out) {
             for source in self.departed_into(photo) {
                 let mut stays = stays(&self.assets[&source], &device);
                 // The last is the departure.
@@ -477,7 +507,7 @@ impl Workspace {
                 }
             }
         }
-        behind.extend(
+        missed.extend(
             self.astray(&turns)
                 .into_iter()
                 .map(|(source, file)| Behind {
@@ -487,17 +517,52 @@ impl Workspace {
                 }),
         );
 
-        // One that the photo has a copy of, in the trash or not, is not missed any more.
-        if behind.iter().any(|file| file.way != Way::Follow) {
-            let photos = behind.iter().map(|file| file.photo).collect();
+        // One that the photo has a copy of, in the trash or not, is not missed any more, and neither is
+        // one whose copy is gone for good.
+        let mut unmarked = Vec::new();
+        if missed.iter().any(|file| file.way != Way::Follow) {
+            let photos = missed.iter().map(|file| file.photo).collect();
             let has = self.attached_by_photo(&photos);
-            behind.retain(|Behind { photo, file, way }| {
+            missed.retain(|Behind { photo, file, way }| {
+                if *way == Way::Follow {
+                    return true;
+                }
+                if self.had_copy(photo, file) {
+                    return false;
+                }
                 let hash = self.assets[file].sidecar.hash;
                 let is_copy = |id: &Uuid| id != file && self.assets[id].sidecar.hash == hash;
-                *way == Way::Follow || !has.get(photo).is_some_and(|has| has.iter().any(is_copy))
+                let is_there = has.get(photo).is_some_and(|has| has.iter().any(is_copy));
+                if is_there {
+                    unmarked.push((*photo, *file));
+                }
+                !is_there
             });
         }
-        behind
+        Found { missed, unmarked }
+    }
+
+    /// Whether `photo` is [marked](Self::mark_copied) as having got a copy of `file`.
+    fn is_marked(&self, photo: &Uuid, file: &Uuid) -> bool {
+        let marks = &self.assets[photo].sidecar.copied_files;
+        marks.contains(&link(file, photo))
+    }
+
+    /// Whether `photo` got a copy of `file`, here or in an album it was in before. A copy that did not
+    /// come along from there, and was not deleted there either, does not count.
+    fn had_copy(&self, photo: &Uuid, file: &Uuid) -> bool {
+        let hash = self.assets[file].sidecar.hash;
+        let stayed = |entry: &Uuid| {
+            let files = self.attached_files(entry);
+            files
+                .iter()
+                .any(|file| self.assets[&file.asset_id].sidecar.hash == hash)
+        };
+        self.is_marked(photo, file)
+            || self
+                .departed_into(photo)
+                .iter()
+                .any(|entry| self.is_marked(entry, file) && !stayed(entry))
     }
 
     /// The assets in the trash that moves ended and that became the living `entry`, over any number of
@@ -521,25 +586,27 @@ impl Workspace {
         found
     }
 
-    /// Those of the `expired` trash entries that a living photo was to have and has not got, with every
-    /// entry that the photo departed from since. They wait in the trash, because without one of them
-    /// nothing would lead from the file to the living photo.
+    /// Those of the `expired` trash entries that a photo misses, or would miss if it came back from the
+    /// trash, with every entry that the photo departed from since. They wait in the trash, because
+    /// without one of them nothing would lead from the file to the photo. A photo that is itself among
+    /// the `expired` keeps nothing.
     pub(super) fn still_missed(&self, expired: &[Uuid]) -> BTreeSet<Uuid> {
-        let mut living = BTreeSet::new();
+        let over: BTreeSet<&Uuid> = expired.iter().collect();
+        // Where the photo of each is now.
+        let mut photos = BTreeSet::new();
         for id in expired {
             let mut at = Some(self.photo_of(id).unwrap_or(*id));
             let mut seen = BTreeSet::new();
             while let Some(photo) = at.filter(|photo| seen.insert(*photo)) {
-                if !self.is_trashed(&photo) {
-                    living.insert(photo);
-                    break;
-                }
                 at = self.heir(&self.assets[&photo]);
+                if at.is_none() && !(self.is_trashed(&photo) && over.contains(&photo)) {
+                    photos.insert(photo);
+                }
             }
         }
-        let living: Vec<Uuid> = living.into_iter().collect();
+        let photos: Vec<Uuid> = photos.into_iter().collect();
         let mut kept = BTreeSet::new();
-        for Behind { file, .. } in self.behind(&living) {
+        for Behind { file, .. } in self.look_behind(&photos, true).missed {
             kept.insert(file);
             // Each entry on the way is the only thing that says where the photo went next.
             let mut at = self.photo_of(&file);
@@ -558,7 +625,8 @@ impl Workspace {
     }
 
     /// Bring the files that `photo` [left behind](Self::left_behind) to where it is, and say whether
-    /// there were any. Those that still cannot be written stay. Nothing is signed on the photo.
+    /// there were any. Those that still cannot be written stay. Nothing is signed on the photo but that
+    /// it got a copy of a file.
     ///
     /// # Errors
     ///
@@ -585,13 +653,58 @@ impl Workspace {
 
     /// Give each of `photos` its own copy of the files that it left behind and that cannot come back
     /// themselves: their time in the trash is over, or they are in the trash of another album.
+    ///
+    /// The photo is then marked as having got it. So is one of `photos`, or the photo of a file among
+    /// them, that has a copy and no mark, because an earlier write was cut off or an earlier version
+    /// made the copy.
     pub(super) fn copy_left_behind(&mut self, photos: &[Uuid]) -> Result<()> {
-        for Behind { photo, file, way } in self.behind(photos) {
-            if way != Way::Follow {
-                self.copy_to(&file, &photo)?;
+        let asked: BTreeSet<Uuid> = photos.iter().copied().collect();
+        let of = |id: &Uuid| self.photo_of(id).unwrap_or(*id);
+        let owners: BTreeSet<Uuid> = asked.iter().map(of).collect();
+        let owners: Vec<Uuid> = owners.into_iter().collect();
+        let Found { missed, unmarked } = self.look_behind(&owners, false);
+        let mut copied: BTreeMap<Uuid, Vec<Uuid>> = BTreeMap::new();
+        for (photo, file) in unmarked {
+            copied.entry(photo).or_default().push(file);
+        }
+        let mut done = Ok(());
+        for Behind { photo, file, way } in missed {
+            if way == Way::Follow || !asked.contains(&photo) {
+                continue;
+            }
+            done = self.copy_to(&file, &photo);
+            if done.is_err() {
+                break;
+            }
+            copied.entry(photo).or_default().push(file);
+        }
+        for (photo, files) in copied {
+            self.mark_copied(&photo, &files);
+        }
+        done
+    }
+
+    /// Sign on `photo` that it got a copy of each of `files`, so that a copy the user deletes is not
+    /// made again once its purge left nothing that tells of it.
+    ///
+    /// The copies come first: one without its mark is at worst made twice. So a failure is logged, and
+    /// the next write of the photo or of the copy tries again.
+    fn mark_copied(&mut self, photo: &Uuid, files: &[Uuid]) {
+        let marks: Vec<Uuid> = files.iter().map(|file| link(file, photo)).collect();
+        let next = self.next_state(photo, Action::MetadataUpdate, None, move |sidecar, _| {
+            sidecar.copied_files.extend(marks);
+        });
+        let written = next
+            .and_then(|next| self.with_heirs(vec![next]))
+            .and_then(|next| self.write_states(next));
+        match written {
+            Ok(()) => {
+                tracing::debug!(%photo, ?files, "the photo is marked as having copies of files");
+            }
+            Err(error) => {
+                tracing::warn!(%photo, ?files, %error, "a photo could not be marked as having copies of files");
             }
         }
-        Ok(())
     }
 
     /// Make a copy of the attached `file` for `photo`, in its album.
@@ -611,21 +724,33 @@ impl Workspace {
     /// once `from` is in the trash. The entry it goes to has the file named for it instead.
     fn copy_missed(&mut self, from: &Uuid, to: &Uuid) -> Result<()> {
         let is_told_of = self.assets[to].sidecar.is_copy_of(from);
+        let (mut copied, mut done) = (Vec::new(), Ok(()));
         for Behind { file, .. } in self.behind(&[*from]) {
+            if !self.is_trashed(&file) || self.is_marked(to, &file) {
+                continue;
+            }
             let has = self.attached_by_photo(&BTreeSet::from([*to]));
             let hash = self.assets[&file].sidecar.hash;
             let is_there = |id: &Uuid| self.assets[id].sidecar.hash == hash;
-            if !self.is_trashed(&file) || has.values().flatten().any(is_there) {
-                continue;
-            }
-            match self.copy_to(&file, to) {
-                Err(error) if is_told_of => {
-                    tracing::warn!(%file, photo = %to, %error, "a file that was left in the trash could not be copied; it waits there");
+            if !has.values().flatten().any(is_there) {
+                match self.copy_to(&file, to) {
+                    Ok(()) => {}
+                    Err(error) if is_told_of => {
+                        tracing::warn!(%file, photo = %to, %error, "a file that was left in the trash could not be copied; it waits there");
+                        continue;
+                    }
+                    Err(error) => {
+                        done = Err(error);
+                        break;
+                    }
                 }
-                done => done?,
             }
+            copied.push(file);
         }
-        Ok(())
+        if !copied.is_empty() {
+            self.mark_copied(to, &copied);
+        }
+        done
     }
 
     /// Give `entry`, the entry of a photo in another album, a copy of each file attached to
