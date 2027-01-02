@@ -20,7 +20,7 @@
 
 services:
   postgres:
-    image: docker.io/library/postgres:18
+    image: docker.io/library/postgres:19
     ports:
       # Loopback only. `"5432:5432"` publishes on every interface, and these are development
       # credentials in a checked-in file — a database anyone on the network can open with
