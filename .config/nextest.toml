@@ -100,8 +100,9 @@ filter = 'package(capsule-library) and test(/^import::relocate::tests::(previews
 slow-timeout = { period = "120s", terminate-after = 5 }
 
 # This marks and sweeps more photos than `capsule cull` changes without `--confirm-many`, some
-# two hundred, and the records of each are flushed to disk one by one. Alone it takes about a
-# minute, nearly all of it waiting for the disk; on a busy one it ran into the 180 s (#2074).
+# two hundred, and the records of each are flushed to disk one by one. That takes 10 to 14 s on a
+# quiet machine and up to a minute on a loaded one, most of it waiting for the disk; beside a
+# second full test run on the same disk it ran into the 180 s (#2074).
 [[profile.default.overrides]]
 filter = 'package(capsule-cli) and binary(cull_round_trip) and test(=a_killed_run_leaves_whole_batches_and_the_same_command_finishes)'
 slow-timeout = { period = "120s", terminate-after = 5 }
