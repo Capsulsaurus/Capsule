@@ -60,7 +60,9 @@ use crate::crypto::provenance::{
     DERIVATIVE_MANIFEST_VERSION, DerivativeCore, DerivativeManifest, DerivativeRole, Generator,
     GeneratorFamily,
 };
-use crate::derivative_format::{DerivativeFormat, PREVIEW_LONG_EDGE, THUMBNAIL_LONG_EDGE};
+use crate::derivative_format::{
+    DerivativeFormat, PREVIEW_LONG_EDGE, THUMBNAIL_LONG_EDGE, original_satisfies,
+};
 use crate::lqip::RgbaImage;
 
 /// A derivative tier from the tier table.
@@ -366,14 +368,15 @@ pub struct StillDerivatives {
 /// [`DerivativeManifest`] for each.
 ///
 /// Per tier:
-/// - if the tier caps the long edge and the source is **not larger** than the cap, a single
-///   `format = "original"` manifest is signed as a *reference* to the original blob (no bytes,
-///   nothing encrypted, committing to [`DerivativeContext::original`]) — the
-///   redundant-derivative sentinel from the contract, never a re-encode;
-/// - otherwise the frame is downscaled to the tier, encoded as [`DerivativeFormat::STILL_MADE`],
-///   and **encrypted** through [`DerivativeContext::sealer`] before its manifest is signed over the
-///   ciphertext's address; a tier whose encoder refuses or panics on the frame is recorded as a
-///   deferral, and the other tiers still run.
+/// - if the source is **not larger** than the tier and in a format every client shows
+///   ([`original_satisfies`]), a single `format = "original"` manifest is signed as a *reference* to
+///   the original blob (no bytes, nothing encrypted, committing to [`DerivativeContext::original`]) —
+///   the redundant-derivative sentinel from the contract, never a re-encode;
+/// - otherwise the frame is downscaled to the tier, or kept at its own size where that is smaller,
+///   encoded as [`DerivativeFormat::STILL_MADE`], and **encrypted** through
+///   [`DerivativeContext::sealer`] before its manifest is signed over the ciphertext's address; a
+///   tier whose encoder refuses or panics on the frame is recorded as a deferral, and the other
+///   tiers still run.
 ///
 /// Manifests of the same role are hash-chained in generation order, so a role's derivative
 /// provenance is append-only exactly like the asset's.
@@ -463,7 +466,7 @@ impl EncodedStill {
 }
 
 /// Encode the `wanted` variants of `decoded`, as [`generate_still_derivatives`] describes. A tier
-/// that the source is within gives the one `original` marker, whichever formats of it are wanted.
+/// that the original satisfies gives the one `original` marker, whichever formats of it are wanted.
 ///
 /// # Errors
 /// [`MediaError::ZeroDimension`], and [`MediaError::Encode`] or [`MediaError::DecoderPanic`] where
@@ -491,18 +494,17 @@ fn encode_with(
     let mut out = EncodedStill::default();
     // The first per-pair encode failure, reported only if no derivative was produced at all.
     let mut first_failure: Option<MediaError> = None;
-    let source_long_edge = decoded.width().max(decoded.height());
 
     for of_tier in wanted.chunk_by(|a, b| a.0 == b.0) {
         let tier = of_tier[0].0;
-        if let Some(cap) = tier.max_long_edge()
-            && source_long_edge <= cap
-        {
+        let (width, height) = (decoded.width(), decoded.height());
+        if original_satisfies(tier.role(), decoded.format.mime(), width, height) {
             tracing::debug!(
                 %tier,
-                source_long_edge,
-                cap,
-                "media: source is within the tier cap; the `original` sentinel stands for it"
+                width,
+                height,
+                format = %decoded.format,
+                "media: the original is this tier; the `original` sentinel stands for it"
             );
             out.encoded
                 .push((tier, DerivativeFormat::Original, Vec::new()));

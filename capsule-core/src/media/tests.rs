@@ -4736,6 +4736,33 @@ fn only_the_wanted_variants_are_encoded() {
     assert!(nothing.is_empty());
 }
 
+/// A small still in a format that some client cannot show gets both tiers at its own size. The
+/// decoded frame is given the format, because no test build makes a HEIC or a RAW.
+#[test]
+fn a_small_still_not_every_client_shows_gets_its_own_tiers() {
+    let png = png_bytes(&gradient(200, 96));
+    let mut decoded = RawshiftDecoder.decode(&png, "png").unwrap();
+    for format in ALL_STILL_FORMATS {
+        decoded.format = format;
+        let still =
+            encode_still_derivatives(&decoded, &still_variants(DerivativeTier::GENERATED)).unwrap();
+        for tier in [DerivativeTier::Thumbnail, DerivativeTier::Preview] {
+            let marker = still.bytes(tier, DerivativeFormat::Original);
+            let made = still.bytes(tier, DerivativeFormat::Jpeg);
+            let is_shown = matches!(
+                format,
+                StillFormat::Jpeg | StillFormat::Png | StillFormat::WebP | StillFormat::Gif
+            );
+            assert_eq!(marker.is_some(), is_shown, "{format} {tier}");
+            assert_eq!(made.is_none(), is_shown, "{format} {tier}");
+            if let Some(made) = made {
+                let probe = rawshift_image::formats::probe_standard_image(made).unwrap();
+                assert_eq!((probe.size.width(), probe.size.height()), (200, 96));
+            }
+        }
+    }
+}
+
 /// Manifests of the same role chain by content hash over the previous one's canonical CBOR,
 /// signatures included — the same append-only link the asset provenance chain uses.
 ///
