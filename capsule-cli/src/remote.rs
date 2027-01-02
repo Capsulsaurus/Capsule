@@ -4410,7 +4410,7 @@ impl TrashSummary {
 /// server: sign the lifecycle record locally, then send it to `POST /v1/albums/{album}/ops`.
 ///
 /// An asset whose chain head already is the record this run would sign (a run whose send did
-/// not land) has nothing new signed. No op is retried within the run, and a
+/// not land) has nothing new signed, and neither has one whose restore only metadata records follow. No op is retried within the run, and a
 /// [`permanent`](TrashFailure::permanent) failure is one a re-run only repeats.
 ///
 /// **A record goes only to a server that has indexed the asset's create** (Organization —
@@ -4793,7 +4793,7 @@ struct PreparedTrashOp {
 }
 
 /// Sign `request.action` for `asset_id` in the library, unless its chain head already is such
-/// a record. A restore the server refuses by now, as `chains` has it, is refused before anything is
+/// a record, or a restore that only metadata records follow. A restore the server refuses by now, as `chains` has it, is refused before anything is
 /// signed; without the feed, the date the delete signs decides. What of the chain is then sent is [`deliver_chain`]'s to decide.
 fn prepare_trash_op(
     workspace: &mut Workspace,
@@ -4831,10 +4831,14 @@ fn prepare_trash_op(
         .map(|record| record.manifest.core.action);
     let retention_until = trashed_until(asset);
     let wanted = request.action.action();
-    if head == Some(wanted) || brought {
+    let is_signed = match request.action {
+        TrashAction::Delete => head == Some(wanted),
+        TrashAction::TrashRestore => is_restored(asset.chain.records()),
+    };
+    if is_signed || brought {
         // A delete head keeps the window it was signed with: `retain_days` signs only a fresh
         // delete, and a second delete over the first would not chain onto the server's head.
-        tracing::debug!(%asset_id, action = ?wanted, retention_until = ?retention_until, "trash: the head already is this record; resending it");
+        tracing::debug!(%asset_id, action = ?wanted, retention_until = ?retention_until, "trash: this record is already signed; resending what the server may lack");
     } else {
         let signed = match request.action {
             TrashAction::Delete => workspace.soft_delete(asset_id, request.retain_days),
@@ -4887,6 +4891,17 @@ fn prepare_trash_op(
         retention_until: trashed_until(asset),
         is_level: brought && head == Some(Action::Create),
     })
+}
+
+/// Whether the last of `records` (a chain, oldest first) that is not about metadata is a restore. A
+/// restore may sign such a record right after its own, the mark that the photo got a copy of a file.
+fn is_restored(records: &[capsule_core::crypto::provenance::ProvenanceRecord]) -> bool {
+    use capsule_core::crypto::provenance::Action;
+    let mut actions = records
+        .iter()
+        .rev()
+        .map(|record| record.manifest.core.action);
+    actions.find(|action| *action != Action::MetadataUpdate) == Some(Action::TrashRestore)
 }
 
 /// Whether the same write can go through later: the disk, the index or a file was at fault, or what an

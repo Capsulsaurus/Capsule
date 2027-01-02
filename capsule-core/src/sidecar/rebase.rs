@@ -174,6 +174,7 @@ impl SidecarV1 {
             from.taken.extend(&mine.taken);
             from.unknown.merge(&mine.unknown);
         }
+        out.copied_files.extend(&mine.copied_files);
         merge_unknown(&mut out.unknown, &mine.unknown);
         if out != *self {
             out.unsign();

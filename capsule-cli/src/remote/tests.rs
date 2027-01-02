@@ -1977,21 +1977,62 @@ fn a_trash_run_names_a_file_that_stays_and_takes_it_along_later() {
     }
 }
 
-/// Restoring a photo whose file was left in the trash brings the file. The photo itself was never in the
-/// trash where it is now, so it has no record to send, which is no failure.
+/// Restoring a photo whose file was left in the trash brings a copy of the file. The photo itself was
+/// never in the trash where it is now, so all it has to send is the mark that it got the copy.
 #[test]
-fn a_restore_that_only_brings_a_file_sends_nothing_of_the_photo() {
+fn a_restore_that_only_brings_a_file_sends_the_mark_of_its_copy() {
+    use capsule_core::crypto::provenance::Action;
+
     let (mut held, entry, _) = crate::left_behind::tests::moved_without_its_file();
     let restore = request(TrashAction::TrashRestore, entry);
     let now = jiff::Timestamp::UNIX_EPOCH;
     let prepared = prepare_trash_op(&mut held.ws, &entry, &restore, None, now).expect("prepared");
-    assert!(prepared.is_level);
+    assert!(!prepared.is_level);
+    let records = held.ws.asset(&entry).unwrap().chain.records();
+    let actions: Vec<_> = records.iter().map(|r| r.manifest.core.action).collect();
+    assert_eq!(actions, [Action::Create, Action::MetadataUpdate]);
     assert_eq!(held.ws.attached_files(&entry).len(), 1);
     let refused = prepare_trash_op(&mut held.ws, &entry, &restore, None, now);
     assert_eq!(
         refused.expect_err("nothing to restore").kind,
         "not_in_trash"
     );
+}
+
+/// A restore that also gives the photo a copy of a file ends in the mark of that copy. When it could not
+/// be sent, the same command again sends both records and signs nothing.
+#[tokio::test]
+async fn a_restore_with_a_marked_copy_is_sent_again_after_a_failed_send() {
+    use capsule_core::crypto::provenance::Action;
+
+    let mut held = crate::left_behind::tests::held();
+    let (ws, photo) = (&mut held.ws, held.photo);
+    // The file goes to the trash with its photo, and cannot come back itself.
+    ws.hold_newer(vec![]);
+    ws.soft_delete(&photo, 0).expect("deleted");
+    ws.hold_newer(vec![held.file]);
+    let feed = vec![listed(ws, &photo, 1)];
+    let restore = request(TrashAction::TrashRestore, photo);
+
+    let problem = serde_json::json!({ "type": "about:blank", "title": "Down", "status": 503 });
+    let (remote, session, _) = ops_mock(503, problem, feed.clone()).await;
+    let summary = trash_with(&remote, ws, session, &restore).await;
+    assert_eq!((summary.applied, summary.failed), (0, 1), "{summary:#?}");
+    let signed = ws.asset(&photo).expect("held").chain.records().iter();
+    let signed: Vec<_> = signed.map(|r| r.manifest.core.action).collect();
+    let expected = [
+        Action::Create,
+        Action::Delete,
+        Action::TrashRestore,
+        Action::MetadataUpdate,
+    ];
+    assert_eq!(signed, expected);
+
+    let (remote, session, seen) = ops_mock(200, applied_body(photo, "metadata-update"), feed).await;
+    let summary = trash_with(&remote, ws, session, &restore).await;
+    assert_eq!((summary.applied, summary.failed), (1, 0), "{summary:#?}");
+    assert_eq!(posted_ops(&seen), 2, "the restore, then the mark");
+    assert_eq!(chain_len(ws, &photo), expected.len(), "nothing new signed");
 }
 
 /// A library of two albums against the escrow mock, which refuses one album's escrow as

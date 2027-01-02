@@ -10,12 +10,12 @@
     "capsule-core/src/metadata/crdt/lww.rs": "1674bed38ef3543849a6f61b884699c2dcf99ff8d461e393d2bdb4a92853256a",
     "capsule-core/src/metadata/crdt/or_set.rs": "bcfeabcb0d11465bfe073df46635712554d738a8d2505b782ad964d52bb936a7",
     "capsule-core/src/sidecar/capture_facts.rs": "df0c8a101e979efa649e0379b08ba9b717d003ed5cab8873d48152f7e8222d26",
-    "capsule-core/src/sidecar/entry.rs": "c1142176c74b9ef41963459937140edbae3a8db43daf5196670111a105bfe3ed",
+    "capsule-core/src/sidecar/entry.rs": "0cb3183d4a0979bd7a3911cecd396141a0dc6584445179da01bec40d742f8a5a",
     "capsule-core/src/sidecar/gps_capture.rs": "f5536f6ff75084eb5a1c5549897d5ae24528745d1b4599fb9996075fac2aa94e",
     "capsule-core/src/sidecar/planned.rs": "a1edde0caa53c573f4c110b6195758ccfcde753c51306b9466d2fead33608e7f",
     "capsule-core/src/sidecar/region.rs": "109a987a8555a79c3ca5fdac4f53304ef4f165c47cd0b6f076becd059b9b5514",
     "capsule-core/src/sidecar/schema.rs": "aaa0ca20781eb0d17e7eafde2f5f2aed6ddcee2fb05e1d599d8c11d748e1954d",
-    "capsule-core/src/sidecar/sidecar_v1.rs": "f55b12bbe4a501427308fcb6c916ca0440bcb04b4a9d394c09f5f5f4942998ff",
+    "capsule-core/src/sidecar/sidecar_v1.rs": "3286540034d7ba9cd736e1ab7a23c9fba17652957a6f5ee0564922167ea9fdd6",
     "xtask/src/metadata_schema.rs": "5821636de375adc329c7ee5768a11ee86eedd65ef8e30b1d80b838a2bbbf164d"
   },
   "types": [
@@ -231,6 +231,14 @@
           "type": "CopiedFrom",
           "presence": "optional",
           "doc": "What an entry in a further album keeps of the entry it was made from ([Albums](/design/organization/#albums)). Absent on an asset that was imported. Stripped on export.",
+          "status": "live"
+        },
+        {
+          "key": "copied_files",
+          "group": "Organization",
+          "type": "Vec<UUIDv5>",
+          "presence": "register",
+          "doc": "The attached files that this photo was given a copy of, because the file itself is left in the trash ([Attached files](/design/organization/#attached-files)). Each is a UUIDv5 of the photo's id under the file's. Merged as a union. Absent when empty. Stripped on export.",
           "status": "live"
         },
         {

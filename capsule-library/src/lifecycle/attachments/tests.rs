@@ -1404,3 +1404,240 @@ fn a_file_left_in_the_trash_goes_to_the_photo_that_is_kept() {
     assert_ne!(files[0].asset_id, file);
     lost.put_back();
 }
+
+/// As [`with_a_file_in_the_trash`], in an album that keeps deleted photos for a year, and with the photo
+/// moved on to one that keeps them for 30 days. The photo has a copy of the file there. Answers the
+/// library, the file, the photo's entry and the copy.
+fn with_a_copy_in_another_album() -> (Fixture, Uuid, Uuid, Uuid) {
+    let mut lib = Fixture::new();
+    let long = lib.ws.create_album_keeping("A year", 365).unwrap();
+    let short = lib.ws.create_album("A month").unwrap();
+    for name in ["a.arw", "a.dop"] {
+        lib.write(name, name);
+    }
+    let mut bring = |name: &str| {
+        lib.ws
+            .import_asset(long, &lib.src.path().join(name))
+            .unwrap()
+    };
+    let (photo, file) = (bring("a.arw"), bring("a.dop"));
+    lib.ws.set_attachment(&file, Some(photo)).unwrap();
+    lib.ws.soft_delete(&photo, None).unwrap();
+    let lost = Lost::take(&lib.ws, &file);
+    lib.ws.restore(&photo).unwrap();
+    assert_eq!(left(&lib.ws, &photo), [(file, true)]);
+    let entry = lib.ws.move_to_album(&photo, short).unwrap().asset_id;
+    lost.put_back();
+    let files = lib.ws.attached_files(&entry);
+    assert_eq!(files.len(), 1);
+    let copy = files[0].asset_id;
+    assert_ne!(copy, file);
+    (lib, file, entry, copy)
+}
+
+/// `days` after the last delete of `id`.
+fn days_after(ws: &Workspace, id: &Uuid, days: i64) -> Timestamp {
+    let (deleted, ..) = last_delete(ws.asset(id).unwrap()).unwrap();
+    deleted + SignedDuration::from_hours(24 * days)
+}
+
+fn expired_at(ws: &Workspace, now: Timestamp) -> BTreeSet<Uuid> {
+    let gone = ws.expired_trash(now).into_iter();
+    gone.map(|entry| entry.asset_id).collect()
+}
+
+/// A copy that the user deleted does not come back, whether its time ran out or the user purged it, also
+/// after a reopen, in the next album and when the photo goes to the trash and back.
+#[test]
+fn a_copy_that_was_deleted_is_not_made_again() {
+    for by_hand in [true, false] {
+        let (mut lib, file, entry, copy) = with_a_copy_in_another_album();
+        lib.ws.soft_delete(&copy, None).unwrap();
+        if by_hand {
+            lib.ws.purge(&copy).unwrap();
+        } else {
+            let then = days_after(&lib.ws, &copy, 31);
+            assert_eq!(expired_at(&lib.ws, then), BTreeSet::from([copy]));
+            lib.ws.purge_at(&copy, then).unwrap();
+        }
+        assert!(lib.ws.is_trashed(&file), "the file is still in the trash");
+
+        let Fixture {
+            ws,
+            root,
+            src: _src,
+        } = lib;
+        drop(ws);
+        let mut ws = Workspace::open(root.path(), b"passphrase", FAST_PARAMS).unwrap();
+        let has_none = |ws: &Workspace, photo: &Uuid| {
+            assert_eq!(left(ws, photo), [], "by hand: {by_hand}");
+            let files = ws.attached_by_photo(&BTreeSet::from([*photo]));
+            assert!(files.is_empty(), "by hand: {by_hand}: {files:?}");
+        };
+        has_none(&ws, &entry);
+        ws.set_caption(&entry, "an edit").unwrap();
+        has_none(&ws, &entry);
+        ws.soft_delete(&entry, None).unwrap();
+        ws.restore(&entry).unwrap();
+        has_none(&ws, &entry);
+
+        let next = ws.create_album("Next").unwrap();
+        let moved = ws.move_to_album(&entry, next).unwrap().asset_id;
+        has_none(&ws, &moved);
+        ws.set_caption(&moved, "another").unwrap();
+        has_none(&ws, &moved);
+        assert!(expired_at(&ws, days_after(&ws, &file, 366)).contains(&file));
+        assert_eq!(ws.verify(&moved).unwrap(), VerifyOutcome::Accept);
+    }
+}
+
+/// As above for a copy in the same album, which the photo got because the time of the file was over.
+#[test]
+fn a_copy_in_the_same_album_that_was_deleted_is_not_made_again() {
+    let mut lib = Fixture::with(&["a.arw", "a.dop"]);
+    let (photo, file) = (lib.holding("a.arw"), lib.holding("a.dop"));
+    lib.ws.soft_delete(&photo, 0).unwrap();
+    let lost = Lost::take(&lib.ws, &file);
+    lib.ws.restore_judged(&photo).unwrap();
+    lost.put_back();
+    let copy = lib.ws.attached_files(&photo)[0].asset_id;
+    lib.ws.soft_delete(&copy, 30).unwrap();
+    lib.ws.purge(&copy).unwrap();
+    lib.ws.set_caption(&photo, "an edit").unwrap();
+    assert_eq!(left(&lib.ws, &photo), []);
+    lib.ws.soft_delete(&photo, 30).unwrap();
+    assert!(expired(&lib.ws).contains(&file));
+    lib.ws.restore(&photo).unwrap();
+    assert_eq!(lib.ws.attached_files(&photo), []);
+    assert!(lib.ws.is_trashed(&file));
+}
+
+/// As above for a photo that is added again to the album where its copy was deleted, while the file still
+/// cannot be written in the trash.
+#[test]
+fn a_copy_that_was_deleted_is_not_made_again_by_adding_the_photo_again() {
+    let (mut lib, photo, file, lost) = with_a_file_in_the_trash();
+    let other = lib.ws.create_album("Other").unwrap();
+    let entry = lib.ws.add_to_album(&photo, other).unwrap().asset_id;
+    let [copy] = &lib.ws.attached_files(&entry)[..] else {
+        panic!("the photo has one copy there");
+    };
+    let copy = copy.asset_id;
+    lib.ws.soft_delete(&copy, 30).unwrap();
+    lib.ws.purge(&copy).unwrap();
+
+    let again = lib.ws.add_to_album(&photo, other).unwrap().asset_id;
+    assert_eq!(again, entry);
+    assert_eq!(left(&lib.ws, &photo), [(file, true)], "it is still missed");
+    let files = lib.ws.attached_by_photo(&BTreeSet::from([entry]));
+    assert!(files.is_empty(), "{files:?}");
+    lost.put_back();
+}
+
+/// A copy without its mark, as a write that was cut off or an earlier version leaves it, is marked when
+/// the photo or the copy is written, the delete of the copy included.
+#[test]
+fn a_copy_without_a_mark_is_marked_by_the_next_write() {
+    type Write = fn(&mut Workspace, &Uuid, &Uuid);
+    let writes: [Write; 2] = [
+        |ws, entry, _| ws.set_caption(entry, "an edit").unwrap(),
+        |ws, _, copy| ws.soft_delete(copy, 30).unwrap(),
+    ];
+    for write in writes {
+        let (mut lib, file, entry, copy) = with_a_copy_in_another_album();
+        let marks = |ws: &Workspace| ws.asset(&entry).unwrap().sidecar.copied_files.clone();
+        assert_eq!(marks(&lib.ws), BTreeSet::from([link(&file, &entry)]));
+        let unmark =
+            |sidecar: &mut capsule_core::sidecar::SidecarV1, _| sidecar.copied_files.clear();
+        let bare = lib
+            .ws
+            .next_state(&entry, Action::MetadataUpdate, None, unmark);
+        lib.ws.write_states(vec![bare.unwrap()]).unwrap();
+        assert_eq!(marks(&lib.ws), BTreeSet::new());
+
+        write(&mut lib.ws, &entry, &copy);
+        assert_eq!(marks(&lib.ws), BTreeSet::from([link(&file, &entry)]));
+        let records = lib.ws.asset(&entry).unwrap().chain.records().len();
+        lib.ws.set_caption(&entry, "the last").unwrap();
+        let now = lib.ws.asset(&entry).unwrap().chain.records().len();
+        assert_eq!(now, records + 1, "it is marked once");
+    }
+}
+
+/// A file that its photo misses does not expire before the photo, also while that is in the trash, and
+/// is there when the photo is restored. It goes with the photo, and so does each entry between them.
+#[test]
+fn a_file_left_in_the_trash_waits_for_a_photo_that_is_there_too() {
+    for (moves, purges) in [(false, false), (false, true), (true, false), (true, true)] {
+        let what = format!("moves: {moves}, purges: {purges}");
+        let mut lib = Fixture::with(&["a.arw", "a.dop"]);
+        let (first, file) = (lib.holding("a.arw"), lib.holding("a.dop"));
+        // The time of the file is over at once.
+        lib.ws.soft_delete(&first, 0).unwrap();
+        let lost = Lost::take(&lib.ws, &file);
+        let original = lib.ws.original_path(&file).unwrap();
+        let away = original.with_extension("away");
+        fs::rename(&original, &away).unwrap();
+        lib.ws.restore_judged(&first).unwrap();
+        let mut way = BTreeSet::from([first, file]);
+        let mut photo = first;
+        if moves {
+            let other = lib.ws.create_album("Other").unwrap();
+            photo = lib.ws.move_to_album(&first, other).unwrap().asset_id;
+            way.insert(photo);
+        }
+        assert_eq!(left(&lib.ws, &photo), [(file, true)], "{what}");
+        lib.ws.soft_delete(&photo, 60).unwrap();
+        fs::rename(&away, &original).unwrap();
+        lost.put_back();
+
+        // The departed entry has 30 days, and the photo 60.
+        for days in [1, 31, 59] {
+            assert_eq!(
+                expired_at(&lib.ws, days_after(&lib.ws, &photo, days)),
+                BTreeSet::new(),
+                "{what}"
+            );
+        }
+        if purges {
+            let then = days_after(&lib.ws, &photo, 61);
+            assert_eq!(expired_at(&lib.ws, then), way, "{what}");
+            for id in &way {
+                lib.ws.purge_at(id, then).unwrap();
+            }
+            assert!(lib.ws.asset_ids().is_empty(), "{what}");
+            continue;
+        }
+        lib.ws.restore(&photo).unwrap();
+        let files = lib.ws.attached_files(&photo);
+        assert_eq!(files.len(), 1, "{what}");
+        let kept = lib.ws.original_path(&files[0].asset_id).unwrap();
+        assert_eq!(fs::read(kept).unwrap(), b"a.dop", "{what}");
+        assert_eq!(left(&lib.ws, &photo), [], "{what}");
+        way.remove(&photo);
+        assert_eq!(
+            expired_at(&lib.ws, days_after(&lib.ws, &photo, 61)),
+            way,
+            "{what}"
+        );
+    }
+}
+
+/// A file that the user deleted alone expires at its own date, also while its photo is in the trash.
+#[test]
+fn a_file_that_was_deleted_alone_does_not_wait_for_its_photo() {
+    for before_a_stay in [true, false] {
+        let mut lib = Fixture::with(&["a.arw", "a.dop"]);
+        let (photo, file) = (lib.holding("a.arw"), lib.holding("a.dop"));
+        if !before_a_stay {
+            lib.ws.soft_delete(&photo, 30).unwrap();
+            lib.ws.restore(&photo).unwrap();
+        }
+        lib.ws.soft_delete(&file, 30).unwrap();
+        lib.ws.soft_delete(&photo, 60).unwrap();
+        assert_eq!(
+            expired_at(&lib.ws, days_after(&lib.ws, &photo, 31)),
+            BTreeSet::from([file])
+        );
+    }
+}

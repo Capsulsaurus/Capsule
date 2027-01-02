@@ -250,6 +250,10 @@ fn sidecar() -> impl Strategy<Value = SidecarV1> {
                 taken: [Hash32(hash), Hash32([1; 32])].into(),
                 unknown: Default::default(),
             }),
+            copied_files: (hash[1] % 2 == 0)
+                .then(|| Uuid::from_bytes(hash[..16].try_into().expect("16 bytes")))
+                .into_iter()
+                .collect(),
             camera_id: None,
             capture_settings: None,
             media_subtype: None,

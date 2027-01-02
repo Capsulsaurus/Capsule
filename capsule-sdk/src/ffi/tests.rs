@@ -438,6 +438,7 @@ fn sidecar_with_capture(corrected: Option<&str>) -> capsule_core::sidecar::Sidec
         cull: Lww::new(),
         hidden: Lww::new(),
         copied_from: None,
+        copied_files: Default::default(),
         capture_tz: None,
         capture_source: None,
         camera_id: None,

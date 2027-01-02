@@ -2206,6 +2206,7 @@ impl Workspace {
             cull,
             hidden,
             copied_from: None,
+            copied_files: Default::default(),
             camera_id: exif.camera_id,
             capture_settings: exif.capture_settings,
             media_subtype: exif.media_subtype,

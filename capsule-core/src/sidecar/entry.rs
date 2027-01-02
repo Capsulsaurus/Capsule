@@ -100,6 +100,7 @@ impl SidecarV1 {
             hidden: Lww::new(),
             stack_membership: Lww::new(),
             attached_to: Lww::new(),
+            copied_files: BTreeSet::new(),
             provenance_chain_hash: None,
             copied_from: Some(CopiedFrom {
                 link: link(&self.uuid, &entry),

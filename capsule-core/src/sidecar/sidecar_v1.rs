@@ -8,7 +8,7 @@
 //!
 //! [Metadata — Sidecar Schema v1]: https://docs/design/metadata/#sidecar-schema-v1
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use ciborium::value::Value;
 use serde::{Deserialize, Serialize};
@@ -443,6 +443,13 @@ sidecar_fields! {
         /// ([Albums](/design/organization/#albums)). Absent on an asset that was imported. Stripped
         /// on export.
         optional copied_from: Option<CopiedFrom>,
+        /// The attached files that this photo was given a copy of, because the file itself is left in
+        /// the trash ([Attached files](/design/organization/#attached-files)). Each is a UUIDv5 of the
+        /// photo's id under the file's. Merged as a union. Absent when empty. Stripped on export.
+        ///
+        /// A mark outlives its copy, so a copy that the user deleted is not made again. It names the
+        /// file only to who holds both, as [`link`](super::link) does.
+        register copied_files: BTreeSet<Uuid> as "UUIDv5",
     }
     group "Identifiers" {
         /// Camera body (EXIF `Model` and `BodySerialNumber`). Serial emptied on export.

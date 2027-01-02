@@ -517,6 +517,8 @@ imported description is cut at a character boundary, because the export or the o
 
 L5. `stack_membership` admits a stamped `None`, so joining, moving and leaving are each one register write. `attached_to` does the same for a file attached to a photo ([](/design/organization/#attached-files)).
 
+L8. `copied_files` only grows, and two versions of it merge as a union. It holds one id for each attached file that the photo was given a copy of (:rule[design/organization#F5]), and the id names the file only to a device that holds the file too.
+
 :::
 
 ### Surfacing Concurrent Edits
@@ -614,6 +616,7 @@ as-imported fix only, never a pin the user set.
 - Equivalence: `capsule-core/src/crypto/verify_asset/tests.rs::metadata_binding_one_byte_sidecar_mutation_quarantines`.
 - Chain link: `capsule-core/src/sidecar/sidecar_v1/tests.rs::create_sidecar_provenance_chain_hash_is_wire_absent`, `capsule-library/src/lifecycle/integrity/tests.rs::an_older_sidecar_put_back_is_refused_and_rebuilt`.
 - The signer is the manifest's creator: `capsule-library/src/lifecycle/sync_apply/tests.rs::a_sidecar_not_written_with_its_record_is_quarantined`.
+- The marks of copied files: :rule[L8]: `capsule-core/src/sidecar/rebase/tests.rs::the_marks_of_copied_files_are_joined`, `capsule-core/src/sidecar/entry/tests.rs::an_entry_tells_nothing_of_the_album_it_came_from`.
 - The caption's bound: `capsule-library/src/lifecycle/metadata/tests.rs::a_caption_over_the_limit_is_refused_and_appends_nothing`.
 - Batches: `capsule-core/src/domain/capture_time/tests.rs::a_zone_keeps_the_wall_clock`, `capsule-library/src/lifecycle/time_batch/tests.rs::a_batch_is_all_or_nothing`, `capsule-library/src/lifecycle/time_batch/tests.rs::a_batch_is_undone_as_one`.
 - The generated reference: `capsule-core/src/sidecar/schema/tests.rs::every_listed_enum_value_is_one_the_type_reads` and the `metadata-schema-check` gate.

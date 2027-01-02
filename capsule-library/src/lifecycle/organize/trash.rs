@@ -706,7 +706,7 @@ impl Workspace {
     /// The trash entries whose signed retention window has closed at `now`: the retention
     /// sweep's input. Judged by `retention_until` alone, never by how long ago the delete was.
     ///
-    /// A file that its photo [left behind](Self::left_behind) is not among them while the photo lives.
+    /// A file that its photo [left behind](Self::left_behind) is not among them before the photo is.
     /// An asset a newer version of Capsule wrote is never among them. The delete read here may not
     /// be the last word on it, and a purge that waits for the app to be updated loses nothing.
     pub fn expired_trash(&self, now: Timestamp) -> Vec<TrashEntry> {
@@ -718,7 +718,7 @@ impl Workspace {
         self.but_the_missed(expired)
     }
 
-    /// `expired` without what a living photo still misses.
+    /// `expired` without what a photo still misses, or would miss if it came back from the trash.
     fn but_the_missed(&self, mut expired: Vec<TrashEntry>) -> Vec<TrashEntry> {
         let ids: Vec<Uuid> = expired.iter().map(|entry| entry.asset_id).collect();
         let missed = self.still_missed(&ids);
