@@ -487,6 +487,17 @@ pub struct LinksAfterHiding {
     pub reason: Option<String>,
 }
 
+impl LinksAfterHiding {
+    /// The links were not checked, for `reason`.
+    pub(crate) fn unchecked(reason: String) -> Self {
+        Self {
+            checked: false,
+            links: Vec::new(),
+            reason: Some(reason),
+        }
+    }
+}
+
 /// Which links still show one of `hidden`, which are hidden by now. Never an error: a hide is done
 /// whether or not the server can be asked.
 pub(crate) async fn after_hiding(
@@ -502,11 +513,7 @@ pub(crate) async fn after_hiding(
         },
         Err(error) => {
             tracing::info!(%error, "the links were not checked after a hide");
-            LinksAfterHiding {
-                checked: false,
-                links: Vec::new(),
-                reason: Some(describe_error(&error)),
-            }
+            LinksAfterHiding::unchecked(describe_error(&error))
         }
     }
 }

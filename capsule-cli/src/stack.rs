@@ -63,9 +63,10 @@ pub(crate) async fn run(command: StackCommands) -> Result<()> {
     if changed.applied && verb == BulkVerb::Hide {
         // With the photos that were hidden already, so that the same command again asks again.
         let hidden = ws.hidden_files(Some(&asset));
-        let store = crate::session_store()?;
-        let links = share::after_hiding(&RemoteConfig::from_env(), &store, &hidden).await;
-        changed.share_links = Some(links);
+        changed.share_links = Some(match crate::session_store() {
+            Ok(store) => share::after_hiding(&RemoteConfig::from_env(), &store, &hidden).await,
+            Err(error) => LinksAfterHiding::unchecked(format!("{error}.")),
+        });
     }
     finish(args.json, &changed, |changed| {
         for change in &changed.assets {
