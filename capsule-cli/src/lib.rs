@@ -4950,8 +4950,20 @@ async fn share_hidden(library: &Path, passphrase_stdin: bool, json: bool) -> Res
     let remote = remote::RemoteConfig::from_env();
     let store = session_store()?;
     let (ws, gate) = open_gated(library, passphrase_stdin)?;
-    gate.open(&ws)?;
-    match share::hidden_in_links(&remote, &store, &ws.hidden_files(None)).await {
+    share_hidden_of(&ws, &gate, &mut unlock::Terminal, &remote, &store, json).await
+}
+
+/// [`share_hidden`] of the opened `ws`, once `person` is through `gate`.
+async fn share_hidden_of(
+    ws: &Workspace,
+    gate: &unlock::Gate,
+    person: &mut dyn unlock::Person,
+    remote: &remote::RemoteConfig,
+    store: &session::SessionStore,
+    json: bool,
+) -> Result<()> {
+    gate.open_for(ws, person)?;
+    match share::hidden_in_links(remote, store, &ws.hidden_files(None)).await {
         Ok(found) if json => print_json(&found),
         Ok(found) => {
             share::render_hidden(&found);
@@ -4959,7 +4971,10 @@ async fn share_hidden(library: &Path, passphrase_stdin: bool, json: bool) -> Res
         }
         Err(error) => Err(failed(
             &error,
-            format!("Share links not checked: {}", share::describe_error(&error)),
+            format!(
+                "Share links not checked: {}",
+                share::describe_list_error(&error)
+            ),
         )),
     }
 }

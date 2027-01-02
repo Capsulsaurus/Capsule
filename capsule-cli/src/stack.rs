@@ -65,7 +65,7 @@ pub(crate) async fn run(command: StackCommands) -> Result<()> {
         let hidden = ws.hidden_files(Some(&asset));
         changed.share_links = Some(match crate::session_store() {
             Ok(store) => share::after_hiding(&RemoteConfig::from_env(), &store, &hidden).await,
-            Err(error) => LinksAfterHiding::unchecked(format!("{error}.")),
+            Err(error) => LinksAfterHiding::unchecked(error.to_string()),
         });
     }
     finish(args.json, &changed, |changed| {

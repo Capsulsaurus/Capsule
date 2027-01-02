@@ -25,7 +25,7 @@ use crate::output::{Done, finish, say, tell};
 use crate::{ask, describe_open_error, failed, open_as_it_is, warn_unanchored};
 
 /// The person at the terminal, if there is one.
-trait Person {
+pub(crate) trait Person {
     /// Whether a question can be put to them.
     fn is_there(&self) -> bool;
     fn say(&mut self, line: &str);
@@ -34,7 +34,7 @@ trait Person {
     fn passphrase(&mut self, library: &Path, stdin: bool) -> Result<Zeroizing<String>>;
 }
 
-struct Terminal;
+pub(crate) struct Terminal;
 
 impl Person for Terminal {
     fn is_there(&self) -> bool {
@@ -264,7 +264,8 @@ impl Gate {
         self.open_for(ws, &mut Terminal)
     }
 
-    fn open_for(&self, ws: &Workspace, person: &mut dyn Person) -> Result<Fresh> {
+    /// [`open`](Self::open), asking `person`.
+    pub(crate) fn open_for(&self, ws: &Workspace, person: &mut dyn Person) -> Result<Fresh> {
         if self.is_passed {
             return Ok(Fresh(()));
         }

@@ -488,8 +488,11 @@ pub struct LinksAfterHiding {
 }
 
 impl LinksAfterHiding {
-    /// The links were not checked, for `reason`.
-    pub(crate) fn unchecked(reason: String) -> Self {
+    /// The links were not checked, for `reason`, which is made to end as a sentence.
+    pub(crate) fn unchecked(mut reason: String) -> Self {
+        if !reason.ends_with(['.', '!', '?']) {
+            reason.push('.');
+        }
         Self {
             checked: false,
             links: Vec::new(),
@@ -513,7 +516,7 @@ pub(crate) async fn after_hiding(
         },
         Err(error) => {
             tracing::info!(%error, "the links were not checked after a hide");
-            LinksAfterHiding::unchecked(describe_error(&error))
+            LinksAfterHiding::unchecked(describe_list_error(&error))
         }
     }
 }
@@ -794,12 +797,6 @@ pub fn describe_error(error: &ShareCommandError) -> String {
             }
             other => other.to_string(),
         },
-        ShareCommandError::Share(ShareError::Unexpected {
-            status: 404 | 405, ..
-        }) => "The server cannot list share links. It may be too old.".to_owned(),
-        ShareCommandError::Share(ShareError::Transport(_)) => {
-            "The server could not be reached, or did not answer whole.".to_owned()
-        }
         ShareCommandError::Remote(RemoteError::NotAuthenticated) => {
             crate::NOT_AUTHENTICATED.to_owned()
         }
@@ -807,6 +804,21 @@ pub fn describe_error(error: &ShareCommandError) -> String {
             Some(code) => error_message(code),
             None => other.to_string(),
         },
+    }
+}
+
+/// [`describe_error`] for a failure to list the account's links: what a server without the list
+/// answers, and a request that got no whole answer, are said for the list.
+#[must_use]
+pub fn describe_list_error(error: &ShareCommandError) -> String {
+    match error {
+        ShareCommandError::Share(ShareError::Unexpected {
+            status: 404 | 405, ..
+        }) => "The server cannot list share links. It may be too old.".to_owned(),
+        ShareCommandError::Share(ShareError::Transport(cause)) => {
+            format!("The server could not be reached, or did not answer whole: {cause}")
+        }
+        other => describe_error(other),
     }
 }
 

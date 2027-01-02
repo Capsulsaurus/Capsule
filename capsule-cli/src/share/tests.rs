@@ -378,11 +378,35 @@ async fn a_server_that_never_answers_leaves_the_links_unchecked() {
     assert!(reason.contains("could not be reached"), "{reason}");
 }
 
+/// Only a command that lists the links speaks of the list, and each keeps what broke the connection.
 #[test]
-fn a_server_without_the_list_is_called_too_old() {
+fn a_failed_list_is_described_apart_from_a_failed_create_or_revoke() {
     for status in [404, 405] {
         let error = ShareCommandError::Share(ShareError::Unexpected { status, code: None });
-        assert!(describe_error(&error).contains("too old"), "{status}");
+        assert!(describe_list_error(&error).contains("too old"), "{status}");
+        let other = describe_error(&error);
+        assert!(other.contains(&status.to_string()), "{other}");
+        assert!(!other.contains("list"), "{other}");
+    }
+    let error = ShareCommandError::Share(ShareError::Transport("dns error".to_owned()));
+    assert!(describe_list_error(&error).contains("could not be reached"));
+    for described in [describe_list_error(&error), describe_error(&error)] {
+        assert!(described.contains("dns error"), "{described}");
+    }
+}
+
+/// Another sentence follows the reason.
+#[test]
+fn the_reason_the_links_were_not_checked_ends_as_a_sentence() {
+    let unauthorized = ShareCommandError::Share(ShareError::Unauthorized { code: None });
+    let too_old = ShareCommandError::Share(ShareError::Unexpected {
+        status: 404,
+        code: None,
+    });
+    for (error, end) in [(unauthorized, "authorized."), (too_old, "too old.")] {
+        let told = LinksAfterHiding::unchecked(describe_list_error(&error));
+        let reason = told.reason.expect("a reason");
+        assert!(reason.ends_with(end), "{reason}");
     }
 }
 

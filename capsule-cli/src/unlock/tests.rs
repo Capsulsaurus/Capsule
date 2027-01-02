@@ -232,6 +232,34 @@ fn the_gate_asks_for_the_passphrase_once_and_takes_no_other() {
     assert!(person.passphrases.is_empty());
 }
 
+/// `capsule share hidden` names hidden photos, so what the computer remembers does not show them: the
+/// passphrase is asked for before the links are, and the session after it.
+#[tokio::test]
+async fn share_hidden_of_a_remembered_library_needs_the_passphrase() {
+    let setting = setting();
+    setting.remember();
+    let unlock = setting.unlock(false, &mut Scripted::default()).unwrap();
+    assert!(matches!(unlock, Unlock::Key(_)));
+    let (ws, gate) = (setting.open(&unlock), Gate::of(&unlock));
+    // Nobody is signed in, so what gets through the gate is refused without a request.
+    let store = crate::session::SessionStore::new(setting.root.with_file_name("session.json"));
+    let remote = crate::remote::RemoteConfig::for_server("http://127.0.0.1:9");
+    for (mut person, kind) in [
+        (Scripted::default(), Kind::Usage),
+        (typing(&["wrong"]), Kind::Usage),
+        (typing(&[PASSPHRASE]), Kind::NotAuthenticated),
+    ] {
+        let refused = crate::share_hidden_of(&ws, &gate, &mut person, &remote, &store, true)
+            .await
+            .unwrap_err();
+        assert_eq!(kind_of(&refused), kind, "{refused:?}");
+        assert!(
+            person.passphrases.is_empty(),
+            "the passphrase was asked for"
+        );
+    }
+}
+
 #[test]
 fn remembering_says_what_it_costs_and_takes_only_the_right_passphrase() {
     let setting = setting();
