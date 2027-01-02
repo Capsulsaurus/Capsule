@@ -40,12 +40,13 @@ use super::seen_albums::SEEN_FILE;
 use super::unanchored::UnanchoredShape;
 use super::{
     AssetState, LifecycleError, Result, SealedMetadata, StackPlacement, UnanchoredSidecar,
-    Workspace, now_rfc3339,
+    Workspace, asset_is_deleted, now_rfc3339,
 };
 use crate::account::{DeviceSignerRecord, HardwareSignerBinding};
 use crate::album_store::AlbumStoreFile;
 use crate::bounded::read_whole;
-use crate::import::planner::CopyKey;
+use crate::db::AttachedHash;
+use crate::import::planner::Unindexed;
 use crate::library::derivative_root::DerivativeRoot;
 use crate::library::media_name::{NO_ENDING, Record, asset_named, original_ending, original_name};
 use crate::utils::paths::write_durable;
@@ -1781,11 +1782,10 @@ impl Workspace {
     /// import looks in the index for what the library has, so without this it would store them again.
     /// Does nothing while no row is missing.
     ///
-    /// Returns the assets that have none even now, each under what a copy of it is known by
-    /// ([`CopyKey`]).
-    pub(crate) fn settle_index(&self) -> HashMap<CopyKey, Uuid> {
+    /// Returns the assets that have none even now.
+    pub(crate) fn settle_index(&self) -> Unindexed {
         if !self.lacks_rows() {
-            return HashMap::new();
+            return Unindexed::default();
         }
         let had_none = self.reconcile_index();
         self.refused_rows().extend(had_none);
@@ -1801,11 +1801,18 @@ impl Workspace {
             .assets
             .values()
             .filter(|asset| !indexed.contains(&asset.asset_id.to_string()));
-        let without: HashMap<CopyKey, Uuid> = without
+        let without: Unindexed = without
             .map(|asset| {
-                let photo = asset.sidecar.photo().and_then(|id| self.assets.get(&id));
-                let photo = photo.map(|photo| photo.sidecar.hash);
-                ((asset.sidecar.hash, photo), asset.asset_id)
+                let attached_to = asset.sidecar.photo();
+                let photo = attached_to.and_then(|id| self.assets.get(&id));
+                let told = AttachedHash {
+                    uuid: asset.asset_id.to_string(),
+                    is_deleted: asset_is_deleted(asset),
+                    attached_to: attached_to.map(|id| id.to_string()),
+                    photo_hash: photo.map(|photo| photo.sidecar.hash.to_hex()),
+                    file_name: asset.sidecar.original_filename.clone(),
+                };
+                (asset.sidecar.hash, told)
             })
             .collect();
         self.rows_missing

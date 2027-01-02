@@ -728,6 +728,113 @@ fn a_photo_whose_row_is_refused_is_not_stored_twice() {
     }
 }
 
+/// Write the `files`, each a name and its bytes, to a new folder and import it.
+fn import_files(ws: &mut Workspace, files: &[(&str, &[u8])]) {
+    let src = TempDir::new().unwrap();
+    for (name, bytes) in files {
+        fs::write(src.path().join(name), bytes).unwrap();
+    }
+    import_counting(ws, src.path(), ImportMode::Copy);
+}
+
+/// The assets that hold `bytes`, each with the photo it is attached to.
+fn holding(ws: &Workspace, bytes: &[u8]) -> Vec<(Uuid, Option<Uuid>)> {
+    let hash = capsule_core::crypto::hash::hash_bytes(bytes);
+    let all = ws.asset_ids().into_iter();
+    let all = all.map(|id| (id, &ws.asset(&id).unwrap().sidecar));
+    all.filter(|(_, sidecar)| sidecar.hash == hash)
+        .map(|(id, sidecar)| (id, sidecar.photo()))
+        .collect()
+}
+
+/// Issue #2086: the bytes of a sidecar or an empty file do not say which photo it is of, so what
+/// lies beside it can differ between two imports. While the index refuses its row it is found as
+/// it would be there: alone, and beside its photo, to which it is then attached.
+#[test]
+fn a_sidecar_whose_row_is_refused_is_not_stored_twice() {
+    const PHOTO: (&str, &[u8]) = ("a.arw", b"photo");
+    for bytes in [b"its edits".as_slice(), b""] {
+        let file = ("a.xmp", bytes);
+        let (alone, beside) = (vec![file], vec![PHOTO, file]);
+        for first in [&alone, &beside] {
+            for then in [[&alone, &beside], [&beside, &alone]] {
+                let case = format!("{first:?}, then {then:?}");
+                let lib = TempDir::new().unwrap();
+                let mut ws = create(lib.path());
+                refuse_rows(&ws);
+                if first.len() == 1 && bytes.is_empty() {
+                    // No import takes an empty file without its photo, and earlier versions did.
+                    let album = ws.default_album_id();
+                    ws.import_bytes(album, file.0, bytes).unwrap_err();
+                } else {
+                    import_files(&mut ws, first);
+                }
+                let held = holding(&ws, bytes);
+                assert_eq!(held.len(), 1, "{case}");
+                assert_eq!(held[0].1.is_some(), first.len() == 2, "{case}");
+
+                for files in then {
+                    import_files(&mut ws, files);
+                    assert_eq!(holding(&ws, bytes).len(), 1, "{case}");
+                }
+                let rows = ws.db().asset_ids().unwrap();
+                assert!(rows.is_empty(), "the index refused them all: {case}");
+                allow_rows(&ws);
+                drop(ws);
+
+                let ws = reopen(lib.path());
+                let photo = holding(&ws, PHOTO.1);
+                assert_eq!(photo.len(), 1, "{case}");
+                let attached = [(held[0].0, Some(photo[0].0))];
+                assert_eq!(holding(&ws, bytes), attached, "{case}");
+            }
+        }
+    }
+}
+
+/// The index names the photo of a sidecar whose row it took, and has no bytes for a photo whose row
+/// it refused.
+#[test]
+fn a_sidecar_of_a_photo_whose_row_is_refused_is_not_stored_twice() {
+    let lib = TempDir::new().unwrap();
+    let mut ws = create(lib.path());
+    let photo = capsule_core::crypto::hash::hash_bytes(b"photo").to_hex();
+    let trigger = format!(
+        "CREATE TRIGGER refuse_photo BEFORE INSERT ON assets WHEN NEW.hash_sha256 = '{photo}'
+         BEGIN SELECT RAISE(ABORT, 'injected catalog failure'); END;"
+    );
+    ws.db().connection().execute_batch(&trigger).unwrap();
+    let files: [(&str, &[u8]); 2] = [("a.arw", b"photo"), ("a.xmp", b"its edits")];
+    import_files(&mut ws, &files);
+    let held = ws.asset_ids();
+    assert_eq!(held.len(), 2);
+    assert_eq!(ws.db().asset_ids().unwrap().len(), 1, "only the sidecar");
+
+    import_files(&mut ws, &files);
+    assert_eq!(ws.asset_ids(), held);
+}
+
+/// Editors write the same bytes for many photos, so without a row too a sidecar is no copy of one
+/// that is attached to another photo, or that stands alone under another name.
+#[test]
+fn an_equal_sidecar_of_another_photo_is_kept_while_rows_are_refused() {
+    let edits = b"a preset".as_slice();
+    for first in [
+        vec![("a.arw", b"one".as_slice()), ("a.xmp", edits)],
+        vec![("a.xmp", edits)],
+    ] {
+        let lib = TempDir::new().unwrap();
+        let mut ws = create(lib.path());
+        refuse_rows(&ws);
+        import_files(&mut ws, &first);
+        import_files(&mut ws, &[("b.arw", b"two"), ("b.xmp", edits)]);
+        let photo = holding(&ws, b"two")[0].0;
+        let held = holding(&ws, edits);
+        assert_eq!(held.len(), 2, "{first:?}");
+        assert!(held.iter().any(|(_, of)| *of == Some(photo)), "{first:?}");
+    }
+}
+
 /// Blocks the import for good when the second file reaches the stage named.
 struct HangAt {
     stage: ImportStage,
