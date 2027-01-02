@@ -300,6 +300,7 @@ async fn walk_every_declared_response() {
         ("DELETE", "/v1/moderation/blocks/anything"),
         ("GET", "/v1/auth/activity"),
         ("POST", "/v1/shares"),
+        ("GET", "/v1/shares"),
         ("DELETE", "/v1/shares/anything"),
         ("GET", "/s/anything"),
         ("GET", "/s/anything/wrapped-secret"),
@@ -3353,6 +3354,20 @@ async fn walk_every_declared_response() {
         .await
         .assert_status(StatusCode::UNAUTHORIZED);
     client
+        .get("/v1/shares")
+        .send()
+        .await
+        .assert_status(StatusCode::UNAUTHORIZED);
+    client
+        .get("/v1/shares")
+        .header(
+            "authorization",
+            &format!("Bearer {}", rotated.refresh_token),
+        )
+        .send()
+        .await
+        .assert_status(StatusCode::FORBIDDEN);
+    client
         .post("/v1/shares")
         .header(
             "authorization",
@@ -3500,8 +3515,28 @@ async fn walk_every_declared_response() {
             .assert_status(StatusCode::TOO_MANY_REQUESTS);
     }
 
+    // The owner's list, and a page nobody returned.
+    client
+        .get("/v1/shares")
+        .header("authorization", &bearer)
+        .send()
+        .await
+        .assert_status(StatusCode::OK);
+    client
+        .get("/v1/shares?after=x")
+        .header("authorization", &bearer)
+        .send()
+        .await
+        .assert_status(StatusCode::BAD_REQUEST);
+
     // 500 on every share operation: the store cannot answer.
     fixture.shares.set_unavailable(true);
+    client
+        .get("/v1/shares")
+        .header("authorization", &bearer)
+        .send()
+        .await
+        .assert_status(StatusCode::SERVICE_UNAVAILABLE);
     client
         .post("/v1/shares")
         .header("authorization", &bearer)
@@ -4674,6 +4709,7 @@ async fn a_representative_route_per_module_holds_the_handshake_before_anything_e
         ("POST", "/v1/storage/verify"),
         ("GET", "/v1/assets/anything/receipts"),
         ("POST", "/v1/shares"),
+        ("GET", "/v1/shares"),
         ("POST", "/v1/drops/links"),
     ] {
         let verb = kynos::http::Method::from_bytes(method.as_bytes()).expect("a method");

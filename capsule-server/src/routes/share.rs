@@ -1,4 +1,4 @@
-//! Share links over the wire — one public serve path and two owner operations.
+//! Share links over the wire — one public serve path and three owner operations.
 //!
 //! [`crate::share`] owns the record, the liveness rule, and the three decisions that shaped
 //! this surface: why the privacy strip cannot happen here, why every refusal is one answer, and
@@ -21,7 +21,8 @@
 //!
 //! | Status | Verdict |
 //! | --- | --- |
-//! | issue `201` / revoke `204` | the owner's two operations |
+//! | issue `201` / list `200` / revoke `204` | the owner's three operations |
+//! | list `400 error.share.malformed` | an `after` that is no opaque id |
 //! | issue `400 error.share.malformed` | a body that cannot be a link record, including a `metadata_blob` that is not base64, exceeds 8 MiB, or does not hash to `metadata_hash`; or a `metadata_hash` that is or was a blob of an asset |
 //! | issue `403 error.quota.grace_locked` | any link from an account past its quota grace window |
 //! | issue `403 error.quota.exceeded` | a `metadata_blob` whose new bytes would carry the account to its hard limit |
@@ -29,7 +30,7 @@
 //! | serve `200` / `206` / `416` | the metadata, the wrapped secret, and ranged ciphertext |
 //! | serve `404` | **one answer** for a malformed id, an unknown link, a revoked one, an expired one, a blob the link does not name, a blob its issuer may no longer read or that is under a takedown, and a link with no wrapped secret |
 //! | serve `429 error.share.rate_limited` / `error.share.at_capacity` | the per-source or per-link budget is spent, or its limiter partition is full, with a `retry_after` |
-//! | `401` / `403` | the framework's, on the two owner operations only |
+//! | `401` / `403` | the framework's, on the owner's operations only |
 //! | `503 error.share.unavailable` | a store could not answer, the limiter's included |
 
 use std::collections::BTreeSet;
@@ -39,6 +40,7 @@ use base64::engine::general_purpose::STANDARD as BASE64;
 use capsule_core::crypto::hash::hash_bytes;
 use capsule_i18n::error_codes;
 use kynos::extract::body::binary::Binary;
+use kynos::extract::params::query::Query;
 use kynos::http::etag::ETag;
 use kynos::http::media::OctetStream;
 use kynos::prelude::*;
@@ -133,6 +135,40 @@ pub enum IssueShareReply {
 pub struct IssueShareResponse {
     /// The opaque id, echoed.
     pub opaque_id: String,
+}
+
+/// Which page of the caller's links is asked for.
+#[derive(Schema, QueryParams, Debug)]
+pub struct ListSharesQuery {
+    /// The `next` a previous page returned. Absent means from the beginning.
+    pub after: Option<String>,
+}
+
+/// One live link of the caller's.
+#[derive(Schema, Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
+pub struct LiveShareResponse {
+    /// The opaque id, which `DELETE /v1/shares/{opaque_id}` revokes.
+    pub opaque_id: String,
+    /// The content address of every file the link names, without the link's own sealed record.
+    ///
+    /// The server knows files and not photos: which photo an address belongs to, and whether that
+    /// photo is hidden, only the owner's client can tell.
+    pub files: Vec<String>,
+    /// Whether a viewer also needs a passphrase.
+    pub passphrase_protected: bool,
+    /// How long the link stays live, in seconds from this answer. Absent means no expiry.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expires_in: Option<u64>,
+}
+
+/// One page of the caller's live links.
+#[derive(Schema, Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
+pub struct LiveSharesResponse {
+    /// The links, in the order of their opaque ids. A link is never split over two pages.
+    pub links: Vec<LiveShareResponse>,
+    /// What to send as `after` for the next page. Absent on the last one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub next: Option<String>,
 }
 
 /// What a viewer needs to start.
@@ -248,6 +284,31 @@ impl From<NotActive> for IssueShareRejection {
             },
         }
     }
+}
+
+/// Why the caller's links were not listed.
+#[derive(Debug, thiserror::Error, ApiError)]
+pub enum ListSharesRejection {
+    /// `after` is not something a page returned.
+    #[error("after must be the `next` of an earlier page")]
+    #[problem(status = 400, title = "Malformed page")]
+    Malformed {
+        /// The stable catalog code.
+        #[problem(extension)]
+        code: crate::problem::Code,
+    },
+
+    /// The store could not answer.
+    #[error("the share links could not be listed")]
+    #[problem(status = 503, title = "Service unavailable")]
+    Unavailable {
+        /// The stable catalog code.
+        #[problem(extension)]
+        code: crate::problem::Code,
+        /// The `Retry-After` header.
+        #[problem(headers)]
+        retry: RetryAfterHeader,
+    },
 }
 
 /// Why a share request served nothing.
@@ -464,6 +525,60 @@ pub async fn issue_share(
         .await;
     Ok(IssueShareReply::Created(IssueShareResponse {
         opaque_id: request.opaque_id,
+    }))
+}
+
+/// The caller's live links, each with the files it names.
+///
+/// For the owner to find out which links still give out a photo, also one issued by an app that
+/// kept no record of it. The caller's own links only: there is no parameter that could name another
+/// account's. A revoked or expired link opens for nobody and is not listed.
+#[kynos::get("/v1/shares", operation_id = "list_shares", tag = SharesTag)]
+pub async fn list_shares(
+    Auth(credential): Auth<AccessToken>,
+    Inject(share): Inject<ShareContext>,
+    Query(query): Query<ListSharesQuery>,
+) -> Result<Json<LiveSharesResponse>, ListSharesRejection> {
+    let owner = UserId::new(credential.user.as_str());
+    let after = query.after.as_deref();
+    if after.is_some_and(|after| !is_opaque_id(after)) {
+        return Err(ListSharesRejection::Malformed {
+            code: error_codes::SHARE_MALFORMED.into(),
+        });
+    }
+    let now = share.clock().now();
+    let page = share
+        .shares()
+        .live_of(&owner, now, after)
+        .await
+        .map_err(|error| {
+            tracing::error!(%error, %owner, "the share store could not list an account's links");
+            ListSharesRejection::Unavailable {
+                retry: RetryAfterHeader::outage(),
+                code: error_codes::SHARE_UNAVAILABLE.into(),
+            }
+        })?;
+    tracing::debug!(
+        %owner,
+        links = page.links.len(),
+        is_last = page.next.is_none(),
+        "a page of an account's share links was listed"
+    );
+    let links = page.links.into_iter().map(|link| LiveShareResponse {
+        opaque_id: link.opaque_id,
+        files: link
+            .files
+            .iter()
+            .map(|address| address.as_str().to_owned())
+            .collect(),
+        passphrase_protected: link.is_passphrase_protected,
+        expires_in: link
+            .expires_at
+            .map(|at| crate::store::seconds_until(at, now)),
+    });
+    Ok(Json(LiveSharesResponse {
+        links: links.collect(),
+        next: page.next,
     }))
 }
 

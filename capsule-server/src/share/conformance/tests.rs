@@ -41,6 +41,8 @@ conformance_cases! {
     a_live_link_holds_its_record_and_nothing_else,
     a_revoked_or_expired_link_holds_nothing,
     a_shared_record_is_held_while_any_of_its_links_is_live,
+    an_owner_lists_its_own_live_links_only,
+    the_list_is_paged_by_links_and_by_addresses,
 }
 
 /// The whole suite, in one pass on one store — the entry point the container case uses.

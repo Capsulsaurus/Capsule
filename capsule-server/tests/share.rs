@@ -1538,3 +1538,71 @@ async fn assert_forwarded_for_is_honoured_behind(trust: &ProxyTrust) {
     .await
     .assert_status(StatusCode::OK);
 }
+
+/// The caller's list of links.
+async fn list(fixture: &Fixture, bearer: &str) -> Value {
+    fixture
+        .client
+        .get("/v1/shares")
+        .header("authorization", bearer)
+        .header("accept", "application/json")
+        .send()
+        .await
+        .assert_status(StatusCode::OK)
+        .json()
+}
+
+/// #2164: the owner reads which files each live link names, without the link's own record, and
+/// nobody else reads anything of it.
+#[tokio::test]
+async fn the_owner_alone_lists_the_live_links_and_the_files_each_names() {
+    let fixture = Fixture::working();
+    let bearer = fixture.bearer().await;
+    assert_eq!(list(&fixture, &bearer).await, json!({ "links": [] }));
+    let (first, _, original) = live_link(&fixture, &bearer, 1).await;
+    let (second, _, _) = live_link(&fixture, &bearer, 2).await;
+
+    // One more, behind a passphrase and for an hour.
+    let record = payload(b'h', 64);
+    let metadata = address_of(&record);
+    let hour = opaque(3);
+    let body = json!({
+        "opaque_id": hour,
+        "metadata_hash": metadata.as_str(),
+        "serves": [metadata.as_str(), original.as_str()],
+        "metadata_blob": BASE64.encode(&record),
+        "wrapped_secret": BASE64.encode(b"opaque"),
+        "expires_in": 3600,
+    });
+    issue(&fixture, &bearer, &body, StatusCode::CREATED).await;
+
+    let open = |id: &str| json!({ "opaque_id": id, "files": [original.as_str()], "passphrase_protected": false });
+    let with_hour = json!({ "links": [open(&first), open(&second), {
+        "opaque_id": hour,
+        "files": [original.as_str()],
+        "passphrase_protected": true,
+        "expires_in": 3600,
+    }] });
+    assert_eq!(list(&fixture, &bearer).await, with_hour);
+
+    let stranger = fixture
+        .other_bearer("01937b7c-0000-7000-8000-0000000000ff")
+        .await;
+    assert_eq!(list(&fixture, &stranger).await, json!({ "links": [] }));
+    fetch(&fixture, "/v1/shares", StatusCode::UNAUTHORIZED).await;
+
+    // A link that opens for nobody any more is not listed.
+    fixture
+        .client
+        .delete(&format!("/v1/shares/{first}"))
+        .header("authorization", &bearer)
+        .send()
+        .await
+        .assert_status(StatusCode::NO_CONTENT);
+    fixture.clock.advance(SignedDuration::from_secs(3_600));
+    let bearer = fixture.bearer().await;
+    assert_eq!(
+        list(&fixture, &bearer).await,
+        json!({ "links": [open(&second)] })
+    );
+}

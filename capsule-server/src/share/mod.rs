@@ -166,6 +166,59 @@ pub enum IssueOutcome {
     Conflict,
 }
 
+/// The most links one page of [`ShareStore::live_of`] holds.
+pub const LIVE_PAGE_LINKS: usize = 100;
+
+/// How many addresses a page of [`ShareStore::live_of`] holds before it takes no further link.
+///
+/// A link is never split over two pages, so a page is at most this and one link more, and what one
+/// link serves is bounded by the request that issued it.
+pub const LIVE_PAGE_ADDRESSES: usize = 20_000;
+
+/// One live link as its owner sees it listed (#2164).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LiveShare {
+    /// The URL path component.
+    pub opaque_id: String,
+    /// Every address of a shared file the link names: [`ShareRecord::serves`] without the link's
+    /// own record, which is no file of the owner's.
+    pub files: BTreeSet<ContentAddress>,
+    /// Whether the link has a wrapped secret. The secret itself is not listed.
+    pub is_passphrase_protected: bool,
+    /// When it stops being live, if ever.
+    pub expires_at: Option<Timestamp>,
+}
+
+/// One page of an owner's live links, in the order of their opaque ids.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct LivePage {
+    /// The links.
+    pub links: Vec<LiveShare>,
+    /// What to ask the next page with, or `None` when this is the last.
+    pub next: Option<String>,
+}
+
+/// Cut `links`, which are in order and may hold one more than a page does, to one page.
+fn page_of(mut links: Vec<LiveShare>) -> LivePage {
+    let mut addresses = 0;
+    let fits = links
+        .iter()
+        .take(LIVE_PAGE_LINKS)
+        .take_while(|link| {
+            let is_first = addresses == 0;
+            addresses += link.files.len().max(1);
+            is_first || addresses <= LIVE_PAGE_ADDRESSES
+        })
+        .count();
+    let has_more = links.len() > fits;
+    links.truncate(fits);
+    let next = links
+        .last()
+        .filter(|_| has_more)
+        .map(|link| link.opaque_id.clone());
+    LivePage { links, next }
+}
+
 /// Where share links live.
 pub trait ShareStore: std::fmt::Debug + Send + Sync {
     /// Record a link the owner's client issued, if its opaque id is not already held.
@@ -193,6 +246,17 @@ pub trait ShareStore: std::fmt::Debug + Send + Sync {
         opaque_id: &'a str,
         at: Timestamp,
     ) -> StoreFuture<'a, bool>;
+
+    /// One page of the links of `owner` that are live at `now`, those after the opaque id `after`.
+    ///
+    /// Scoped to the owner inside the operation, as [`Self::revoke`] is. Revoked and expired links
+    /// serve nobody, so they are left out.
+    fn live_of<'a>(
+        &'a self,
+        owner: &'a UserId,
+        now: Timestamp,
+        after: Option<&'a str>,
+    ) -> StoreFuture<'a, LivePage>;
 
     /// Whether a link that is live at `now` names `address` as its own metadata record (#653).
     ///
@@ -277,6 +341,34 @@ impl ShareStore for InMemoryShares {
             record.revoked_at = Some(at);
             tracing::info!(%owner, "a share link was revoked");
             Ok(true)
+        })
+    }
+
+    fn live_of<'a>(
+        &'a self,
+        owner: &'a UserId,
+        now: Timestamp,
+        after: Option<&'a str>,
+    ) -> StoreFuture<'a, LivePage> {
+        Box::pin(async move {
+            let links = lock(&self.links)
+                .values()
+                .filter(|record| &record.owner_id == owner && record.is_live_at(now))
+                .filter(|record| after.is_none_or(|after| record.opaque_id.as_str() > after))
+                .take(LIVE_PAGE_LINKS + 1)
+                .map(|record| LiveShare {
+                    opaque_id: record.opaque_id.clone(),
+                    files: record
+                        .serves
+                        .iter()
+                        .filter(|address| **address != record.metadata)
+                        .cloned()
+                        .collect(),
+                    is_passphrase_protected: record.wrapped_secret.is_some(),
+                    expires_at: record.expires_at,
+                })
+                .collect();
+            Ok(page_of(links))
         })
     }
 

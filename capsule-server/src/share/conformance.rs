@@ -20,6 +20,8 @@
 //! - **Only a live link holds its record from the collector.** `holds_record` answers for a live
 //!   link's metadata record and for nothing else it serves, and a revoked or expired link holds
 //!   nothing (#653, #1372).
+//! - **The owner's list is the owner's, and only what is live.** `live_of` pages through every live
+//!   link of one account with the files it names, and through no other account's (#2164).
 //!
 //! # Reusing a harness
 //!
@@ -31,7 +33,9 @@ use capsule_core::sharing::ShareScope;
 use jiff::{SignedDuration, Timestamp};
 use uuid::Uuid;
 
-use super::{IssueOutcome, ShareRecord, ShareStore};
+use super::{
+    IssueOutcome, LIVE_PAGE_ADDRESSES, LIVE_PAGE_LINKS, LiveShare, ShareRecord, ShareStore,
+};
 use crate::blob::ContentAddress;
 use crate::store::{StoreError, UserId};
 
@@ -410,6 +414,111 @@ pub async fn a_shared_record_is_held_while_any_of_its_links_is_live(h: &dyn Harn
 }
 
 // ===========================================================================================
+// What the owner is told (#2164)
+// ===========================================================================================
+
+/// Every page of `owner`'s live links at `when`, in order.
+async fn live_pages(h: &dyn Harness, owner: &UserId, when: Timestamp) -> Vec<Vec<LiveShare>> {
+    let mut pages = Vec::new();
+    let mut after = None;
+    loop {
+        let page = ok(
+            h.shares().live_of(owner, when, after.as_deref()).await,
+            "list an account's live links",
+        );
+        pages.push(page.links);
+        after = page.next;
+        if after.is_none() {
+            return pages;
+        }
+    }
+}
+
+/// The list entry `record` is to have.
+fn listed(record: &ShareRecord) -> LiveShare {
+    let mut files = record.serves.clone();
+    files.remove(&record.metadata);
+    LiveShare {
+        opaque_id: record.opaque_id.clone(),
+        files,
+        is_passphrase_protected: record.wrapped_secret.is_some(),
+        expires_at: record.expires_at,
+    }
+}
+
+/// The list holds each live link with the files it names and without its own record, and no link
+/// of another account, no revoked one and no expired one.
+pub async fn an_owner_lists_its_own_live_links_only(h: &dyn Harness) {
+    let case = "listed";
+    let (alice, mallory) = (user(case, "alice"), user(case, "mallory"));
+    assert_eq!(live_pages(h, &alice, at(0)).await, [vec![]]);
+
+    let (first, revoked) = (link(case, 1, &alice), link(case, 2, &alice));
+    let mut open = link(case, 3, &alice);
+    open.expires_at = None;
+    open.wrapped_secret = None;
+    let mut empty = link(case, 4, &alice);
+    empty.serves = BTreeSet::from([empty.metadata.clone()]);
+    empty.expires_at = None;
+    for record in [&first, &revoked, &open, &empty, &link(case, 5, &mallory)] {
+        issue(h, record.clone()).await;
+    }
+    assert!(revoke(h, &alice, &revoked.opaque_id, at(10)).await);
+
+    let in_order = |records: &[&ShareRecord]| {
+        let mut links: Vec<LiveShare> = records.iter().map(|record| listed(record)).collect();
+        links.sort_by(|a, b| a.opaque_id.cmp(&b.opaque_id));
+        links
+    };
+    let before = live_pages(h, &alice, at(3_599)).await;
+    assert_eq!(before, [in_order(&[&first, &open, &empty])]);
+    // A link is not live at its own expiry instant.
+    let after = live_pages(h, &alice, at(3_600)).await;
+    assert_eq!(after, [in_order(&[&open, &empty])]);
+}
+
+/// Pages hold every link once, whole, and stop at a number of links and at a number of addresses.
+pub async fn the_list_is_paged_by_links_and_by_addresses(h: &dyn Harness) {
+    let case = "paged";
+    let many = user(case, "many");
+    let count = LIVE_PAGE_LINKS + 1;
+    let mut ids = BTreeSet::new();
+    for n in 0..count {
+        let mut record = link(&format!("{case}/{n}"), 0, &many);
+        record.serves = BTreeSet::from([record.metadata.clone()]);
+        ids.insert(record.opaque_id.clone());
+        issue(h, record).await;
+    }
+    let pages = live_pages(h, &many, at(0)).await;
+    let sizes: Vec<usize> = pages.iter().map(Vec::len).collect();
+    assert_eq!(sizes, [LIVE_PAGE_LINKS, 1]);
+    let listed_ids: Vec<String> = pages.concat().into_iter().map(|l| l.opaque_id).collect();
+    assert_eq!(listed_ids, ids.into_iter().collect::<Vec<_>>());
+
+    // Three links, each of more than half the addresses a page holds, and one of more than all.
+    let large = user(case, "large");
+    let mut records = Vec::new();
+    for (n, files) in [
+        (1, 11_000),
+        (2, 11_000),
+        (3, 11_000),
+        (4, LIVE_PAGE_ADDRESSES + 1),
+    ] {
+        let mut record = link(case, n, &large);
+        record.serves = (0..files)
+            .map(|file| address(&format!("{case}/{n}/{file}")))
+            .chain([record.metadata.clone()])
+            .collect();
+        issue(h, record.clone()).await;
+        records.push(listed(&record));
+    }
+    records.sort_by(|a, b| a.opaque_id.cmp(&b.opaque_id));
+    let pages = live_pages(h, &large, at(0)).await;
+    assert!(pages.iter().all(|page| page.len() == 1), "one to a page");
+    assert_eq!(pages.concat(), records);
+}
+
+// ===========================================================================================
 // The whole suite
 // ===========================================================================================
 
@@ -432,6 +541,9 @@ pub async fn run_all(h: &dyn Harness) {
     a_live_link_holds_its_record_and_nothing_else(h).await;
     a_revoked_or_expired_link_holds_nothing(h).await;
     a_shared_record_is_held_while_any_of_its_links_is_live(h).await;
+
+    an_owner_lists_its_own_live_links_only(h).await;
+    the_list_is_paged_by_links_and_by_addresses(h).await;
 }
 
 #[cfg(test)]

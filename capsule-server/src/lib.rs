@@ -364,14 +364,15 @@ pub fn router() -> Router<App, Propagate, ServerInterceptors, impl Sized> {
                     routes::drop::list_upload_links,
                 ])
                 // The reads past the tuple ceiling of the mount above: the recovery surface's
-                // third, the account's album key escrows (#741), the account activity log, and the chunk
-                // hashes of a file.
+                // third, the account's album key escrows (#741), the account activity log, the chunk
+                // hashes of a file, and the account's share links.
                 .mount(kynos::routes![
                     routes::escrow::list_album_keys,
                     routes::activity::list_activity,
                     routes::blob::get_blob_chunk_hashes,
                     routes::hand_off::read_hand_off,
                     routes::moderation::list_blocks,
+                    routes::share::list_shares,
                 ]),
         )
         // The gated reads whose answers are compressed: the lists and the feed on the allowlist,
