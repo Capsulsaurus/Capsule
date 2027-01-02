@@ -476,7 +476,7 @@ impl Workspace {
     /// Every file is staged to `{name}.tmp` before any is renamed, so a crash while writing
     /// leaves the previous files. An asset's renames run sidecar, then sealed metadata blob, then
     /// provenance chain: the chain is what anchors an asset
-    /// ([`UnanchoredSidecar`](super::UnanchoredSidecar)), so it lands last, and an
+    /// ([`UnanchoredSidecar`](crate::lifecycle::UnanchoredSidecar)), so it lands last, and an
     /// interrupted first write leaves a chainless signed sidecar that `open` reports rather than
     /// a torn chain that counts as anchored and hides the asset.
     ///

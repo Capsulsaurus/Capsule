@@ -136,7 +136,7 @@ impl Workspace {
     /// on disk (the private `prepare_still`).
     ///
     /// Returns a [`SignedImport`]: the asset id, the
-    /// [`DerivativeStatus`] saying whether derivatives were generated
+    /// [`DerivativeStatus`](crate::lifecycle::DerivativeStatus) saying whether derivatives were generated
     /// and, if not, why, and the per-format deferral count. A format this build has no
     /// codec for **still imports** — the original is the backup, the thumbnail is a bonus — so
     /// the status is a report, never a rejection.

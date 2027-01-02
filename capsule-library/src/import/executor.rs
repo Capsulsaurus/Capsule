@@ -102,7 +102,7 @@ pub fn execute(
 ///
 /// The adapter resolved the [precedence rule] at extraction; the executor is what makes the
 /// result *durable* — each member's record is mapped onto sidecar fields by
-/// [`sidecar_enrichment`] and written inside the signed sidecar at import, rather than being
+/// [`sidecar_enrichment`](crate::import::sidecar_enrichment) and written inside the signed sidecar at import, rather than being
 /// discarded once the plan was built. A file the index does not cover imports exactly as it
 /// does through [`execute`].
 ///

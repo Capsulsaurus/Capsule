@@ -149,7 +149,7 @@ pub(crate) struct FileOutlook {
     pub(crate) recognised: Recognised,
 }
 
-/// Look at `src` as [`commit_signed_create`](Workspace::commit_signed_create) will, without
+/// Look at `src` as [`commit_signed_create`](crate::lifecycle::Workspace::commit_signed_create) will, without
 /// decoding a pixel. A file of a format this build decodes can still turn out to be damaged, or of
 /// a variant it does not decode; only the import finds that.
 pub(crate) fn outlook(src: &Path) -> io::Result<FileOutlook> {

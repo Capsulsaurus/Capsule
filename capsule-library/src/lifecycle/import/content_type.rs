@@ -7,7 +7,7 @@ use super::super::DerivativeStatus;
 
 /// The sidecar `content_type` for a file whose bytes named no still image Capsule models.
 ///
-/// The **fallback only**: [`Workspace::prepare_still`] sniffs the header first, so a still's
+/// The **fallback only**: [`Workspace::prepare_still`](crate::lifecycle::Workspace::prepare_still) sniffs the header first, so a still's
 /// media type comes from [`StillFormat::mime`](capsule_core::media::StillFormat::mime) and a `.jpg`
 /// that is really a HEIC is typed `image/heic`. What is left for this table is the non-still
 /// suffixes — video above all, which has no detection path.

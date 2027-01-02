@@ -26,7 +26,7 @@ use crate::import::staging::{Kept, ReadError};
 use crate::import::steady::waits_on;
 use crate::lifecycle::{ReadSource, Watched, Workspace, read_failed, scan_embedded};
 
-/// `candidate` without its empty and damaged files, with what was read of the others ([`Sources::take`]).
+/// `candidate` without its empty and damaged files, with what was read of the others ([`Sources::take`](crate::import::sources::Sources::take)).
 pub(crate) fn filled_of<'c>(
     candidate: &'c ImportCandidate,
     (taken, gone): (Vec<TakenFile>, Option<ImportStop>),
@@ -95,7 +95,7 @@ pub(crate) struct Decided {
 }
 
 impl Decided {
-    /// Decide `candidate`, of whose members `taken` came, in their order ([`Sources::take`]). The
+    /// Decide `candidate`, of whose members `taken` came, in their order ([`Sources::take`](crate::import::sources::Sources::take)). The
     /// original of a photo that the library lost is put back from its copy here.
     pub(crate) fn of(
         plan: &ImportActionPlan,
