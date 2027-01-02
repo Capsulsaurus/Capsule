@@ -1512,6 +1512,28 @@ fn a_copy_in_the_same_album_that_was_deleted_is_not_made_again() {
     assert!(lib.ws.is_trashed(&file));
 }
 
+/// As above for a photo that is added again to the album where its copy was deleted, while the file still
+/// cannot be written in the trash.
+#[test]
+fn a_copy_that_was_deleted_is_not_made_again_by_adding_the_photo_again() {
+    let (mut lib, photo, file, lost) = with_a_file_in_the_trash();
+    let other = lib.ws.create_album("Other").unwrap();
+    let entry = lib.ws.add_to_album(&photo, other).unwrap().asset_id;
+    let [copy] = &lib.ws.attached_files(&entry)[..] else {
+        panic!("the photo has one copy there");
+    };
+    let copy = copy.asset_id;
+    lib.ws.soft_delete(&copy, 30).unwrap();
+    lib.ws.purge(&copy).unwrap();
+
+    let again = lib.ws.add_to_album(&photo, other).unwrap().asset_id;
+    assert_eq!(again, entry);
+    assert_eq!(left(&lib.ws, &photo), [(file, true)], "it is still missed");
+    let files = lib.ws.attached_by_photo(&BTreeSet::from([entry]));
+    assert!(files.is_empty(), "{files:?}");
+    lost.put_back();
+}
+
 /// A copy without its mark, as a write that was cut off or an earlier version leaves it, is marked when
 /// the photo or the copy is written, the delete of the copy included.
 #[test]
