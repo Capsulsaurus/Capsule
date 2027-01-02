@@ -53,7 +53,8 @@ pub struct MissingDerivatives {
     /// Photos whose original is not on this device, or that another device added. That device's
     /// derivatives come from the server.
     pub elsewhere: usize,
-    /// Photos that may have been sent and whose record of derivatives does not say what was. A
+    /// Photos that may have been sent, where nothing here says which derivatives the server has: the
+    /// record of them is lost, or names an `original` marker that an early build may have sent. A
     /// later push can make what the server does not have, once the feed lists the photo without it.
     pub maybe_sent: usize,
     /// Photos nothing could be made of, or not everything, and why.

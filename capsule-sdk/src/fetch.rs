@@ -1471,8 +1471,8 @@ pub enum FetchResolution {
         /// The ciphertext bytes (integrity-verified).
         bytes: Vec<u8>,
     },
-    /// The original's dimensions are within the tier's cap, so the original is the tier and
-    /// nothing was fetched. Never a missing derivative.
+    /// The original's dimensions are within the tier's cap and every client shows its format, so the
+    /// original is the tier and nothing was fetched. Never a missing derivative.
     ReferencesOriginal {
         /// The representation that the original satisfies.
         representation: Representation,

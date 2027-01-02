@@ -76,7 +76,7 @@ fn what_no_run_can_make_is_said() {
     assert!(text.contains("3 without one, because nothing here reads their format."));
     assert!(text.contains("2 that are no pictures."));
     assert!(text.contains("1 whose original is not on this device"));
-    assert!(text.contains("5 that may have been sent, with no record left"));
+    assert!(text.contains("5 that may have been sent, and nothing here says which"));
 }
 
 /// A run that could not read what was sent ends well, and its last line names what it was.

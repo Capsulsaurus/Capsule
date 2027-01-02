@@ -189,6 +189,24 @@ fn a_photo_within_the_preview_has_all_it_needs_at_import() {
     assert_eq!(run(&ws).complete, 1);
 }
 
+/// A photo as small in a format that not every client shows is not its own preview, so the import
+/// says that one is still to make.
+#[test]
+fn a_small_photo_not_every_client_shows_has_its_preview_to_make() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut ws, album) = workspace(&dir.path().join("library"));
+    let path = dir.path().join("a.ppm");
+    let mut ppm = b"P6\n600 40\n255\n".to_vec();
+    ppm.extend((0..600_u32 * 40 * 3).map(|n| (n % 251) as u8));
+    fs::write(&path, ppm).unwrap();
+    let imported = ws.import_asset_with(album, &path, &LATER).unwrap();
+    assert!(imported.preview_to_make);
+    let id = imported.asset_id;
+    assert_eq!(held(&ws, id), one_tier(DerivativeRole::Thumbnail));
+    assert_eq!(run(&ws).previews, 1);
+    assert_eq!(held(&ws, id), both_tiers());
+}
+
 /// A cancelled run keeps what it made, says what is left, and the next goes on from there. A bundle
 /// cut in half, which a power cut can leave of an import, counts as none.
 #[test]

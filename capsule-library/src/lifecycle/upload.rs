@@ -179,7 +179,7 @@ pub struct UploadBundle {
     /// One per shipped [`DerivativeBlob`], in the order the library recorded them. A manifest whose
     /// derivative is skipped is skipped with it, so nothing here names a blob the bundle does not
     /// carry. A `format = "original"` marker is local and never here: a receiver reads from the
-    /// sidecar's `dimensions` that the original is the tier.
+    /// sidecar's `dimensions` and `content_type` whether the original is the tier.
     ///
     /// Signed CBOR, not ciphertext: like [`Self::provenance_blob`] it is deliberately
     /// server-visible (it holds no plaintext secret by construction), and it is served back
@@ -1004,9 +1004,9 @@ impl Workspace {
         for manifest in manifests {
             let role_name = derivative_role_name(manifest.core.role);
 
-            // The marker stays here. A receiver reads from the sidecar's dimensions that the
-            // original is this tier. `debug!`, because an expected absence logged as a warning
-            // trains people to ignore warnings.
+            // The marker stays here. A receiver reads from the sidecar's `dimensions` and
+            // `content_type` whether the original is this tier. `debug!`, because an expected
+            // absence logged as a warning trains people to ignore warnings.
             if is_original_marker(&manifest) {
                 tracing::debug!(
                     asset_id = %asset.asset_id,

@@ -52,6 +52,10 @@ fn what_is_to_make_comes_with_its_command_and_a_leftover_with_its_path() {
     );
     assert!(said.contains("of 1 photo(s) cannot be read"), "{said}");
     assert!(said.contains("note: 5 photo(s) lack"), "{said}");
+    assert!(
+        said.contains("Nothing here says whether the server has it"),
+        "{said}"
+    );
 
     assert_eq!(render_leftovers(&[]), "");
     let said = render_leftovers(&[PathBuf::from("/photos/media/left.bin")]);
