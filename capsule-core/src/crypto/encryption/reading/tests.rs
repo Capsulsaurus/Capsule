@@ -29,10 +29,11 @@ fn a_file_is_in_the_state_of_the_first_test_it_fails() {
     };
     assert_eq!(state(&blob, &blob, &KEY, &id), None);
 
-    // These bytes are not the blob, whatever else is wrong with them.
+    // These bytes are not the blob, whatever else is wrong with them. A bit is flipped because some of
+    // these bytes depend on the random nonce, so any fixed value could be the one already there.
     for at in [0, 4, 30, HEADER_LEN + 1] {
         assert_eq!(
-            state(&blob, &altered(at, 0xFF), &KEY, &id),
+            state(&blob, &altered(at, blob[at] ^ 1), &KEY, &id),
             Some(Unreadable::Corrupt)
         );
     }
