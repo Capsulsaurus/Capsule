@@ -814,3 +814,88 @@ fn an_album_link_leaves_hidden_photos_out_unless_asked() {
     let publication = ws.publish_link(&link, ExportPrivacy::default()).unwrap();
     assert_eq!(open_as_viewer(&ws, &link, &publication, None).len(), 1);
 }
+
+/// #2164: what a link names is told apart from what it names of a hidden photo, for a link made
+/// before the photo was hidden, and with the whole stack and the files attached to it.
+#[test]
+fn the_addresses_of_hidden_photos_are_those_an_earlier_link_names() {
+    let lib = TempDir::new().unwrap();
+    let mut ws = fast_workspace(lib.path());
+    let (album, shown) = imported_asset(&mut ws, b"\xFF\xD8\xFF shown");
+    let src = TempDir::new().unwrap();
+    let mut import = |name: &str| {
+        let path = src.path().join(name);
+        fs::write(&path, name).unwrap();
+        ws.import_asset(album, &path).unwrap()
+    };
+    let (photo, raw, file) = (import("a.jpg"), import("a.arw"), import("a.dop"));
+    let other = import("b.jpg");
+    ws.set_attachment(&file, Some(photo)).unwrap();
+    let stack_id = Uuid::now_v7();
+    for id in [photo, raw] {
+        let membership = capsule_core::sidecar::sidecar_v1::StackMembership {
+            stack_id,
+            stack_type: capsule_core::domain::StackType::RawJpeg,
+            role: capsule_core::sidecar::sidecar_v1::StackRole::Member,
+            member_index: None,
+            unknown: Default::default(),
+        };
+        ws.set_stack_membership(&id, Some(membership)).unwrap();
+    }
+    let scope = ShareScope::Album(album);
+    let link = ws
+        .create_link(scope, HiddenAssets::LeftOut, None, None)
+        .unwrap();
+    let publication = ws.publish_link(&link, ExportPrivacy::default()).unwrap();
+    assert!(ws.hidden_files(None).is_empty(), "nothing is hidden yet");
+
+    ws.set_hidden(&photo, true).unwrap();
+    ws.set_hidden(&other, true).unwrap();
+    // What the link gives out of them, as the asset and what it counts as.
+    let given_out = |ws: &Workspace, photos: Option<&[Uuid]>| {
+        let hidden = ws.hidden_files(photos);
+        let named = publication.serves.iter().filter_map(|at| hidden.get(at));
+        named.flatten().map(|(a, b)| (*a, *b)).collect::<Vec<_>>()
+    };
+    let sorted = |mut pairs: Vec<(Uuid, Uuid)>| {
+        pairs.sort_unstable();
+        pairs
+    };
+    let stack = vec![(photo, stack_id), (raw, stack_id), (file, stack_id)];
+    let everything = [stack.clone(), vec![(other, other)]].concat();
+    assert_eq!(sorted(given_out(&ws, None)), sorted(everything.clone()));
+    // Any file of the stack stands for all of it, and a photo that is shown for nothing.
+    for named in [photo, raw, file] {
+        assert_eq!(
+            sorted(given_out(&ws, Some(&[named]))),
+            sorted(stack.clone())
+        );
+    }
+    assert!(given_out(&ws, Some(&[shown])).is_empty());
+
+    // The link serves a photo in the trash for as long as it can be restored, and no longer.
+    ws.soft_delete(&other, 30).unwrap();
+    assert_eq!(sorted(given_out(&ws, None)), sorted(everything));
+    ws.restore(&other).unwrap();
+    ws.soft_delete(&other, 0).unwrap();
+    assert_eq!(sorted(given_out(&ws, None)), sorted(stack));
+}
+
+/// A photo that was moved to another album is judged by its mark there. The one it left behind stays
+/// marked and is nobody's to show again.
+#[test]
+fn a_hidden_photo_that_moved_is_judged_where_it_went() {
+    let lib = TempDir::new().unwrap();
+    let mut ws = fast_workspace(lib.path());
+    let (_, asset) = imported_asset(&mut ws, b"\xFF\xD8\xFF moves");
+    let address = head_core(&ws, &asset).ciphertext_hash;
+    ws.set_hidden(&asset, true).unwrap();
+    let to = ws.create_album("Elsewhere").unwrap();
+    let moved = ws.move_to_album(&asset, to).unwrap().asset_id;
+
+    let hidden = ws.hidden_files(None);
+    assert_eq!(hidden.len(), 1, "one photo has one address in every album");
+    assert!(hidden[&address].keys().eq([&moved]));
+    ws.set_hidden(&moved, false).unwrap();
+    assert!(ws.hidden_files(None).is_empty());
+}
