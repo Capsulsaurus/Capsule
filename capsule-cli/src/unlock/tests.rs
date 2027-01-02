@@ -314,3 +314,22 @@ fn a_label_is_printed_without_control_characters() {
     };
     assert!(!line_of(&item).contains(char::is_control));
 }
+
+#[test]
+fn a_listed_library_is_one_line_that_says_what_is_in_its_folder_now() {
+    let library_id = Uuid::now_v7();
+    let line = |place, path: &str| {
+        line_of_one(&OpenedOne {
+            library_id,
+            name: String::new(),
+            path: path.into(),
+            place,
+        })
+    };
+    assert_eq!(line(Place::Here, "/a/b"), format!("{library_id}  /a/b"));
+    let another = line(Place::Another, "/a/b");
+    assert!(another.ends_with("(another library is there now)"));
+    let odd = line(Place::NotHere, "/a\n\u{1b}[31mb");
+    assert!(!odd.contains(['\n', '\u{1b}']), "{odd}");
+    assert!(odd.ends_with("(can't be read now)"));
+}

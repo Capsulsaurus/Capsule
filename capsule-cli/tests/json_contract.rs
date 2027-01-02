@@ -2908,6 +2908,64 @@ fn library_init_info_and_rebuild_json_describe_the_library() {
     insta::assert_snapshot!(run(&scratch, &["library", "rebuild", at, "--json"]));
 }
 
+/// The list the app keeps is the one this command reads, changes and empties.
+#[cfg(target_os = "linux")]
+#[test]
+fn library_recent_json_shows_changes_and_clears_what_the_app_opened() {
+    let scratch = Scratch::new();
+    library(&scratch, 0);
+    let file = scratch.home().join("data/capsulecli/recent-libraries.json");
+    let app = capsule_app::recent::Recent::new(file);
+    let here = scratch.library();
+    let id = Workspace::library_id(&here).unwrap().unwrap();
+    let [gone, other] = [uuid::Uuid::now_v7(), uuid::Uuid::now_v7()];
+    app.note(gone, &scratch.0.join("gone"));
+    app.note(other, &here);
+    app.note(id, &here);
+    let recent = |args: &[&str]| {
+        let args = [&["library", "recent", "--json"], args].concat();
+        spawn(&scratch, &args, "off")
+    };
+    let shown = document(&recent(&[]));
+    assert_eq!(shown["keeps"], true);
+    assert_eq!(shown["opens_last"], false);
+    let libraries = shown["libraries"].as_array().unwrap();
+    let told: Vec<_> = libraries
+        .iter()
+        .map(|one| (one["library_id"].clone(), one["place"].clone()))
+        .collect();
+    let expected = [(id, "here"), (other, "another"), (gone, "not_here")];
+    assert_eq!(
+        told,
+        expected.map(|(id, place)| (id.to_string().into(), place.into()))
+    );
+    let whole = here.canonicalize().unwrap();
+    assert_eq!(libraries[0]["path"], path(&whole));
+    assert_eq!(
+        libraries[0]["name"],
+        whole.file_name().unwrap().to_str().unwrap()
+    );
+
+    let gone = gone.to_string();
+    let left = document(&recent(&["--remove", &gone]));
+    assert_eq!(left["libraries"].as_array().unwrap().len(), 2);
+    assert_eq!(recent(&["--remove", &gone]).status.code(), Some(2));
+    assert_eq!(
+        document(&recent(&["--open-last", "on"]))["opens_last"],
+        true
+    );
+    assert_eq!(app.to_open().unwrap().library_id, id);
+
+    let empty = document(&recent(&["--clear"]));
+    assert_eq!(empty["libraries"].as_array().unwrap().len(), 0);
+    assert_eq!(empty["opens_last"], true, "the choice stays");
+    assert_eq!(document(&recent(&["--keep", "off"]))["keeps"], false);
+    app.note(id, &here);
+    assert!(app.read().unwrap().libraries.is_empty());
+    assert!(here.exists(), "no library is touched");
+    assert_eq!(recent(&["--clear", "--keep", "on"]).status.code(), Some(2));
+}
+
 #[test]
 fn list_and_status_json_without_a_session_describe_an_empty_store() {
     let scratch = Scratch::new();

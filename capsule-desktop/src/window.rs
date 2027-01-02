@@ -10,6 +10,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use capsule_app::edit_folder::{Memory, Told};
+use capsule_app::remember::NotOpened;
 use capsule_app::session::Event;
 use capsule_i18n::Value;
 use gtk4::prelude::*;
@@ -46,6 +47,7 @@ mod gallery;
 mod import;
 mod link;
 mod previews;
+mod recent;
 
 mod imp {
     use std::cell::{Cell, OnceCell, RefCell};
@@ -55,6 +57,7 @@ mod imp {
 
     use adw::subclass::prelude::*;
     use capsule_app::edit_folder::Memory;
+    use capsule_app::recent::Recent;
     use capsule_app::session::Session;
     use gtk4::{self as gtk, glib};
     use libadwaita as adw;
@@ -76,6 +79,14 @@ mod imp {
         pub(super) trouble: RefCell<Option<adw::Toast>>,
         /// Why nothing was opened, on the first page.
         pub(super) notice: OnceCell<gtk::Label>,
+        /// What the page holds that waits for the key store or for the library, while it is shown.
+        pub(super) waiting: RefCell<Option<super::Waiting>>,
+        /// The list of the libraries that were opened. `None` where the system has no place for it.
+        pub(super) recent: RefCell<Option<Recent>>,
+        /// What the first page shows of it.
+        pub(super) opened_before: OnceCell<gtk::Box>,
+        /// Counts the readings of it. Only the last is shown.
+        pub(super) reading: Cell<u64>,
         /// What the passphrase page holds, while it is shown.
         pub(super) form: RefCell<Option<super::Form>>,
         /// The key store. `None` where nothing is remembered and nothing is said of it.
@@ -83,6 +94,8 @@ mod imp {
         /// Counts what the user did about opening a library. An answer of the key store to what was
         /// asked before comes too late.
         pub(super) turn: Cell<u64>,
+        /// The folder that was chosen, until its library is open, is refused or needs its passphrase.
+        pub(super) chosen: RefCell<Option<PathBuf>>,
         /// The library is opening with what the key store had.
         pub(super) is_opening: Cell<bool>,
         /// What the open library is remembered by.
@@ -196,7 +209,9 @@ impl Window {
             #[weak]
             window,
             move |_, page| {
-                if window.imp().form.take().is_some() {
+                window.imp().form.take();
+                // Nor is the key store waited for any more.
+                if window.imp().waiting.take().is_some() {
                     window.next_turn();
                 }
                 window.forget_link_pages();
@@ -359,28 +374,48 @@ impl Window {
         } else {
             // A place that the system does not mount, such as a phone.
             tracing::warn!(uri = %folder.uri(), "not a local folder");
-            self.say(Some(&Refusal::NoLibrary));
+            self.give_up(&Refusal::NoLibrary);
         }
     }
 
     /// Do `intent` with the folder at `path`: open the library that this computer remembers, ask for the
     /// passphrase, or say why not.
     pub fn choose(&self, path: PathBuf, intent: Intent) {
-        let turn = self.next_turn();
+        let folder = path.clone();
+        self.choose_by(path, move || library::next_step(&folder, intent));
+    }
+
+    /// [`choose`](Self::choose) the library at `path`, with what `look` says has to be asked.
+    ///
+    /// Nothing is begun again for the folder that is opening: the library is locked until that has
+    /// ended, and would be refused as in use.
+    fn choose_by(
+        &self,
+        path: PathBuf,
+        look: impl FnOnce() -> Result<Step, Refusal> + Send + 'static,
+    ) {
+        if self.imp().chosen.borrow().as_ref() == Some(&path) {
+            tracing::debug!("the library that is chosen is opening already");
+            return;
+        }
+        let turn = self.turn_from_first_page();
+        self.imp().chosen.replace(Some(path.clone()));
         glib::spawn_future_local(glib::clone!(
             #[weak(rename_to = window)]
             self,
             async move {
-                let folder = path.clone();
-                let step = off_thread(move || library::next_step(&folder, intent)).await;
+                let step = off_thread(look).await;
                 if window.imp().turn.get() != turn {
                     return;
                 }
-                window.say(step.as_ref().err());
+                window.say(None);
                 match step {
                     Ok(Step::Unlock) => window.open_remembered(path, turn).await,
-                    Ok(step) => window.imp().pages.push(&window.passphrase(path, step)),
-                    Err(_) => {}
+                    Ok(step) => {
+                        window.next_turn();
+                        window.show_form(&window.passphrase(path, step));
+                    }
+                    Err(refusal) => window.give_up(&refusal),
                 }
             }
         ));
@@ -391,72 +426,106 @@ impl Window {
         let turn = self.imp().turn.get() + 1;
         self.imp().turn.set(turn);
         self.imp().is_opening.set(false);
+        self.imp().chosen.take();
         turn
     }
 
-    /// Open the library at `path` with what this computer remembers of it, and ask for its passphrase
-    /// when that does not open it. The page that asks is there [`SOON`] in any case, and the passphrase
-    /// can be typed while the key store is waited for.
+    /// [`next_turn`](Self::next_turn) from the first page: what waits or asks for a passphrase on behalf
+    /// of the choice before is taken down. It can have come up behind the folder chooser.
+    fn turn_from_first_page(&self) -> u64 {
+        let turn = self.next_turn();
+        let is_waiting = self.imp().waiting.take().is_some();
+        let is_asking = self.imp().form.take().is_some();
+        if is_waiting || is_asking {
+            self.imp().pages.replace_with_tags(&[WELCOME]);
+        }
+        turn
+    }
+
+    /// Open the library at `path` with what this computer remembers of it. Its passphrase is asked for
+    /// when the key store has answered and that did not open it.
     async fn open_remembered(&self, path: PathBuf, turn: u64) {
         let keys = self.imp().keys.borrow().clone();
-        let mut question = Question::default();
-        let mut refused = None;
-        if let Some(keys) = keys {
-            self.ask_soon(path.clone(), turn);
-            let folder = path.clone();
-            let found = off_thread(move || Ok(keys.find(&folder))).await;
-            if self.imp().turn.get() != turn {
-                return;
-            }
-            match found {
-                Ok(Found::Key(key)) => {
-                    self.imp().is_opening.set(true);
-                    self.show_waiting();
-                    let folder = path.clone();
-                    let entered =
-                        off_thread(move || library::enter(&folder, Step::Unlock, &key)).await;
-                    if self.imp().turn.get() != turn {
-                        // Nobody wants it any more, and closing it can take a moment.
-                        let _ = off_thread(move || {
-                            drop(entered);
-                            Ok(())
-                        })
-                        .await;
+        let Some(keys) = keys else {
+            self.next_turn();
+            self.ask_for_passphrase(path, &Question::default());
+            return;
+        };
+        self.wait_soon(path.clone(), turn);
+        let folder = path.clone();
+        let found = off_thread(move || Ok(keys.find(&folder))).await;
+        if self.imp().turn.get() != turn {
+            return;
+        }
+        let question = match found {
+            Ok(Found::Key(key)) => {
+                self.imp().is_opening.set(true);
+                if let Some(waiting) = &*self.imp().waiting.borrow() {
+                    waiting.put(true);
+                }
+                let folder = path.clone();
+                let entered = off_thread(move || library::enter(&folder, Step::Unlock, &key)).await;
+                if self.imp().turn.get() != turn {
+                    // Nobody wants it any more, and closing it can take a moment.
+                    let _ = off_thread(move || {
+                        drop(entered);
+                        Ok(())
+                    })
+                    .await;
+                    return;
+                }
+                match entered.and_then(|opened| self.show_library(opened)) {
+                    Ok(()) => {
+                        self.next_turn();
+                        // It is, also where the note of it was lost.
+                        self.enable_action("forget", true);
                         return;
                     }
-                    match entered.and_then(|opened| self.show_library(opened)) {
-                        Ok(()) => {
-                            self.next_turn();
-                            // It is, also where the note of it was lost.
-                            self.enable_action("forget", true);
-                            return;
-                        }
-                        Err(refusal) => refused = Some(refusal),
-                    }
+                    // Its keys were locked anew since the key was tried.
+                    Err(Refusal::WrongPassphrase) => Question {
+                        why: Some(NotOpened::DoesNotFit),
+                        offer: Some(Offer::Replace),
+                    },
+                    Err(refusal) => return self.give_up(&refusal),
                 }
-                Ok(Found::Nothing(asked)) => question = asked,
-                Err(refusal) => refused = Some(refusal),
             }
-            self.next_turn();
-        }
-        if self.imp().form.borrow().is_none() {
-            let page = self.passphrase(path, Step::Unlock);
-            self.imp().pages.push(&page);
-        }
-        self.show_waiting();
+            Ok(Found::Nothing(question)) => question,
+            Ok(Found::Unreadable(refusal)) => return self.give_up(&refusal),
+            // The question crashed, which is in the log, and the passphrase opens the library still.
+            Err(_) => Question::default(),
+        };
+        self.next_turn();
+        self.ask_for_passphrase(path, &question);
+    }
+
+    /// Say on the first page why a library does not open, whatever passphrase is given.
+    fn give_up(&self, refusal: &Refusal) {
+        self.turn_from_first_page();
+        self.say(Some(refusal));
+    }
+
+    /// Ask for the passphrase of the library at `path`, and say why with `question`.
+    fn ask_for_passphrase(&self, path: PathBuf, question: &Question) {
+        let page = self.passphrase(path, Step::Unlock);
         if let Some(form) = &*self.imp().form.borrow() {
-            form.put(&question, self.strings());
-            if let Some(refusal) = refused {
-                show_notice(&form.notice, Some(&self.strings().refusal(&refusal)));
-                // The field could not have the keys while the library was opening. Else they are left
-                // where they are: somebody may be typing, and what is selected goes with the next key.
-                form.first.grab_focus_without_selecting();
-            }
+            form.put(question, self.strings());
+        }
+        self.show_form(&page);
+    }
+
+    /// Show the page that asks for a passphrase, in place of the one that waits.
+    fn show_form(&self, page: &adw::NavigationPage) {
+        let pages = &self.imp().pages;
+        let is_waiting = self.imp().waiting.take().is_some();
+        match pages.find_page(WELCOME).filter(|_| is_waiting) {
+            Some(welcome) => pages.replace(&[welcome, page.clone()]),
+            None => pages.push(page),
         }
     }
 
-    /// Show the page that asks for the passphrase when the answer to `turn` is not here [`SOON`].
-    fn ask_soon(&self, path: PathBuf, turn: u64) {
+    /// Show what is waited for when the library at `path` is not open [`SOON`], and nobody asked for
+    /// something else since `turn`.
+    fn wait_soon(&self, path: PathBuf, turn: u64) {
         glib::timeout_add_local_once(
             SOON,
             glib::clone!(
@@ -464,11 +533,10 @@ impl Window {
                 self,
                 move || {
                     if window.imp().turn.get() == turn {
-                        let page = window.passphrase(path, Step::Unlock);
-                        window.show_waiting();
-                        if let Some(form) = &*window.imp().form.borrow() {
-                            form.asking.set_visible(!window.imp().is_opening.get());
-                        }
+                        let waiting = window.waiting(path);
+                        waiting.put(window.imp().is_opening.get());
+                        let page = waiting.page.clone();
+                        window.imp().waiting.replace(Some(waiting));
                         window.imp().pages.push(&page);
                     }
                 }
@@ -476,16 +544,36 @@ impl Window {
         );
     }
 
-    /// The key store has answered: have the page of the passphrase, if it is shown, wait for the library
-    /// where that opens with a key, else for nobody.
-    fn show_waiting(&self) {
-        if let Some(form) = &*self.imp().form.borrow() {
-            let is_opening = self.imp().is_opening.get();
-            form.asking.set_visible(false);
-            form.set_working(is_opening);
-            if !is_opening {
-                form.edited();
+    /// The page that waits for the library at `path`. It asks for nothing.
+    fn waiting(&self, path: PathBuf) -> Waiting {
+        let strings = self.strings();
+        let name = library::name_of(&path);
+        let title = strings.with(
+            "app.open_library.wait.title",
+            &[("name", Value::Str(&name))],
+        );
+        let body = column();
+        let asking = spinner(&strings.get("app.remember.asking"));
+        body.append(&asking);
+        let opening = spinner(&strings.get("app.open_library.working"));
+        body.append(&opening);
+        let instead = pill(&strings.get("app.remember.instead"));
+        instead.connect_clicked(glib::clone!(
+            #[weak(rename_to = window)]
+            self,
+            move |_| {
+                window.next_turn();
+                window.ask_for_passphrase(path.clone(), &Question::default());
             }
+        ));
+        body.append(&instead);
+        // Without a tag, because it can be asked for again while it slides away.
+        let back = strings.get("common.back");
+        Waiting {
+            page: page(Some(&back), None, &title, &narrow(&body)),
+            asking,
+            opening,
+            instead,
         }
     }
 
@@ -596,12 +684,20 @@ impl Window {
         body.append(&open);
         body.append(&create);
         body.append(notice);
+        body.append(self.imp().opened_before.get_or_init(column));
         let status = adw::StatusPage::builder()
             .title(NAME)
             .description(strings.get("app.open_library.welcome.description"))
-            .child(&body)
+            .child(&narrow(&body))
             .build();
-        page(None, Some(WELCOME), NAME, &status)
+        let page = page(None, Some(WELCOME), NAME, &status);
+        // What was opened and which disks are there can have changed.
+        page.connect_showing(glib::clone!(
+            #[weak(rename_to = window)]
+            self,
+            move |_| window.show_opened_before()
+        ));
+        page
     }
 
     fn ask_for_folder(&self, intent: Intent) {
@@ -667,8 +763,6 @@ impl Window {
         body.append(&submit);
         let working = spinner(&strings.get("app.open_library.working"));
         body.append(&working);
-        let asking = spinner(&strings.get("app.remember.asking"));
-        body.append(&asking);
 
         let page = page(
             Some(&strings.get("common.back")),
@@ -686,7 +780,6 @@ impl Window {
             notice,
             submit,
             working,
-            asking,
         };
         self.connect(&form);
         self.imp().form.replace(Some(form));
@@ -755,9 +848,6 @@ impl Window {
             second.grab_focus();
             return;
         }
-        // Whoever types it does not wait for the key store any more.
-        self.next_turn();
-        form.asking.set_visible(false);
         form.set_working(true);
         let to_remember = form.wants_to_remember().then(|| passphrase.clone());
         glib::spawn_future_local(glib::clone!(
@@ -817,6 +907,7 @@ impl Window {
         self.imp().editor.replace(Some(editor));
         self.imp().maker.replace(Some(Rc::clone(&maker)));
         self.imp().form.take();
+        self.imp().waiting.take();
         // Without the page that asked for the passphrase, so nothing leads back to it.
         self.imp().pages.replace(&[page]);
         self.enable_actions(true);
@@ -824,6 +915,7 @@ impl Window {
         let keys = self.imp().keys.borrow();
         let is_noted = keys.as_ref().is_some_and(|keys| keys.is_noted(opened.id));
         self.enable_action("forget", is_noted);
+        self.note_opened(opened.id);
         self.show_link_status();
         maker.begin();
         Ok(())
@@ -1097,8 +1189,28 @@ struct Form {
     notice: gtk4::Label,
     submit: gtk4::Button,
     working: gtk4::Box,
+}
+
+/// The parts of the page that waits.
+#[derive(Debug)]
+struct Waiting {
+    page: adw::NavigationPage,
     /// Shown while the key store is waited for.
     asking: gtk4::Box,
+    /// Shown while the library opens.
+    opening: gtk4::Box,
+    /// Asks for the passphrase without the key store.
+    instead: gtk4::Button,
+}
+
+impl Waiting {
+    /// Say what is waited for: the library, or else the key store, whose answer need not be waited for.
+    fn put(&self, is_opening: bool) {
+        self.asking.set_visible(!is_opening);
+        self.instead.set_visible(!is_opening);
+        self.opening.set_visible(is_opening);
+        self.page.set_can_pop(!is_opening);
+    }
 }
 
 impl Form {
@@ -1172,7 +1284,9 @@ fn spinner(text: &str) -> gtk4::Box {
     let working = gtk4::Box::new(gtk4::Orientation::Horizontal, 12);
     working.set_halign(Align::Center);
     working.set_visible(false);
-    working.append(&gtk4::Spinner::builder().spinning(true).build());
+    let spinner = gtk4::Spinner::builder().spinning(true).build();
+    name(&spinner, text);
+    working.append(&spinner);
     working.append(&gtk4::Label::new(Some(text)));
     working
 }

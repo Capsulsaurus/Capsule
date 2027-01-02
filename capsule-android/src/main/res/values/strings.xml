@@ -890,6 +890,8 @@
     <string name="app_open_library_open">Open Library…</string>
     <string name="app_open_library_passphrase_field">Passphrase</string>
     <string name="app_open_library_passphrase_repeat">Repeat Passphrase</string>
+    <string name="app_open_library_refused_another">Another library is where “%s” was. To open that one, choose its folder.</string>
+    <string name="app_open_library_refused_away">“%s” can’t be read now. Its disk may not be connected.</string>
     <string name="app_open_library_refused_in_use">Another program has this library open (process %1$s on %2$s). Close it there, then try again.</string>
     <string name="app_open_library_refused_in_use_here">This library is already open in another Capsule window. Use that window, or close it and try again.</string>
     <string name="app_open_library_refused_keys_missing">The file that holds this library\'s keys (%s) is missing. Put it back from a backup of the library, then try again.</string>
@@ -902,6 +904,7 @@
     <string name="app_open_library_unlock_action">Unlock</string>
     <string name="app_open_library_unlock_description">Enter the passphrase of “%s”.</string>
     <string name="app_open_library_unlock_title">Unlock Library</string>
+    <string name="app_open_library_wait_title">Opening “%s”</string>
     <string name="app_open_library_welcome_description">Open the library on this computer, or make a new one.</string>
     <string name="app_open_library_working">Opening the library…</string>
     <string name="app_passkey_done_authenticator">Kept In</string>
@@ -1057,6 +1060,17 @@
     <string name="app_quota_usage_soft_limit">Warning Level</string>
     <string name="app_quota_usage_title">Usage</string>
     <string name="app_quota_usage_used">Used</string>
+    <string name="app_recent_another">Another library is in this folder now.</string>
+    <string name="app_recent_choices">Opened Libraries</string>
+    <string name="app_recent_clear">Clear List</string>
+    <string name="app_recent_failed">The list of opened libraries couldn’t be read or changed: %s</string>
+    <string name="app_recent_keep_description">Whoever can read your files can see their names and folders. Turn this off to clear the list and keep none.</string>
+    <string name="app_recent_keep_title">List Opened Libraries</string>
+    <string name="app_recent_not_here">Can’t be read now. Its disk may not be connected.</string>
+    <string name="app_recent_open_last_description">Its passphrase is still needed unless this computer remembers the library.</string>
+    <string name="app_recent_open_last_title">Open the Last Library at Start</string>
+    <string name="app_recent_remove">Remove “%s” from the List</string>
+    <string name="app_recent_title">Opened Before</string>
     <string name="app_recently_deleted_auth_reason">View your recently deleted photos.</string>
     <string name="app_recently_deleted_empty_description">Deleted Capsule photos appear here for recovery.</string>
     <string name="app_recently_deleted_empty_title">No Recently Deleted</string>
@@ -1127,6 +1141,7 @@
     <string name="app_remember_forget_message">From then on you need its passphrase to open it. Nothing in the library changes.</string>
     <string name="app_remember_forget_title">Forget “%s” on This Computer?</string>
     <string name="app_remember_forgotten">This computer has forgotten “%s”.</string>
+    <string name="app_remember_instead">Enter Passphrase Instead</string>
     <string name="app_remember_not_forgotten">This computer may still remember “%s”.</string>
     <string name="app_remember_not_now">This computer remembers this library, but can’t open it now.</string>
     <string name="app_remember_offer">Remember on This Computer</string>

@@ -1,11 +1,13 @@
 //! What opens a library in this run: its passphrase, or what the key store of the computer has for it
 //! (design/cryptography/keys § A Library Remembered on a Computer). Also `capsule library remember`,
-//! `forget` and `remembered`, which say what the key store has, and the one check in front of the hidden
-//! photos and the trash.
+//! `forget` and `remembered`, which say what the key store has, `capsule library recent`, which says what
+//! the app opened, and the one check in front of the hidden photos and the trash.
 
-use std::path::Path;
+use std::io;
+use std::path::{Path, PathBuf};
 
 use capsule_app::open::Credential;
+use capsule_app::recent::{Place, Recent};
 use capsule_app::remember::{
     self, COST, Item, KeyStore, NotOpened, NotRemembered, Notes, Remembered,
 };
@@ -488,6 +490,105 @@ fn line_of(item: &Item) -> String {
         .map_or_else(|| "no readable id".to_owned(), |id| id.to_string());
     let label = item.label.escape_debug();
     format!("{id}  {label}")
+}
+
+/// What `capsule library recent` changes before it shows the list.
+#[derive(Debug, Clone, Copy)]
+pub(crate) enum Change {
+    Remove(Uuid),
+    Clear,
+    Keep(bool),
+    OpenLast(bool),
+}
+
+/// What `capsule library recent --json` prints.
+#[derive(Debug, Serialize)]
+struct Opened {
+    /// Whether the app adds what it opens.
+    keeps: bool,
+    /// Whether the app opens the first one when it starts.
+    opens_last: bool,
+    libraries: Vec<OpenedOne>,
+}
+
+#[derive(Debug, Serialize)]
+struct OpenedOne {
+    library_id: Uuid,
+    name: String,
+    path: PathBuf,
+    /// What is in the folder now.
+    place: Place,
+}
+
+/// Run `capsule library recent`.
+pub(crate) fn recent(change: Option<Change>, json: bool) -> Result<()> {
+    let recent = Recent::of_this_user().ok_or_else(|| {
+        of_kind(
+            Kind::Failed,
+            "This system has no place for a list of opened libraries.",
+        )
+    })?;
+    finish(
+        json,
+        &Done(recent_with(change, &recent)?),
+        |Done(opened)| {
+            opened
+                .libraries
+                .iter()
+                .for_each(|one| say(line_of_one(one)));
+            if !opened.keeps {
+                say("The app keeps no list of the libraries it opens.");
+            } else if opened.libraries.is_empty() {
+                say("The app has opened no library that is on the list.");
+            }
+            if opened.opens_last {
+                say("The app opens the last library when it starts.");
+            }
+        },
+    )
+}
+
+fn recent_with(change: Option<Change>, recent: &Recent) -> Result<Opened> {
+    let failed = |error: io::Error| {
+        of_kind(
+            Kind::Failed,
+            format!("The list of opened libraries can't be read or changed: {error}."),
+        )
+    };
+    match change {
+        None => {}
+        Some(Change::Clear) => recent.clear().map_err(failed)?,
+        Some(Change::Keep(keeps)) => recent.keep(keeps).map_err(failed)?,
+        Some(Change::OpenLast(opens)) => recent.open_last(opens).map_err(failed)?,
+        Some(Change::Remove(id)) => {
+            let was_there = recent.remove(id).map_err(failed)?;
+            if !was_there {
+                return Err(usage(format!("No library on the list has the id {id}.")));
+            }
+        }
+    }
+    let list = recent.read().map_err(failed)?;
+    let libraries = list.libraries.into_iter().map(|entry| OpenedOne {
+        library_id: entry.library_id,
+        name: entry.name(),
+        place: entry.look(),
+        path: entry.path,
+    });
+    Ok(Opened {
+        keeps: list.keeps,
+        opens_last: list.opens_last,
+        libraries: libraries.collect(),
+    })
+}
+
+fn line_of_one(one: &OpenedOne) -> String {
+    let now = match one.place {
+        Place::Here => "",
+        Place::Another => "  (another library is there now)",
+        Place::NotHere => "  (can't be read now)",
+    };
+    let path = one.path.to_string_lossy();
+    format!("{}  {}{now}", one.library_id, path.escape_debug())
 }
 
 #[cfg(test)]

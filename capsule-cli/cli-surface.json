@@ -5626,6 +5626,83 @@
           "name": "rebuild"
         },
         {
+          "about": "List the libraries that the app opened on this computer, the last one first",
+          "args": [
+            {
+              "help": "Take the library with this id off the list",
+              "id": "remove",
+              "long": "remove",
+              "positional": false,
+              "repeatable": false,
+              "required": false,
+              "takes_value": true,
+              "value_names": [
+                "ID"
+              ]
+            },
+            {
+              "help": "Take every library off the list",
+              "id": "clear",
+              "long": "clear",
+              "positional": false,
+              "repeatable": false,
+              "required": false,
+              "takes_value": false
+            },
+            {
+              "help": "Whether a list is kept. With 'off' the one there is goes, and none is made",
+              "id": "keep",
+              "long": "keep",
+              "positional": false,
+              "possible_values": [
+                {
+                  "name": "on"
+                },
+                {
+                  "name": "off"
+                }
+              ],
+              "repeatable": false,
+              "required": false,
+              "takes_value": true,
+              "value_names": [
+                "SWITCH"
+              ]
+            },
+            {
+              "help": "Whether the app opens the last library when it starts. It is off until you choose it",
+              "id": "open_last",
+              "long": "open-last",
+              "positional": false,
+              "possible_values": [
+                {
+                  "name": "on"
+                },
+                {
+                  "name": "off"
+                }
+              ],
+              "repeatable": false,
+              "required": false,
+              "takes_value": true,
+              "value_names": [
+                "SWITCH"
+              ]
+            },
+            {
+              "help": "Print the list as one JSON document on stdout",
+              "id": "json",
+              "long": "json",
+              "positional": false,
+              "repeatable": false,
+              "required": false,
+              "takes_value": false
+            }
+          ],
+          "long_about": "List the libraries that the app opened on this computer, the last one first\n\nThe app offers them on its first page. The list has the folder and the id of each, and whoever can read your files can read it. It opens nothing by itself: what this computer remembers is listed by 'capsule library remembered'. With one of the flags the list is changed and then shown. No library is touched.",
+          "name": "recent"
+        },
+        {
           "about": "Let this computer open a library without its passphrase",
           "args": [
             {

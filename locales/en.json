@@ -3541,7 +3541,7 @@
   },
   "app.remember.asking": {
     "message": "Waiting for the key store…",
-    "context": "Shown beside a spinner while the system's key store (such as GNOME Keyring) is asked for what opens a library. The passphrase can be typed meanwhile."
+    "context": "Shown beside a spinner while the system's key store (such as GNOME Keyring) is asked for what opens a library. A button below it asks for the passphrase instead."
   },
   "app.remember.outdated": {
     "message": "What this computer remembers does not open this library any more.",
@@ -3606,6 +3606,66 @@
   "app.remember.not_forgotten": {
     "message": "This computer may still remember “{name}”.",
     "context": "Message when the computer could not forget a library. A sentence with the reason follows. {name} is the name of the library's folder."
+  },
+  "app.open_library.wait.title": {
+    "message": "Opening “{name}”",
+    "context": "Title of the page of the Linux app that is shown while a library, called {name}, takes long to open. A spinner and a line below say what is waited for."
+  },
+  "app.remember.instead": {
+    "message": "Enter Passphrase Instead",
+    "context": "Button below a spinner, while the system's key store is asked for what opens a library. It ends the wait and asks for the library's passphrase."
+  },
+  "app.open_library.refused.away": {
+    "message": "“{name}” can’t be read now. Its disk may not be connected.",
+    "context": "Error on the first page after the user chose a library, called {name}, in the list of those opened before, and its folder has no library now."
+  },
+  "app.open_library.refused.another": {
+    "message": "Another library is where “{name}” was. To open that one, choose its folder.",
+    "context": "Error on the first page after the user chose a library, called {name}, in the list of those opened before, and its folder has another library now, which is not opened."
+  },
+  "app.recent.title": {
+    "message": "Opened Before",
+    "context": "Heading on the first page of the Linux app, above the libraries that were opened on this computer before. Each is a row with its name and folder, and a click opens it."
+  },
+  "app.recent.not_here": {
+    "message": "Can’t be read now. Its disk may not be connected.",
+    "context": "Below the folder of a library in the list of those opened before, when its folder has no library now."
+  },
+  "app.recent.another": {
+    "message": "Another library is in this folder now.",
+    "context": "Below the folder of a library in the list of those opened before, when another library is there now."
+  },
+  "app.recent.remove": {
+    "message": "Remove “{name}” from the List",
+    "context": "Tooltip and accessibility label of the button that takes the library called {name} off the list of those opened before. The library itself stays."
+  },
+  "app.recent.clear": {
+    "message": "Clear List",
+    "context": "Button that takes every library off the list of those opened before. No library is changed."
+  },
+  "app.recent.choices": {
+    "message": "Opened Libraries",
+    "context": "Accessibility label of the two switches below the list of the libraries opened before."
+  },
+  "app.recent.keep.title": {
+    "message": "List Opened Libraries",
+    "context": "Switch on the first page, on by default: whether the app keeps a list of the libraries it opens. “List” is a verb."
+  },
+  "app.recent.keep.description": {
+    "message": "Whoever can read your files can see their names and folders. Turn this off to clear the list and keep none.",
+    "context": "Below the switch that has the app keep a list of the libraries it opens: what that tells others, and what turning it off does."
+  },
+  "app.recent.open_last.title": {
+    "message": "Open the Last Library at Start",
+    "context": "Switch on the first page, off by default: whether the app opens the library that was opened last when it starts."
+  },
+  "app.recent.open_last.description": {
+    "message": "Its passphrase is still needed unless this computer remembers the library.",
+    "context": "Below the switch that has the app open the last library when it starts."
+  },
+  "app.recent.failed": {
+    "message": "The list of opened libraries couldn’t be read or changed: {detail}",
+    "context": "Error on the first page or in a message. {detail} is a technical message in English."
   },
   "app.progress.pairing": {
     "message": "Looking for Live Photos…",

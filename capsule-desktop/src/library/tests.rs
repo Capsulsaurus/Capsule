@@ -2,6 +2,7 @@
 
 use std::fs;
 
+use capsule_app::recent::Recent;
 use tempfile::TempDir;
 
 use super::*;
@@ -225,4 +226,24 @@ fn every_error_of_the_library_that_a_user_can_act_on_has_its_own_refusal() {
 fn a_library_is_called_after_its_folder() {
     assert_eq!(name_of(Path::new("/home/me/Photos")), "Photos");
     assert_eq!(name_of(Path::new("/")), "/");
+}
+
+#[test]
+fn a_library_that_was_opened_before_is_opened_again_and_no_other_in_its_place() {
+    let (scratch, path) = made();
+    let recent = Recent::new(scratch.path().join("recent.json"));
+    recent.note(Workspace::library_id(&path).unwrap().unwrap(), &path);
+    let entry = recent.read().unwrap().libraries.remove(0);
+    let name = || "Photos".to_owned();
+    assert_eq!(step_again(&entry), Ok(Step::Unlock));
+
+    fs::rename(&path, scratch.path().join("moved")).unwrap();
+    assert_eq!(step_again(&entry), Err(Refusal::Away { name: name() }));
+    assert!(!path.exists());
+    drop(enter(&path, Step::Create, PASSPHRASE).unwrap());
+    assert_eq!(step_again(&entry), Err(Refusal::Another { name: name() }));
+    // Nor one that nobody chose a passphrase for yet.
+    fs::remove_dir_all(&path).unwrap();
+    init_library(&path, "Photos").unwrap().close().unwrap();
+    assert_eq!(step_again(&entry), Err(Refusal::Another { name: name() }));
 }

@@ -3,6 +3,7 @@
 use std::io::Write as _;
 
 use capsule_app::logging::{self, Client, Options, Shown};
+use capsule_app::recent::Recent;
 use capsule_desktop::library::Intent;
 use capsule_desktop::remember::Keys;
 use capsule_desktop::strings::Strings;
@@ -40,9 +41,7 @@ fn main() -> glib::ExitCode {
     app.connect_startup(|_| gtk4::Window::set_default_icon_name(APP_ID));
     app.connect_activate(|app| match app.active_window() {
         Some(window) => window.present(),
-        None => {
-            show_window(app);
-        }
+        None => show_window(app).open_last(),
     });
     app.connect_open(|app, folders, _| {
         for folder in folders {
@@ -63,6 +62,7 @@ fn show_window(app: &adw::Application) -> Window {
     });
     let window = Window::new(strings);
     window.remember_with(Keys::of_this_user());
+    window.list_libraries_in(Recent::of_this_user());
     window.set_application(Some(app));
     window.present();
     tracing::debug!("window shown");

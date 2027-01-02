@@ -890,6 +890,8 @@
     <string name="app_open_library_open">Apri libreria…</string>
     <string name="app_open_library_passphrase_field">Passphrase</string>
     <string name="app_open_library_passphrase_repeat">Ripeti la passphrase</string>
+    <string name="app_open_library_refused_another">Dove si trovava “%s” ora c’è un’altra libreria. Per aprirla, scegli la sua cartella.</string>
+    <string name="app_open_library_refused_away">“%s” non può essere letta ora. Il suo disco potrebbe non essere collegato.</string>
     <string name="app_open_library_refused_in_use">Un altro programma ha aperto questa libreria (processo %1$s su %2$s). Chiudila lì, poi riprova.</string>
     <string name="app_open_library_refused_in_use_here">Questa libreria è già aperta in un’altra finestra di Capsule. Usa quella finestra, oppure chiudila e riprova.</string>
     <string name="app_open_library_refused_keys_missing">Manca il file che contiene le chiavi di questa libreria (%s). Ripristinalo da un backup della libreria, poi riprova.</string>
@@ -902,6 +904,7 @@
     <string name="app_open_library_unlock_action">Sblocca</string>
     <string name="app_open_library_unlock_description">Inserisci la passphrase di “%s”.</string>
     <string name="app_open_library_unlock_title">Sblocca libreria</string>
+    <string name="app_open_library_wait_title">Apertura di “%s”</string>
     <string name="app_open_library_welcome_description">Apri la libreria su questo computer o creane una nuova.</string>
     <string name="app_open_library_working">Apertura della libreria…</string>
     <string name="app_passkey_done_authenticator">Conservata in</string>
@@ -1057,6 +1060,17 @@
     <string name="app_quota_usage_soft_limit">Livello di avviso</string>
     <string name="app_quota_usage_title">Utilizzo</string>
     <string name="app_quota_usage_used">Utilizzato</string>
+    <string name="app_recent_another">In questa cartella ora c’è un’altra libreria.</string>
+    <string name="app_recent_choices">Librerie aperte</string>
+    <string name="app_recent_clear">Svuota elenco</string>
+    <string name="app_recent_failed">Impossibile leggere o modificare l’elenco delle librerie aperte: %s</string>
+    <string name="app_recent_keep_description">Chi può leggere i tuoi file può vederne i nomi e le cartelle. Disattiva per svuotare l’elenco e non tenerne alcuno.</string>
+    <string name="app_recent_keep_title">Elenca le librerie aperte</string>
+    <string name="app_recent_not_here">Non può essere letta ora. Il suo disco potrebbe non essere collegato.</string>
+    <string name="app_recent_open_last_description">La sua passphrase è comunque necessaria, a meno che questo computer non ricordi la libreria.</string>
+    <string name="app_recent_open_last_title">Apri l’ultima libreria all’avvio</string>
+    <string name="app_recent_remove">Rimuovi “%s” dall’elenco</string>
+    <string name="app_recent_title">Aperte in precedenza</string>
     <string name="app_recently_deleted_auth_reason">Visualizza le foto eliminate di recente.</string>
     <string name="app_recently_deleted_empty_description">Le foto di Capsule eliminate vengono visualizzate qui per il recupero.</string>
     <string name="app_recently_deleted_empty_title">Nessun elemento eliminato di recente</string>
@@ -1127,6 +1141,7 @@
     <string name="app_remember_forget_message">Da quel momento servirà la passphrase per aprirla. Nella libreria non cambia nulla.</string>
     <string name="app_remember_forget_title">Dimenticare “%s” su questo computer?</string>
     <string name="app_remember_forgotten">Questo computer ha dimenticato “%s”.</string>
+    <string name="app_remember_instead">Inserisci invece la passphrase</string>
     <string name="app_remember_not_forgotten">Questo computer forse ricorda ancora “%s”.</string>
     <string name="app_remember_not_now">Questo computer ricorda questa libreria, ma al momento non può aprirla.</string>
     <string name="app_remember_offer">Ricorda su questo computer</string>

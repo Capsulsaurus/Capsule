@@ -815,6 +815,22 @@ async fn dispatch(command: Commands) -> Result<()> {
                 unlock::forget(which, json)?;
             }
             LibraryCommands::Remembered { json } => unlock::list(json)?,
+            LibraryCommands::Recent {
+                remove,
+                clear,
+                keep,
+                open_last,
+                json,
+            } => {
+                let keep = keep.map(|keep| unlock::Change::Keep(keep.is_on()));
+                let open_last = open_last.map(|open| unlock::Change::OpenLast(open.is_on()));
+                let change = remove
+                    .map(unlock::Change::Remove)
+                    .or(clear.then_some(unlock::Change::Clear))
+                    .or(keep)
+                    .or(open_last);
+                unlock::recent(change, json)?;
+            }
             LibraryCommands::RepairConfig { path, name, json } => {
                 library::repair_config(&path, name, json)?;
             }

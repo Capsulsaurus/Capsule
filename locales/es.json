@@ -3359,11 +3359,6 @@
     "origin": "machine",
     "source": "35091f3cbc324fd7"
   },
-  "app.import_folders.count.not_checked": {
-    "message": "No se pudo comprobar si están dañados: {count} ({kinds}). {command} encuentra más.",
-    "origin": "machine",
-    "source": "54bf587e3c07f9ff"
-  },
   "app.import_folders.count.damaged": {
     "message": "Importados, pero la imagen no se puede leer: {count}",
     "origin": "machine",
@@ -3433,6 +3428,11 @@
     "message": "En un formato que Capsule aún no puede mostrar: {count}",
     "origin": "machine",
     "source": "c7302795d589258c"
+  },
+  "app.import_folders.count.not_checked": {
+    "message": "No se pudo comprobar si están dañados: {count} ({kinds}). {command} encuentra más.",
+    "origin": "machine",
+    "source": "54bf587e3c07f9ff"
   },
   "app.import_folders.count.not_joined": {
     "message": "Importados, pero se muestran separados de su foto: {count}",
@@ -4529,6 +4529,16 @@
     "origin": "machine",
     "source": "0cbaefa0aaa1ba57"
   },
+  "app.open_library.refused.another": {
+    "message": "Hay otra fototeca donde estaba «{name}». Para abrir esa, elige su carpeta.",
+    "origin": "machine",
+    "source": "8816d9165f550acf"
+  },
+  "app.open_library.refused.away": {
+    "message": "«{name}» no se puede leer ahora. Puede que su disco no esté conectado.",
+    "origin": "machine",
+    "source": "05eb91425f67e3eb"
+  },
   "app.open_library.refused.in_use": {
     "message": "Otro programa tiene abierta esta fototeca (proceso {pid} en {host}). Ciérrala allí e inténtalo de nuevo.",
     "origin": "machine",
@@ -4588,6 +4598,11 @@
     "message": "Desbloquear fototeca",
     "origin": "machine",
     "source": "529f9a5e2c71f9f4"
+  },
+  "app.open_library.wait.title": {
+    "message": "Abriendo «{name}»",
+    "origin": "machine",
+    "source": "7c21a3f5f5d189a6"
   },
   "app.open_library.welcome.description": {
     "message": "Abre la fototeca de este ordenador o crea una nueva.",
@@ -5379,6 +5394,61 @@
     "origin": "machine",
     "source": "ae7d8dfac9ff5e0f"
   },
+  "app.recent.another": {
+    "message": "Ahora hay otra fototeca en esta carpeta.",
+    "origin": "machine",
+    "source": "672619be1e396be1"
+  },
+  "app.recent.choices": {
+    "message": "Fototecas abiertas",
+    "origin": "machine",
+    "source": "4cbd7c6501114d45"
+  },
+  "app.recent.clear": {
+    "message": "Vaciar la lista",
+    "origin": "machine",
+    "source": "a2a6ef6518bb3311"
+  },
+  "app.recent.failed": {
+    "message": "No se pudo leer o cambiar la lista de fototecas abiertas: {detail}",
+    "origin": "machine",
+    "source": "0a546300a51289ae"
+  },
+  "app.recent.keep.description": {
+    "message": "Quien pueda leer tus archivos puede ver sus nombres y carpetas. Desactívalo para vaciar la lista y no guardar ninguna.",
+    "origin": "machine",
+    "source": "a7ae94d4753ed2ef"
+  },
+  "app.recent.keep.title": {
+    "message": "Mantener una lista de las fototecas abiertas",
+    "origin": "machine",
+    "source": "740ec570dd9bde93"
+  },
+  "app.recent.not_here": {
+    "message": "No se puede leer ahora. Puede que su disco no esté conectado.",
+    "origin": "machine",
+    "source": "d7db44a71bb93e09"
+  },
+  "app.recent.open_last.description": {
+    "message": "Su frase de contraseña sigue siendo necesaria, salvo que este ordenador recuerde la fototeca.",
+    "origin": "machine",
+    "source": "2a1eeb0aba67e05e"
+  },
+  "app.recent.open_last.title": {
+    "message": "Abrir la última fototeca al iniciar",
+    "origin": "machine",
+    "source": "b4f1ad310c3a30c4"
+  },
+  "app.recent.remove": {
+    "message": "Quitar «{name}» de la lista",
+    "origin": "machine",
+    "source": "f47e53123d3b1806"
+  },
+  "app.recent.title": {
+    "message": "Abiertas antes",
+    "origin": "machine",
+    "source": "c1036e632486b65e"
+  },
   "app.recently_deleted.auth.reason": {
     "message": "Ver tus fotos eliminadas recientemente.",
     "origin": "machine",
@@ -5728,6 +5798,11 @@
     "message": "Este ordenador ha olvidado «{name}».",
     "origin": "machine",
     "source": "d41761820a776c70"
+  },
+  "app.remember.instead": {
+    "message": "Introducir la frase de contraseña",
+    "origin": "machine",
+    "source": "baa964f8e54838d3"
   },
   "app.remember.not_forgotten": {
     "message": "Puede que este ordenador todavía recuerde «{name}».",

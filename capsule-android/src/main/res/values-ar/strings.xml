@@ -890,6 +890,8 @@
     <string name="app_open_library_open">فتح مكتبة…</string>
     <string name="app_open_library_passphrase_field">عبارة المرور</string>
     <string name="app_open_library_passphrase_repeat">تكرار عبارة المرور</string>
+    <string name="app_open_library_refused_another">توجد مكتبة أخرى في مكان «%s». لفتحها، اختر مجلدها.</string>
+    <string name="app_open_library_refused_away">لا يمكن قراءة «%s» الآن. قد لا يكون القرص الخاص بها متصلًا.</string>
     <string name="app_open_library_refused_in_use">هذه المكتبة مفتوحة في برنامج آخر (العملية %1$s على %2$s). أغلقها هناك ثم حاول مرة أخرى.</string>
     <string name="app_open_library_refused_in_use_here">هذه المكتبة مفتوحة بالفعل في نافذة أخرى من Capsule. استخدم تلك النافذة، أو أغلقها ثم حاول مرة أخرى.</string>
     <string name="app_open_library_refused_keys_missing">الملف الذي يحتوي على مفاتيح هذه المكتبة (%s) مفقود. استعده من نسخة احتياطية للمكتبة ثم حاول مرة أخرى.</string>
@@ -902,6 +904,7 @@
     <string name="app_open_library_unlock_action">فتح القفل</string>
     <string name="app_open_library_unlock_description">أدخل عبارة المرور الخاصة بـ \"%s\".</string>
     <string name="app_open_library_unlock_title">فتح قفل المكتبة</string>
+    <string name="app_open_library_wait_title">جارٍ فتح «%s»</string>
     <string name="app_open_library_welcome_description">افتح المكتبة الموجودة على هذا الكمبيوتر أو أنشئ مكتبة جديدة.</string>
     <string name="app_open_library_working">جارٍ فتح المكتبة…</string>
     <string name="app_passkey_done_authenticator">محفوظ في</string>
@@ -1057,6 +1060,17 @@
     <string name="app_quota_usage_soft_limit">مستوى التحذير</string>
     <string name="app_quota_usage_title">الاستخدام</string>
     <string name="app_quota_usage_used">المستخدَم</string>
+    <string name="app_recent_another">توجد الآن مكتبة أخرى في هذا المجلد.</string>
+    <string name="app_recent_choices">المكتبات المفتوحة</string>
+    <string name="app_recent_clear">مسح القائمة</string>
+    <string name="app_recent_failed">تعذّرت قراءة قائمة المكتبات المفتوحة أو تغييرها: %s</string>
+    <string name="app_recent_keep_description">يمكن لكل من يستطيع قراءة ملفاتك رؤية أسمائها ومجلداتها. أوقف هذا الخيار لمسح القائمة وعدم الاحتفاظ بأي قائمة.</string>
+    <string name="app_recent_keep_title">الاحتفاظ بقائمة المكتبات المفتوحة</string>
+    <string name="app_recent_not_here">لا يمكن قراءتها الآن. قد لا يكون القرص الخاص بها متصلًا.</string>
+    <string name="app_recent_open_last_description">تظل عبارة مرورها مطلوبة ما لم يكن هذا الكمبيوتر يتذكر المكتبة.</string>
+    <string name="app_recent_open_last_title">فتح آخر مكتبة عند بدء التشغيل</string>
+    <string name="app_recent_remove">إزالة «%s» من القائمة</string>
+    <string name="app_recent_title">المكتبات المفتوحة سابقًا</string>
     <string name="app_recently_deleted_auth_reason">عرض صورك المحذوفة مؤخرًا.</string>
     <string name="app_recently_deleted_empty_description">تظهر هنا صور Capsule المحذوفة لاستردادها.</string>
     <string name="app_recently_deleted_empty_title">لا توجد صور محذوفة مؤخرًا</string>
@@ -1127,6 +1141,7 @@
     <string name="app_remember_forget_message">بعد ذلك ستحتاج إلى عبارة المرور لفتحها. لا يتغيّر شيء في المكتبة.</string>
     <string name="app_remember_forget_title">هل تريد نسيان “%s” على هذا الكمبيوتر؟</string>
     <string name="app_remember_forgotten">نسي هذا الكمبيوتر “%s”.</string>
+    <string name="app_remember_instead">إدخال عبارة المرور بدلًا من ذلك</string>
     <string name="app_remember_not_forgotten">ربما لا يزال هذا الكمبيوتر يتذكّر “%s”.</string>
     <string name="app_remember_not_now">يتذكّر هذا الكمبيوتر هذه المكتبة، لكنه لا يستطيع فتحها الآن.</string>
     <string name="app_remember_offer">التذكّر على هذا الكمبيوتر</string>

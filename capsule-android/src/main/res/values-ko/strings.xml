@@ -890,6 +890,8 @@
     <string name="app_open_library_open">보관함 열기…</string>
     <string name="app_open_library_passphrase_field">암호문</string>
     <string name="app_open_library_passphrase_repeat">암호문 다시 입력</string>
+    <string name="app_open_library_refused_another">‘%s’ 보관함이 있던 위치에 다른 보관함이 있습니다. 그 보관함을 열려면 해당 폴더를 선택하세요.</string>
+    <string name="app_open_library_refused_away">지금은 ‘%s’ 보관함을 읽을 수 없습니다. 디스크가 연결되어 있지 않을 수 있습니다.</string>
     <string name="app_open_library_refused_in_use">다른 프로그램에서 이 보관함을 열고 있습니다(%2$s의 프로세스 %1$s). 그곳에서 닫은 다음 다시 시도하세요.</string>
     <string name="app_open_library_refused_in_use_here">이 보관함은 이미 다른 Capsule 창에서 열려 있습니다. 그 창을 사용하거나, 닫은 다음 다시 시도하세요.</string>
     <string name="app_open_library_refused_keys_missing">이 보관함의 키가 들어 있는 파일(%s)이 없습니다. 보관함 백업에서 복원한 다음 다시 시도하세요.</string>
@@ -902,6 +904,7 @@
     <string name="app_open_library_unlock_action">잠금 해제</string>
     <string name="app_open_library_unlock_description">‘%s’의 암호문을 입력하세요.</string>
     <string name="app_open_library_unlock_title">보관함 잠금 해제</string>
+    <string name="app_open_library_wait_title">‘%s’ 여는 중</string>
     <string name="app_open_library_welcome_description">이 컴퓨터에 있는 보관함을 열거나 새로 만드세요.</string>
     <string name="app_open_library_working">보관함을 여는 중…</string>
     <string name="app_passkey_done_authenticator">보관 위치</string>
@@ -1057,6 +1060,17 @@
     <string name="app_quota_usage_soft_limit">경고 수준</string>
     <string name="app_quota_usage_title">사용량</string>
     <string name="app_quota_usage_used">사용됨</string>
+    <string name="app_recent_another">이제 이 폴더에는 다른 보관함이 있습니다.</string>
+    <string name="app_recent_choices">연 보관함</string>
+    <string name="app_recent_clear">목록 지우기</string>
+    <string name="app_recent_failed">연 보관함의 목록을 읽거나 변경할 수 없습니다: %s</string>
+    <string name="app_recent_keep_description">내 파일을 읽을 수 있는 사람은 보관함의 이름과 폴더를 볼 수 있습니다. 끄면 목록이 지워지고 더 이상 남지 않습니다.</string>
+    <string name="app_recent_keep_title">연 보관함을 목록에 남기기</string>
+    <string name="app_recent_not_here">지금은 읽을 수 없습니다. 디스크가 연결되어 있지 않을 수 있습니다.</string>
+    <string name="app_recent_open_last_description">이 컴퓨터가 보관함을 기억하지 않으면 암호문이 여전히 필요합니다.</string>
+    <string name="app_recent_open_last_title">시작할 때 마지막 보관함 열기</string>
+    <string name="app_recent_remove">목록에서 ‘%s’ 제거</string>
+    <string name="app_recent_title">이전에 연 보관함</string>
     <string name="app_recently_deleted_auth_reason">최근 삭제된 사진을 봅니다.</string>
     <string name="app_recently_deleted_empty_description">삭제된 Capsule 사진은 복구할 수 있도록 여기에 표시됩니다.</string>
     <string name="app_recently_deleted_empty_title">최근 삭제된 항목 없음</string>
@@ -1127,6 +1141,7 @@
     <string name="app_remember_forget_message">그 후에는 열 때 암호문이 필요합니다. 보관함의 내용은 바뀌지 않습니다.</string>
     <string name="app_remember_forget_title">이 컴퓨터에서 ‘%s’을(를) 잊을까요?</string>
     <string name="app_remember_forgotten">이 컴퓨터가 ‘%s’을(를) 잊었습니다.</string>
+    <string name="app_remember_instead">대신 암호문 입력</string>
     <string name="app_remember_not_forgotten">이 컴퓨터가 아직 ‘%s’을(를) 기억할 수 있습니다.</string>
     <string name="app_remember_not_now">이 컴퓨터는 이 보관함을 기억하지만 지금은 열 수 없습니다.</string>
     <string name="app_remember_offer">이 컴퓨터에 기억하기</string>

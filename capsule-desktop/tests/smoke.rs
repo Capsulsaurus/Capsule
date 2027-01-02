@@ -11,7 +11,8 @@ use std::time::Duration;
 
 use capsule_app::edit_folder::Memory;
 use capsule_app::pass::{StepFlag, Verb};
-use capsule_app::remember::testing::MockKeyStore;
+use capsule_app::recent::{Place, Recent};
+use capsule_app::remember::testing::{MockKeyStore, State};
 use capsule_app::remember::{KeyStore, KeyStoreError, NotOpened, Notes};
 use capsule_core::culling::GroupCullState;
 use capsule_core::sidecar::CullFlag;
@@ -22,6 +23,7 @@ use capsule_desktop::play;
 use capsule_desktop::remember::Keys;
 use capsule_e2e::Server;
 use capsule_i18n::Value;
+use capsule_library::lifecycle::Workspace;
 use gtk4::gdk::{Key, ModifierType};
 use gtk4::glib::translate::IntoGlib;
 use gtk4::prelude::*;
@@ -90,10 +92,18 @@ impl App {
     }
 
     fn icon(&self, key: &str) -> gtk4::Button {
-        let name = self.strings.get(key);
+        self.icon_named(&self.strings.get(key))
+    }
+
+    /// Press the button that a screen reader calls `name`.
+    fn press_named(&self, name: &str) {
+        self.icon_named(name).emit_clicked();
+    }
+
+    fn icon_named(&self, name: &str) -> gtk4::Button {
         let buttons = self.shown::<gtk4::Button>();
         let mut found = buttons.into_iter();
-        let found = found.find(|button| button.tooltip_text().as_deref() == Some(&name));
+        let found = found.find(|button| button.tooltip_text().as_deref() == Some(name));
         found.unwrap_or_else(|| panic!("no button {name:?}"))
     }
 
@@ -242,13 +252,37 @@ impl Remembering {
         self.app.window.choose(self.path(), Intent::Open);
     }
 
+    /// Remember the library, as a user who types its passphrase once.
+    fn remember(&self) {
+        self.choose();
+        self.is_asked().expect("it is offered").set_active(true);
+        self.app.unlock_with(PASSPHRASE);
+        self.app.wait_for(&self.named("done"));
+        self.close();
+    }
+
     /// Have the page of the passphrase, and the switch on it if there is one.
     fn is_asked(&self) -> Option<adw::SwitchRow> {
         self.app.wait_for(&self.app.say("unlock.title"));
-        self.app.wait_until("the key store has answered", || {
-            !self.app.texts().contains(&self.say("asking"))
-        });
         self.app.shown().pop()
+    }
+
+    /// Wait for `text`, and see that no passphrase was asked for until then.
+    fn wait_unasked_for(&self, text: &str) {
+        self.app.wait_until(text, || {
+            assert!(!self.asks(), "no passphrase is asked for before {text:?}");
+            self.app.texts().iter().any(|shown| shown == text)
+        });
+        assert!(!self.asks());
+    }
+
+    fn asks(&self) -> bool {
+        !self.app.shown::<adw::PasswordEntryRow>().is_empty()
+    }
+
+    fn can_go_back(&self) -> bool {
+        let page = self.app.pages().visible_page().expect("a page");
+        adw::prelude::NavigationPageExt::can_pop(&page)
     }
 
     fn say(&self, key: &str) -> String {
@@ -293,6 +327,37 @@ impl Remembering {
     }
 }
 
+/// A file of the library's that is slow: it comes out of a pipe, once somebody writes into that.
+struct HeldUp {
+    file: PathBuf,
+    kept: PathBuf,
+}
+
+impl HeldUp {
+    fn at(it: &Remembering, name: &str) -> Self {
+        let file = it.path().join(".library").join(name);
+        let kept = it.scratch.path().join(name);
+        std::fs::rename(&file, &kept).expect("the file is there");
+        let made = Command::new("mkfifo")
+            .arg(&file)
+            .status()
+            .expect("mkfifo runs");
+        assert!(made.success());
+        Self { file, kept }
+    }
+
+    /// Have whoever reads it go on, and everybody after that find the file as it was.
+    fn let_go(self) {
+        let bytes = std::fs::read(&self.kept).expect("it was kept");
+        let mut pipe = std::fs::OpenOptions::new()
+            .write(true)
+            .open(&self.file)
+            .expect("the pipe is read");
+        std::fs::rename(&self.kept, &self.file).expect("it is back");
+        std::io::Write::write_all(&mut pipe, &bytes).expect("it is read whole");
+    }
+}
+
 #[gtk4::test]
 fn a_library_that_is_remembered_opens_by_itself_until_it_is_forgotten() {
     use adw::prelude::PreferencesRowExt as _;
@@ -325,8 +390,7 @@ fn a_library_that_is_remembered_opens_by_itself_until_it_is_forgotten() {
     it.close();
     assert_eq!(it.store.state().calls, calls);
     it.choose();
-    // Nobody types anything. The page of the passphrase may come up where this takes a while.
-    it.app.wait_for(&it.app.photos(0));
+    it.wait_unasked_for(&it.app.photos(0));
 
     it.forget();
     it.app.wait_for(&it.named("forgotten"));
@@ -377,9 +441,7 @@ fn a_library_that_the_cli_remembers_opens_without_a_question_however_it_is_named
     assert_eq!(it.items(), 1);
 
     let opens = |way: &str| {
-        // Nobody types anything. The page of the passphrase may come up where this takes a while.
-        it.app
-            .wait_until(way, || it.app.texts().contains(&it.app.photos(0)));
+        it.wait_unasked_for(&it.app.photos(0));
         assert!(it.can_forget(), "{way}: it is known to be remembered");
         it.close();
     };
@@ -458,25 +520,36 @@ fn a_key_store_that_fails_is_told_only_to_whom_it_concerns() {
 #[gtk4::test]
 fn a_slow_key_store_is_not_waited_for_by_who_types_or_goes_back() {
     let it = Remembering::start();
-    it.choose();
-    it.is_asked().expect("it is offered").set_active(true);
-    it.app.unlock_with(PASSPHRASE);
-    it.app.wait_for(&it.named("done"));
-    it.close();
+    it.remember();
 
     // It answers nothing while its state is held.
     let held = it.store.state();
     it.choose();
-    it.app.wait_for(&it.say("asking"));
+    it.wait_unasked_for(&it.say("asking"));
+    it.app.press(&it.say("instead"));
+    assert!(it.is_asked().is_none(), "nothing is known to be offered");
+    let why = NotOpened::KeyStore(KeyStoreError::TimedOut);
+    let why = it.app.strings.not_opened(&why).unwrap();
+    assert!(!it.app.texts().contains(&why), "nothing went wrong");
     it.app.unlock_with(PASSPHRASE);
     it.app.wait_for(&it.app.photos(0));
     drop(held);
     it.close();
 
+    // What was asked instead leads back to the first page, and the late answer opens nothing.
     let held = it.store.state();
     it.choose();
-    it.app.wait_for(&it.say("asking"));
+    it.wait_unasked_for(&it.say("asking"));
+    it.app.press(&it.say("instead"));
+    it.is_asked();
     it.leave();
+    it.choose();
+    it.wait_unasked_for(&it.say("asking"));
+    assert!(it.can_go_back());
+    assert!(it.app.escape());
+    it.app.wait_until("the first page", || {
+        !it.app.texts().contains(&it.say("asking"))
+    });
     drop(held);
     // A second library is chosen after the late answer, and that alone opens.
     let other = it.scratch.path().join("Other");
@@ -484,46 +557,442 @@ fn a_slow_key_store_is_not_waited_for_by_who_types_or_goes_back() {
     it.app.window.choose(other, Intent::Open);
     it.is_asked();
     drop(library::enter(&it.path(), Step::Unlock, PASSPHRASE).expect("nobody holds it"));
+    it.leave();
 
     // The key store that answers late opens the library where it is still waited for.
-    it.leave();
     let held = it.store.state();
     it.choose();
-    it.app.wait_for(&it.say("asking"));
+    it.wait_unasked_for(&it.say("asking"));
     drop(held);
-    it.app.wait_for(&it.app.photos(0));
+    it.wait_unasked_for(&it.app.photos(0));
 }
 
 #[gtk4::test]
-fn a_late_answer_that_opens_nothing_leaves_what_is_typed() {
+fn a_slow_key_store_that_opens_nothing_is_followed_by_the_question_and_the_reason() {
     let it = Remembering::start();
-    let held = it.store.state();
-    it.choose();
-    it.app.wait_for(&it.say("asking"));
-    let (half, rest) = PASSPHRASE.split_at(6);
-    let field = it.app.shown::<adw::PasswordEntryRow>().remove(0);
-    it.app.wait_until("the keys in the field", || {
-        it.app.has_keys_in::<adw::PasswordEntryRow>()
-    });
-    // As keys do it: at the cursor, in place of what is selected.
-    let typed = |text: &str| {
-        field.delete_selection();
-        let mut at = field.position();
-        field.insert_text(text, &mut at);
-        field.set_position(at);
+    let after = |change: &dyn Fn(&mut State)| {
+        let mut held = it.store.state();
+        change(&mut held);
+        it.choose();
+        it.wait_unasked_for(&it.say("asking"));
+        drop(held);
+        let offer = it.is_asked();
+        assert!(!it.app.texts().contains(&it.say("asking")));
+        offer
     };
-    typed(half);
-    drop(held);
-    it.app.wait_for(&it.say("offer"));
+    let why = |why| {
+        let why = it.app.strings.not_opened(&NotOpened::KeyStore(why));
+        why.expect("it is said")
+    };
+    assert!(
+        after(&|_| {}).is_some(),
+        "it has nothing, and it is offered"
+    );
+    it.leave();
+    it.remember();
+
+    for reason in [
+        KeyStoreError::Absent,
+        KeyStoreError::TimedOut,
+        KeyStoreError::Locked,
+    ] {
+        let offer = after(&|state| {
+            // A locked one asks the person, who does not unlock it.
+            state.locked = reason == KeyStoreError::Locked;
+            state.down = (!state.locked).then(|| reason.clone());
+        });
+        assert!(offer.is_none(), "nothing can be offered");
+        assert!(it.app.texts().contains(&why(reason)));
+        it.leave();
+    }
+    assert_eq!(it.store.state().asked, 1);
+}
+
+/// Nor is it asked for while the key that was found opens the library, which its disk makes slow.
+#[gtk4::test]
+fn a_slow_library_is_waited_for_without_a_question() {
+    let it = Remembering::start();
+    it.remember();
+    let held = HeldUp::at(&it, "albums.cbor");
+    it.choose();
+    it.wait_unasked_for(&it.app.say("working"));
     assert!(
         !it.app.texts().contains(&it.say("asking")),
         "it has answered"
     );
-    assert!(it.app.has_keys_in::<adw::PasswordEntryRow>());
-    typed(rest);
-    assert_eq!(field.text(), PASSPHRASE);
-    it.app.press(&it.app.say("unlock.action"));
+    assert!(!it.app.texts().contains(&it.say("instead")));
+    assert!(!it.can_go_back(), "the library is opening");
+
+    held.let_go();
+    it.wait_unasked_for(&it.app.photos(0));
+}
+
+/// The folder chooser can be open when the page comes up that waits for the choice before, or asks for
+/// its passphrase, and then has a folder that is refused or another library.
+#[gtk4::test]
+fn another_choice_takes_down_the_page_of_the_one_before() {
+    let it = Remembering::start();
+    it.remember();
+    let empty = it.scratch.path().join("Empty");
+    std::fs::create_dir(&empty).unwrap();
+    let refused = it.app.strings.refusal(&Refusal::NoLibrary);
+    let is_refused = || {
+        it.app.wait_for(&refused);
+        it.app.wait_for(&it.app.say("welcome.description"));
+        assert!(!it.app.texts().contains(&it.app.say("working")));
+        assert!(!it.asks());
+    };
+
+    let held = HeldUp::at(&it, "albums.cbor");
+    it.choose();
+    it.wait_unasked_for(&it.app.say("working"));
+    it.app.window.choose(empty.clone(), Intent::Open);
+    is_refused();
+    // The library that nobody wants any more opens, and is let go without being shown.
+    held.let_go();
+    it.app.wait_until("the library is free", || {
+        library::enter(&it.path(), Step::Unlock, PASSPHRASE).is_ok()
+    });
+    is_refused();
+
+    // A place that the system does not mount is refused without a look at it.
+    let held = it.store.state();
+    it.choose();
+    it.wait_unasked_for(&it.say("asking"));
+    let phone = gio::File::for_uri("mtp://phone/DCIM");
+    it.app.window.choose_folder(&phone, Intent::Open);
+    is_refused();
+    drop(held);
+
+    let other = it.scratch.path().join("Other");
+    drop(make_library(&other));
+    it.app.window.choose(other, Intent::Open);
+    it.is_asked();
+    it.app.window.choose(empty, Intent::Open);
+    is_refused();
+    it.choose();
+    it.wait_unasked_for(&it.app.photos(0));
+}
+
+/// The key store has the key that fits, and the keys are locked anew before it is used.
+#[gtk4::test]
+fn a_key_that_fits_no_more_when_the_library_opens_is_offered_to_be_replaced() {
+    use adw::prelude::PreferencesRowExt as _;
+    let it = Remembering::start();
+    it.remember();
+    let other = it.scratch.path().join("Other");
+    drop(make_library(&other));
+    // Read after the key was tried, and before the account is.
+    let held = HeldUp::at(&it, "version.cbor");
+    it.choose();
+    it.wait_unasked_for(&it.app.say("working"));
+    let account = it.path().join(".library/account.cbor");
+    let kept = std::fs::read(&account).unwrap();
+    std::fs::copy(other.join(".library/account.cbor"), &account).unwrap();
+    held.let_go();
+
+    let offer = it.is_asked().expect("it is offered");
+    assert_eq!(offer.title(), it.say("replace"));
+    assert!(it.app.texts().contains(&it.say("outdated")));
+    assert!(!offer.is_active());
+    std::fs::write(&account, kept).unwrap();
+    it.app.unlock_with(PASSPHRASE);
     it.app.wait_for(&it.app.photos(0));
+}
+
+/// The first page and no other, while a key opens the library fast or not at all.
+#[gtk4::test]
+fn a_library_that_no_passphrase_opens_says_so_on_the_first_page() {
+    let it = Remembering::start();
+    it.remember();
+    let other = library::enter(&it.path(), Step::Unlock, PASSPHRASE).expect("nobody holds it");
+    let in_use = it.app.strings.refusal(&Refusal::InUseHere);
+    it.choose();
+    it.wait_unasked_for(&in_use);
+    it.app.wait_for(&it.app.say("welcome.description"));
+
+    // Also from the page that waits.
+    let held = it.store.state();
+    it.choose();
+    it.wait_unasked_for(&it.say("asking"));
+    drop(held);
+    it.wait_unasked_for(&in_use);
+    it.app.wait_until("the first page alone", || {
+        !it.app.texts().contains(&it.app.say("working"))
+    });
+    drop(other);
+    it.choose();
+    it.wait_unasked_for(&it.app.photos(0));
+}
+
+/// The app with a list of the libraries that were opened, on a computer with a key store.
+fn with_a_list() -> (Remembering, Recent) {
+    let it = Remembering::start();
+    let recent = Recent::new(it.scratch.path().join("recent.json"));
+    it.app.window.list_libraries_in(Some(recent.clone()));
+    (it, recent)
+}
+
+impl Remembering {
+    /// The rows of the libraries that were opened before: each name, and what is below it.
+    fn listed(&self) -> Vec<(String, String)> {
+        use adw::prelude::{ActionRowExt as _, PreferencesRowExt as _};
+        let rows = self.app.shown::<adw::ActionRow>().into_iter();
+        let rows = rows.filter(|row| !row.is::<adw::SwitchRow>());
+        rows.map(|row| {
+            (
+                row.title().into(),
+                row.subtitle().unwrap_or_default().into(),
+            )
+        })
+        .collect()
+    }
+
+    fn wait_for_list(&self, expected: &[(&str, &Path, Place)]) {
+        let expected: Vec<_> = expected
+            .iter()
+            .map(|(name, path, place)| {
+                let path = self.app.strings.opened_before(path, *place);
+                ((*name).to_owned(), path)
+            })
+            .collect();
+        self.app
+            .wait_until(&format!("{expected:?}"), || self.listed() == expected);
+    }
+
+    fn open_listed(&self, name: &str) {
+        adw::prelude::ActionRowExt::activate(&self.row(name));
+    }
+
+    fn row(&self, name: &str) -> adw::ActionRow {
+        use adw::prelude::PreferencesRowExt as _;
+        let mut rows = self.app.shown::<adw::ActionRow>().into_iter();
+        let row = rows.find(|row| row.title() == name);
+        row.expect("the library is listed")
+    }
+
+    fn choice(&self, key: &str) -> adw::SwitchRow {
+        use adw::prelude::PreferencesRowExt as _;
+        let title = self.app.strings.get(&format!("app.recent.{key}.title"));
+        let mut rows = self.app.shown::<adw::SwitchRow>().into_iter();
+        rows.find(|row| row.title() == title).expect("the switch")
+    }
+}
+
+#[gtk4::test]
+fn the_libraries_that_were_opened_are_on_the_first_page_and_one_click_opens_each() {
+    let (it, recent) = with_a_list();
+    let scratch = it.scratch.path().canonicalize().unwrap();
+    assert!(
+        it.app.shown::<adw::SwitchRow>().is_empty(),
+        "none was opened"
+    );
+    it.remember();
+    let photos = scratch.join("Photos");
+    it.wait_for_list(&[("Photos", &photos, Place::Here)]);
+
+    // One that is not remembered is listed too, and asks for its passphrase.
+    let other = scratch.join("Other");
+    drop(make_library(&other));
+    it.app.window.choose(other.clone(), Intent::Open);
+    it.app.unlock_with(PASSPHRASE);
+    it.app.wait_for(&it.app.photos(0));
+    it.close();
+    it.wait_for_list(&[
+        ("Other", &other, Place::Here),
+        ("Photos", &photos, Place::Here),
+    ]);
+    it.open_listed("Photos");
+    it.wait_unasked_for(&it.app.photos(0));
+    it.close();
+    it.wait_for_list(&[
+        ("Photos", &photos, Place::Here),
+        ("Other", &other, Place::Here),
+    ]);
+    it.open_listed("Other");
+    assert!(it.is_asked().is_some());
+    it.leave();
+
+    // A moved one is found where it is opened, and is there once.
+    let moved = scratch.join("Moved");
+    std::fs::rename(&photos, &moved).unwrap();
+    it.app.window.choose(moved.clone(), Intent::Open);
+    it.wait_unasked_for(&it.app.photos(0));
+    it.close();
+    it.wait_for_list(&[
+        ("Moved", &moved, Place::Here),
+        ("Other", &other, Place::Here),
+    ]);
+
+    let remove = [("name", Value::Str("Other"))];
+    it.app
+        .press_named(&it.app.strings.with("app.recent.remove", &remove));
+    it.wait_for_list(&[("Moved", &moved, Place::Here)]);
+    it.app.press(&it.app.strings.get("app.recent.clear"));
+    it.wait_for_list(&[]);
+    assert!(recent.read().unwrap().libraries.is_empty());
+    assert!(moved.exists() && other.exists(), "no library is touched");
+}
+
+/// Enter pressed twice, or a click on the library that opens at start.
+#[gtk4::test]
+fn a_listed_library_that_is_chosen_again_while_it_opens_opens_once() {
+    let (it, _) = with_a_list();
+    it.remember();
+    it.app.wait_until("the list", || it.listed().len() == 1);
+    let calls = it.store.state().calls;
+    it.open_listed("Photos");
+    it.open_listed("Photos");
+    it.wait_unasked_for(&it.app.photos(0));
+    let once = it.store.state().calls - calls;
+    it.close();
+    it.app.wait_until("the list", || it.listed().len() == 1);
+
+    // Also when the first has the library's lock.
+    let held = HeldUp::at(&it, "albums.cbor");
+    let row = it.row("Photos");
+    let calls = it.store.state().calls;
+    adw::prelude::ActionRowExt::activate(&row);
+    it.wait_unasked_for(&it.app.say("working"));
+    adw::prelude::ActionRowExt::activate(&row);
+    held.let_go();
+    it.wait_unasked_for(&it.app.photos(0));
+    assert_eq!(it.store.state().calls - calls, once);
+}
+
+#[gtk4::test]
+fn a_listed_library_that_is_gone_or_replaced_says_so_and_opens_no_other() {
+    let (it, _) = with_a_list();
+    let scratch = it.scratch.path().canonicalize().unwrap();
+    it.remember();
+    let photos = scratch.join("Photos");
+    let away = scratch.join("Unplugged");
+    std::fs::rename(&photos, &away).unwrap();
+    let name = "Photos".to_owned();
+    it.app.wait_until("the list", || it.listed().len() == 1);
+    it.open_listed("Photos");
+    it.wait_unasked_for(
+        &it.app
+            .strings
+            .refusal(&Refusal::Away { name: name.clone() }),
+    );
+    assert!(!photos.exists(), "no library is made");
+
+    // Another is there, which this computer remembers too.
+    let other = make_library(&photos);
+    let id = other.id;
+    drop(other);
+    let key = Workspace::unlock_key(&photos, PASSPHRASE.as_bytes()).unwrap();
+    it.store.add(id, key.as_bytes());
+    let calls = it.store.state().calls;
+    it.open_listed("Photos");
+    it.wait_unasked_for(&it.app.strings.refusal(&Refusal::Another { name }));
+    assert_eq!(it.store.state().calls, calls, "no key is looked for");
+    assert!(!it.app.texts().contains(&it.app.photos(0)));
+
+    // The list is looked at again when the page comes back.
+    it.app.window.choose(away.clone(), Intent::Open);
+    it.wait_unasked_for(&it.app.photos(0));
+    it.close();
+    it.wait_for_list(&[("Unplugged", &away, Place::Here)]);
+}
+
+#[gtk4::test]
+fn the_last_library_opens_at_start_only_when_that_is_chosen() {
+    let (it, recent) = with_a_list();
+    let scratch = it.scratch.path().canonicalize().unwrap();
+    it.remember();
+    let photos = scratch.join("Photos");
+    it.wait_for_list(&[("Photos", &photos, Place::Here)]);
+    let choice = it.choice("open_last");
+    assert!(!choice.is_active(), "it is off until it is chosen");
+    choice.set_active(true);
+    it.app.wait_until("the choice is kept", || {
+        recent.read().is_ok_and(|list| list.opens_last)
+    });
+
+    // As `main` starts it: with a key that opens it, and after that was forgotten.
+    it.app.window.open_last();
+    it.wait_unasked_for(&it.app.photos(0));
+    it.forget();
+    it.app.wait_for(&it.named("forgotten"));
+    it.close();
+    it.app.window.open_last();
+    assert!(it.is_asked().is_some());
+    it.leave();
+
+    // Its disk is away: that is said, and everything else can be done.
+    std::fs::rename(&photos, scratch.join("Unplugged")).unwrap();
+    it.app.window.open_last();
+    let name = "Photos".to_owned();
+    it.wait_unasked_for(&it.app.strings.refusal(&Refusal::Away { name }));
+    it.app.window.list_libraries_in(Some(recent.clone()));
+    it.wait_for_list(&[("Photos", &photos, Place::NotHere)]);
+    assert!(it.app.button(&it.app.say("open")).is_sensitive());
+
+    // Without a list there is no last library, and it can be kept again.
+    it.choice("keep").set_active(false);
+    it.wait_for_list(&[]);
+    assert_eq!(recent.to_open(), None);
+    it.choice("keep").set_active(true);
+    it.app.wait_until("a list is kept", || {
+        recent.read().is_ok_and(|list| list.keeps)
+    });
+}
+
+#[gtk4::test]
+fn a_list_that_cannot_be_read_is_told_and_can_be_cleared() {
+    let (it, recent) = with_a_list();
+    let file = it.scratch.path().join("recent.json");
+    std::fs::write(&file, "no list").unwrap();
+    it.app.window.list_libraries_in(Some(recent.clone()));
+    let clear = it.app.strings.get("app.recent.clear");
+    it.app.wait_for(&clear);
+    let detail = recent.read().unwrap_err().to_string();
+    let detail = [("detail", Value::Str(&detail))];
+    let told = it.app.strings.with("app.recent.failed", &detail);
+    assert!(it.app.texts().contains(&told), "{:?}", it.app.texts());
+    it.app.press(&clear);
+    it.app.wait_until("nothing is told any more", || {
+        !it.app.texts().contains(&told)
+    });
+    assert!(recent.read().is_ok());
+}
+
+#[gtk4::test]
+fn a_change_of_the_list_that_is_not_kept_is_told_and_what_is_kept_is_shown() {
+    let (it, recent) = with_a_list();
+    it.remember();
+    it.app.wait_until("the list", || it.listed().len() == 1);
+    let before = recent.read().unwrap();
+    // It is read still, and nobody gets a turn to write it.
+    let turn = it.scratch.path().join("recent.lock");
+    std::fs::remove_file(&turn).unwrap();
+    std::fs::create_dir(&turn).unwrap();
+    let why = std::fs::File::create(&turn).unwrap_err().to_string();
+    let told = [("detail", Value::Str(&why))];
+    let told = it.app.strings.with("app.recent.failed", &told);
+
+    let remove = [("name", Value::Str("Photos"))];
+    let remove = it.app.strings.with("app.recent.remove", &remove);
+    let clear = it.app.strings.get("app.recent.clear");
+    let changes: [&dyn Fn(); 4] = [
+        &|| it.choice("open_last").set_active(true),
+        &|| it.choice("keep").set_active(false),
+        &|| it.app.press_named(&remove),
+        &|| it.app.press(&clear),
+    ];
+    for change in changes {
+        let row = it.row("Photos");
+        change();
+        it.app.wait_until("the list is read again", || {
+            it.listed().len() == 1 && it.row("Photos") != row
+        });
+        it.app.wait_for(&told);
+        assert!(!it.choice("open_last").is_active());
+        assert!(it.choice("keep").is_active());
+        assert_eq!(recent.read().unwrap(), before);
+    }
 }
 
 #[gtk4::test]

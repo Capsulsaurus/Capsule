@@ -339,6 +339,7 @@ design/clients	G9	b4142569023c182c
 design/clients	G10	c8fbef7a79a7441d
 design/clients	G11	8230758a0b0ded4f
 design/clients	G12	a6799ba98045e6fb
+design/clients	G13	feebc3fd7006bac6
 design/clients	I1	a151bc67d29d6129
 design/clients	I2	7ffe380d7471b3bd
 design/clients	I3	55b5a190fbd11e28
@@ -614,12 +615,13 @@ design/cryptography/keys	M1	80bc41314e81b8b7
 design/cryptography/keys	M2	d7c32b4ab8d2c9ed
 design/cryptography/keys	M3	69425d767e4c0483
 design/cryptography/keys	M4	b9e57dd078bd9b48
-design/cryptography/keys	M5	f2318fc3991a66df
-design/cryptography/keys	M6	8aa5d4dce4704077
+design/cryptography/keys	M5	40827aa2eb498bc5
+design/cryptography/keys	M6	732f640473b7e484
 design/cryptography/keys	M7	7fbdd63238aa868f
 design/cryptography/keys	M8	bf497f9d7d2c96e4
 design/cryptography/keys	M9	fd613f41eea73631
 design/cryptography/keys	M10	5fb86b77725fcca7
+design/cryptography/keys	M11	64e35f52b4c4d619
 design/cryptography/keys	N1	f90f7fc4372672c4
 design/cryptography/keys	N2	036a2d3cf09a6b2c
 design/cryptography/keys	N3	c1e6e6adc4035404
@@ -2208,6 +2210,7 @@ design/threat-model	N5	b58928a995b23741
 design/threat-model	N6	8422a089c6e57855
 design/threat-model	N7	8eebd6232fc074e8
 design/threat-model	N8	217b396b576b1668
+design/threat-model	N9	a4152bbcfe5dcdb3
 design/threat-model/risks	L1	be60849a1993ac80
 design/threat-model/risks	L2	2db865d8fdc798b2
 design/threat-model/risks	L3	9a1d93755ddceef6

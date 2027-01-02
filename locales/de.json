@@ -3359,11 +3359,6 @@
     "origin": "machine",
     "source": "35091f3cbc324fd7"
   },
-  "app.import_folders.count.not_checked": {
-    "message": "Konnten nicht auf Schäden geprüft werden: {count} ({kinds}). {command} findet mehr.",
-    "origin": "machine",
-    "source": "54bf587e3c07f9ff"
-  },
   "app.import_folders.count.damaged": {
     "message": "Importiert, aber das Bild ist nicht lesbar: {count}",
     "origin": "machine",
@@ -3433,6 +3428,11 @@
     "message": "In einem Format, das Capsule noch nicht anzeigen kann: {count}",
     "origin": "machine",
     "source": "c7302795d589258c"
+  },
+  "app.import_folders.count.not_checked": {
+    "message": "Konnten nicht auf Schäden geprüft werden: {count} ({kinds}). {command} findet mehr.",
+    "origin": "machine",
+    "source": "54bf587e3c07f9ff"
   },
   "app.import_folders.count.not_joined": {
     "message": "Importiert, aber getrennt von ihrem Foto angezeigt: {count}",
@@ -4529,6 +4529,16 @@
     "origin": "machine",
     "source": "0cbaefa0aaa1ba57"
   },
+  "app.open_library.refused.another": {
+    "message": "Wo „{name}“ war, ist jetzt eine andere Mediathek. Um diese zu öffnen, wähle ihren Ordner.",
+    "origin": "machine",
+    "source": "8816d9165f550acf"
+  },
+  "app.open_library.refused.away": {
+    "message": "„{name}“ kann gerade nicht gelesen werden. Vielleicht ist das Laufwerk nicht verbunden.",
+    "origin": "machine",
+    "source": "05eb91425f67e3eb"
+  },
   "app.open_library.refused.in_use": {
     "message": "Ein anderes Programm hat diese Mediathek geöffnet (Prozess {pid} auf {host}). Schließe sie dort und versuche es dann erneut.",
     "origin": "machine",
@@ -4588,6 +4598,11 @@
     "message": "Mediathek entsperren",
     "origin": "machine",
     "source": "529f9a5e2c71f9f4"
+  },
+  "app.open_library.wait.title": {
+    "message": "„{name}“ wird geöffnet",
+    "origin": "machine",
+    "source": "7c21a3f5f5d189a6"
   },
   "app.open_library.welcome.description": {
     "message": "Öffne die Mediathek auf diesem Computer oder lege eine neue an.",
@@ -5379,6 +5394,61 @@
     "origin": "machine",
     "source": "ae7d8dfac9ff5e0f"
   },
+  "app.recent.another": {
+    "message": "In diesem Ordner ist jetzt eine andere Mediathek.",
+    "origin": "machine",
+    "source": "672619be1e396be1"
+  },
+  "app.recent.choices": {
+    "message": "Geöffnete Mediatheken",
+    "origin": "machine",
+    "source": "4cbd7c6501114d45"
+  },
+  "app.recent.clear": {
+    "message": "Liste leeren",
+    "origin": "machine",
+    "source": "a2a6ef6518bb3311"
+  },
+  "app.recent.failed": {
+    "message": "Die Liste der geöffneten Mediatheken konnte nicht gelesen oder geändert werden: {detail}",
+    "origin": "machine",
+    "source": "0a546300a51289ae"
+  },
+  "app.recent.keep.description": {
+    "message": "Wer deine Dateien lesen kann, sieht ihre Namen und Ordner. Schalte dies aus, um die Liste zu leeren und keine mehr zu führen.",
+    "origin": "machine",
+    "source": "a7ae94d4753ed2ef"
+  },
+  "app.recent.keep.title": {
+    "message": "Geöffnete Mediatheken auflisten",
+    "origin": "machine",
+    "source": "740ec570dd9bde93"
+  },
+  "app.recent.not_here": {
+    "message": "Kann gerade nicht gelesen werden. Vielleicht ist das Laufwerk nicht verbunden.",
+    "origin": "machine",
+    "source": "d7db44a71bb93e09"
+  },
+  "app.recent.open_last.description": {
+    "message": "Ihre Passphrase wird weiterhin benötigt, außer dieser Computer merkt sich die Mediathek.",
+    "origin": "machine",
+    "source": "2a1eeb0aba67e05e"
+  },
+  "app.recent.open_last.title": {
+    "message": "Letzte Mediathek beim Start öffnen",
+    "origin": "machine",
+    "source": "b4f1ad310c3a30c4"
+  },
+  "app.recent.remove": {
+    "message": "„{name}“ aus der Liste entfernen",
+    "origin": "machine",
+    "source": "f47e53123d3b1806"
+  },
+  "app.recent.title": {
+    "message": "Zuvor geöffnet",
+    "origin": "machine",
+    "source": "c1036e632486b65e"
+  },
   "app.recently_deleted.auth.reason": {
     "message": "Deine zuletzt gelöschten Fotos ansehen.",
     "origin": "machine",
@@ -5728,6 +5798,11 @@
     "message": "Dieser Computer hat „{name}“ vergessen.",
     "origin": "machine",
     "source": "d41761820a776c70"
+  },
+  "app.remember.instead": {
+    "message": "Stattdessen Passphrase eingeben",
+    "origin": "machine",
+    "source": "baa964f8e54838d3"
   },
   "app.remember.not_forgotten": {
     "message": "Dieser Computer erinnert sich vielleicht noch an „{name}“.",
