@@ -382,8 +382,8 @@ fn the_pairs_do_not_depend_on_the_threads() {
             &[],
             &Progress::default(),
             limits,
-            |file| clip_live_photo_id(file),
-            |file| still_live_photo_id(file),
+            clip_live_photo_id,
+            still_live_photo_id,
         );
         let pairs = found.unwrap().pairs.into_iter();
         pairs
