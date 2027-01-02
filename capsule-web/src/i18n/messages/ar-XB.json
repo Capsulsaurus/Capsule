@@ -730,6 +730,7 @@
   "app.import_folders.running.hint": "\u200f\u202eYou can go on looking through and flagging your photos meanwhile.\u202c\u200f",
   "app.import_folders.show_new": "\u200f\u202eShow New Photos\u202c\u200f",
   "app.import_folders.start": "\u200f\u202eImport\u202c\u200f",
+  "app.import_folders.stopped.no_more_files": "\u200f\u202eThe library's disk takes no more files, although it shows \u202c{available}\u202e free. It may have reached its limit on the number of files, a Btrfs disk may have no room left for its own records, or your quota may be used up. Freeing a little space may not help: remove files or snapshots there that you don't need, then continue.\u202c\u200f",
   "app.import_folders.stopped.no_space": "\u200f\u202eThe library's disk is full. This needs \u202c{needed}\u202e, and \u202c{available}\u202e is free. Make room, then continue.\u202c\u200f",
   "app.import_folders.stopped.source_gone": "\u200f{path}\u202e is no longer there, so the import can't go on. Connect it again, then continue.\u202c\u200f",
   "app.import_folders.stopped.source_gone_at": "\u200f\u202eIt happened at or near \u202c{file}\u202e. If it happens there every time, leave out that file or its folder.\u202c\u200f",

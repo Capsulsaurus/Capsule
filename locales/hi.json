@@ -3359,11 +3359,6 @@
     "origin": "machine",
     "source": "35091f3cbc324fd7"
   },
-  "app.import_folders.count.not_checked": {
-    "message": "क्षति के लिए जाँचे नहीं जा सके: {count} ({kinds})। {command} और भी ढूँढता है।",
-    "origin": "machine",
-    "source": "54bf587e3c07f9ff"
-  },
   "app.import_folders.count.damaged": {
     "message": "इंपोर्ट हुईं, पर चित्र पढ़ा नहीं जा सकता: {count}",
     "origin": "machine",
@@ -3433,6 +3428,11 @@
     "message": "ऐसे फ़ॉर्मैट में, जिसे Capsule अभी नहीं दिखा सकता: {count}",
     "origin": "machine",
     "source": "c7302795d589258c"
+  },
+  "app.import_folders.count.not_checked": {
+    "message": "क्षति के लिए जाँचे नहीं जा सके: {count} ({kinds})। {command} और भी ढूँढता है।",
+    "origin": "machine",
+    "source": "54bf587e3c07f9ff"
   },
   "app.import_folders.count.not_joined": {
     "message": "इंपोर्ट हुईं, पर अपनी फ़ोटो से अलग दिखती हैं: {count}",
@@ -3653,6 +3653,11 @@
     "message": "इंपोर्ट करें",
     "origin": "machine",
     "source": "2cff9baabf56ca00"
+  },
+  "app.import_folders.stopped.no_more_files": {
+    "message": "लाइब्रेरी की डिस्क और फ़ाइलें नहीं ले रही है, जबकि वह {available} खाली दिखाती है। हो सकता है कि फ़ाइलों की संख्या की सीमा पूरी हो गई हो, Btrfs डिस्क में उसके अपने रिकॉर्ड के लिए जगह न बची हो, या आपका कोटा खत्म हो गया हो। थोड़ी जगह बनाने से शायद मदद न मिले: वहाँ से ऐसी फ़ाइलें या स्नैपशॉट हटाएँ जिनकी आपको ज़रूरत नहीं है, फिर जारी रखें।",
+    "origin": "machine",
+    "source": "a5e88da5a595776b"
   },
   "app.import_folders.stopped.no_space": {
     "message": "लाइब्रेरी की डिस्क भर गई है। {needed} चाहिए और {available} खाली है। जगह बनाएँ, फिर जारी रखें।",

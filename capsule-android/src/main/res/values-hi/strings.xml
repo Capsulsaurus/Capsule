@@ -719,6 +719,7 @@
     <string name="app_import_folders_running_hint">इस दौरान आप अपनी फ़ोटो देखना और फ़्लैग करना जारी रख सकते हैं।</string>
     <string name="app_import_folders_show_new">नई फ़ोटो दिखाएँ</string>
     <string name="app_import_folders_start">इंपोर्ट करें</string>
+    <string name="app_import_folders_stopped_no_more_files">लाइब्रेरी की डिस्क और फ़ाइलें नहीं ले रही है, जबकि वह %s खाली दिखाती है। हो सकता है कि फ़ाइलों की संख्या की सीमा पूरी हो गई हो, Btrfs डिस्क में उसके अपने रिकॉर्ड के लिए जगह न बची हो, या आपका कोटा खत्म हो गया हो। थोड़ी जगह बनाने से शायद मदद न मिले: वहाँ से ऐसी फ़ाइलें या स्नैपशॉट हटाएँ जिनकी आपको ज़रूरत नहीं है, फिर जारी रखें।</string>
     <string name="app_import_folders_stopped_no_space">लाइब्रेरी की डिस्क भर गई है। %1$s चाहिए और %2$s खाली है। जगह बनाएँ, फिर जारी रखें।</string>
     <string name="app_import_folders_stopped_source_gone">%s अब उपलब्ध नहीं है, इसलिए इंपोर्ट आगे नहीं बढ़ सकता। उसे दोबारा कनेक्ट करें, फिर जारी रखें।</string>
     <string name="app_import_folders_stopped_source_gone_at">यह %s पर या उसके आसपास हुआ। अगर हर बार वहीं होता है, तो उस फ़ाइल या उसके फ़ोल्डर को छोड़ दें।</string>

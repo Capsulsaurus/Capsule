@@ -3359,11 +3359,6 @@
     "origin": "machine",
     "source": "35091f3cbc324fd7"
   },
-  "app.import_folders.count.not_checked": {
-    "message": "Konnten nicht auf Schäden geprüft werden: {count} ({kinds}). {command} findet mehr.",
-    "origin": "machine",
-    "source": "54bf587e3c07f9ff"
-  },
   "app.import_folders.count.damaged": {
     "message": "Importiert, aber das Bild ist nicht lesbar: {count}",
     "origin": "machine",
@@ -3433,6 +3428,11 @@
     "message": "In einem Format, das Capsule noch nicht anzeigen kann: {count}",
     "origin": "machine",
     "source": "c7302795d589258c"
+  },
+  "app.import_folders.count.not_checked": {
+    "message": "Konnten nicht auf Schäden geprüft werden: {count} ({kinds}). {command} findet mehr.",
+    "origin": "machine",
+    "source": "54bf587e3c07f9ff"
   },
   "app.import_folders.count.not_joined": {
     "message": "Importiert, aber getrennt von ihrem Foto angezeigt: {count}",
@@ -3653,6 +3653,11 @@
     "message": "Importieren",
     "origin": "machine",
     "source": "2cff9baabf56ca00"
+  },
+  "app.import_folders.stopped.no_more_files": {
+    "message": "Der Datenträger der Mediathek nimmt keine weiteren Dateien auf, obwohl {available} als frei angezeigt werden. Vielleicht ist die Höchstzahl an Dateien erreicht, ein Btrfs-Datenträger hat keinen Platz mehr für seine eigenen Verwaltungsdaten oder dein Kontingent ist aufgebraucht. Etwas Platz zu schaffen hilft möglicherweise nicht: Entferne dort Dateien oder Snapshots, die du nicht brauchst, und setze dann fort.",
+    "origin": "machine",
+    "source": "a5e88da5a595776b"
   },
   "app.import_folders.stopped.no_space": {
     "message": "Der Datenträger der Mediathek ist voll. Benötigt werden {needed}, frei sind {available}. Schaffe Platz und setze dann fort.",

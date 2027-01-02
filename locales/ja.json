@@ -3359,11 +3359,6 @@
     "origin": "machine",
     "source": "35091f3cbc324fd7"
   },
-  "app.import_folders.count.not_checked": {
-    "message": "破損を確認できなかったファイル: {count} ({kinds})。{command} ならさらに見つけられます。",
-    "origin": "machine",
-    "source": "54bf587e3c07f9ff"
-  },
   "app.import_folders.count.damaged": {
     "message": "読み込み済みだが画像を読み取れないもの: {count}",
     "origin": "machine",
@@ -3433,6 +3428,11 @@
     "message": "Capsuleがまだ表示できない形式: {count}",
     "origin": "machine",
     "source": "c7302795d589258c"
+  },
+  "app.import_folders.count.not_checked": {
+    "message": "破損を確認できなかったファイル: {count} ({kinds})。{command} ならさらに見つけられます。",
+    "origin": "machine",
+    "source": "54bf587e3c07f9ff"
   },
   "app.import_folders.count.not_joined": {
     "message": "読み込み済みだが対応する写真と別に表示されるもの: {count}",
@@ -3653,6 +3653,11 @@
     "message": "読み込む",
     "origin": "machine",
     "source": "2cff9baabf56ca00"
+  },
+  "app.import_folders.stopped.no_more_files": {
+    "message": "ライブラリのディスクには{available}の空きが表示されていますが、これ以上ファイルを受け付けません。ファイル数の上限に達したか、Btrfsのディスクで管理情報用の領域がなくなったか、割り当て容量を使い切った可能性があります。少し空きを作るだけでは解決しないことがあります。そのディスクから不要なファイルやスナップショットを削除してから続けてください。",
+    "origin": "machine",
+    "source": "a5e88da5a595776b"
   },
   "app.import_folders.stopped.no_space": {
     "message": "ライブラリのディスクがいっぱいです。{needed}必要ですが、空きは{available}です。空きを作ってから続けてください。",

@@ -730,6 +730,7 @@
   "app.import_folders.running.hint": "يمكنك في هذه الأثناء متابعة تصفّح صورك ووضع العلامات عليها.",
   "app.import_folders.show_new": "عرض الصور الجديدة",
   "app.import_folders.start": "استيراد",
+  "app.import_folders.stopped.no_more_files": "لم يعد قرص المكتبة يقبل ملفات جديدة، مع أنه يُظهر أن المتاح {available}. ربما بلغ الحد الأقصى لعدد الملفات، أو لم تبقَ في قرص Btrfs مساحة لسجلاته الخاصة، أو استُنفدت حصتك. قد لا يكفي توفير مساحة صغيرة: أزل من القرص ملفات أو لقطات لنظام الملفات لا تحتاج إليها، ثم تابع.",
   "app.import_folders.stopped.no_space": "قرص المكتبة ممتلئ. يلزم {needed} والمتاح {available}. وفّر مساحة ثم تابع.",
   "app.import_folders.stopped.source_gone": "لم يعد {path} موجودًا، لذا لا يمكن متابعة الاستيراد. أعد توصيله ثم تابع.",
   "app.import_folders.stopped.source_gone_at": "حدث ذلك عند {file} أو بالقرب منه. إذا تكرر ذلك هناك في كل مرة، فاستبعد هذا الملف أو مجلده.",

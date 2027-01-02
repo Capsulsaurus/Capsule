@@ -730,6 +730,7 @@
   "app.import_folders.running.hint": "[Ýöû çåñ ĝö öñ ļööķîñĝ ţĥŕöûĝĥ åñð ƒļåĝĝîñĝ ýöûŕ þĥöţöš ɱéåñŵĥîļé. one two three four five]",
   "app.import_folders.show_new": "[Šĥöŵ Ñéŵ Þĥöţöš one two]",
   "app.import_folders.start": "[Îɱþöŕţ one]",
+  "app.import_folders.stopped.no_more_files": "[Ţĥé ļîƀŕåŕý'š ðîšķ ţåķéš ñö ɱöŕé ƒîļéš, åļţĥöûĝĥ îţ šĥöŵš {available} ƒŕéé. Îţ ɱåý ĥåṽé ŕéåçĥéð îţš ļîɱîţ öñ ţĥé ñûɱƀéŕ öƒ ƒîļéš, å Ɓţŕƒš ðîšķ ɱåý ĥåṽé ñö ŕööɱ ļéƒţ ƒöŕ îţš öŵñ ŕéçöŕðš, öŕ ýöûŕ ǫûöţå ɱåý ƀé ûšéð ûþ. Ƒŕééîñĝ å ļîţţļé šþåçé ɱåý ñöţ ĥéļþ: ŕéɱöṽé ƒîļéš öŕ šñåþšĥöţš ţĥéŕé ţĥåţ ýöû ðöñ'ţ ñééð, ţĥéñ çöñţîñûé. one two three four five six seven eight nine ten one two three four five six seven eight nine ten]",
   "app.import_folders.stopped.no_space": "[Ţĥé ļîƀŕåŕý'š ðîšķ îš ƒûļļ. Ţĥîš ñééðš {needed}, åñð {available} îš ƒŕéé. Ṁåķé ŕööɱ, ţĥéñ çöñţîñûé. one two three four five six]",
   "app.import_folders.stopped.source_gone": "[{path} îš ñö ļöñĝéŕ ţĥéŕé, šö ţĥé îɱþöŕţ çåñ'ţ ĝö öñ. Çöññéçţ îţ åĝåîñ, ţĥéñ çöñţîñûé. one two three four five six]",
   "app.import_folders.stopped.source_gone_at": "[Îţ ĥåþþéñéð åţ öŕ ñéåŕ {file}. Îƒ îţ ĥåþþéñš ţĥéŕé éṽéŕý ţîɱé, ļéåṽé öûţ ţĥåţ ƒîļé öŕ îţš ƒöļðéŕ. one two three four five six seven]",

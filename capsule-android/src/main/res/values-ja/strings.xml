@@ -719,6 +719,7 @@
     <string name="app_import_folders_running_hint">その間も、写真の閲覧やフラグ付けを続けられます。</string>
     <string name="app_import_folders_show_new">新しい写真を表示</string>
     <string name="app_import_folders_start">読み込む</string>
+    <string name="app_import_folders_stopped_no_more_files">ライブラリのディスクには%sの空きが表示されていますが、これ以上ファイルを受け付けません。ファイル数の上限に達したか、Btrfsのディスクで管理情報用の領域がなくなったか、割り当て容量を使い切った可能性があります。少し空きを作るだけでは解決しないことがあります。そのディスクから不要なファイルやスナップショットを削除してから続けてください。</string>
     <string name="app_import_folders_stopped_no_space">ライブラリのディスクがいっぱいです。%1$s必要ですが、空きは%2$sです。空きを作ってから続けてください。</string>
     <string name="app_import_folders_stopped_source_gone">%sが見つからないため、読み込みを続けられません。再接続してから続けてください。</string>
     <string name="app_import_folders_stopped_source_gone_at">%sまたはその付近で発生しました。毎回そこで発生する場合は、そのファイルまたはフォルダを除外してください。</string>

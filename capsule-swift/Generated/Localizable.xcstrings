@@ -62103,6 +62103,88 @@
         }
       }
     },
+    "app.import_folders.stopped.no_more_files": {
+      "localizations": {
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "لم يعد قرص المكتبة يقبل ملفات جديدة، مع أنه يُظهر أن المتاح %@. ربما بلغ الحد الأقصى لعدد الملفات، أو لم تبقَ في قرص Btrfs مساحة لسجلاته الخاصة، أو استُنفدت حصتك. قد لا يكفي توفير مساحة صغيرة: أزل من القرص ملفات أو لقطات لنظام الملفات لا تحتاج إليها، ثم تابع."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Der Datenträger der Mediathek nimmt keine weiteren Dateien auf, obwohl %@ als frei angezeigt werden. Vielleicht ist die Höchstzahl an Dateien erreicht, ein Btrfs-Datenträger hat keinen Platz mehr für seine eigenen Verwaltungsdaten oder dein Kontingent ist aufgebraucht. Etwas Platz zu schaffen hilft möglicherweise nicht: Entferne dort Dateien oder Snapshots, die du nicht brauchst, und setze dann fort."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The library's disk takes no more files, although it shows %@ free. It may have reached its limit on the number of files, a Btrfs disk may have no room left for its own records, or your quota may be used up. Freeing a little space may not help: remove files or snapshots there that you don't need, then continue."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "El disco de la fototeca no admite más archivos, aunque muestra %@ libres. Puede que haya alcanzado su límite de número de archivos, que a un disco Btrfs no le quede sitio para sus propios registros o que hayas agotado tu cuota. Liberar un poco de espacio quizá no baste: elimina de ahí archivos o instantáneas que no necesites y continúa."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Le disque de la photothèque n’accepte plus de fichiers, bien qu’il indique %@ libres. Il a peut-être atteint sa limite de nombre de fichiers, un disque Btrfs n’a peut-être plus de place pour ses propres données de gestion, ou votre quota est peut-être épuisé. Libérer un peu d’espace peut ne pas suffire : supprimez-y des fichiers ou des instantanés dont vous n’avez pas besoin, puis continuez."
+          }
+        },
+        "hi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "लाइब्रेरी की डिस्क और फ़ाइलें नहीं ले रही है, जबकि वह %@ खाली दिखाती है। हो सकता है कि फ़ाइलों की संख्या की सीमा पूरी हो गई हो, Btrfs डिस्क में उसके अपने रिकॉर्ड के लिए जगह न बची हो, या आपका कोटा खत्म हो गया हो। थोड़ी जगह बनाने से शायद मदद न मिले: वहाँ से ऐसी फ़ाइलें या स्नैपशॉट हटाएँ जिनकी आपको ज़रूरत नहीं है, फिर जारी रखें।"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Il disco della libreria non accetta altri file, anche se risultano liberi %@. Potrebbe aver raggiunto il limite al numero di file, un disco Btrfs potrebbe non avere più posto per i propri dati di gestione o la tua quota potrebbe essere esaurita. Liberare un po’ di spazio potrebbe non bastare: rimuovi da lì file o snapshot che non ti servono, poi continua."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ライブラリのディスクには%@の空きが表示されていますが、これ以上ファイルを受け付けません。ファイル数の上限に達したか、Btrfsのディスクで管理情報用の領域がなくなったか、割り当て容量を使い切った可能性があります。少し空きを作るだけでは解決しないことがあります。そのディスクから不要なファイルやスナップショットを削除してから続けてください。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "보관함의 디스크에 %@이(가) 남아 있다고 표시되지만 파일을 더 받지 않습니다. 파일 개수 한도에 도달했거나, Btrfs 디스크에 자체 관리 정보를 위한 공간이 남아 있지 않거나, 할당량을 모두 사용했을 수 있습니다. 공간을 조금 확보하는 것으로는 해결되지 않을 수 있습니다. 디스크에서 필요 없는 파일이나 스냅샷을 삭제한 후 계속하세요."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "O disco da biblioteca não aceita mais arquivos, embora mostre %@ livres. Ele pode ter atingido o limite de número de arquivos, um disco Btrfs pode estar sem espaço para os próprios registros ou sua cota pode ter se esgotado. Liberar um pouco de espaço pode não resolver: remova dali arquivos ou snapshots de que você não precisa e continue."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Диск медиатеки больше не принимает файлы, хотя показывает, что свободно %@. Возможно, достигнут предел числа файлов, на диске Btrfs не осталось места для его собственных служебных данных или исчерпана ваша квота. Освободить немного места может быть недостаточно: удалите с диска ненужные файлы или снимки файловой системы и продолжите."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "资料库所在磁盘显示可用 %@，但不再接受新文件。可能是文件数量已达上限、Btrfs 磁盘没有空间存放自身的管理数据，或者你的配额已用完。只腾出少量空间可能没有用：请删除该磁盘上不需要的文件或快照，然后继续。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "圖庫所在磁碟顯示可用 %@，但不再接受新檔案。可能是檔案數量已達上限、Btrfs 磁碟沒有空間存放自身的管理資料，或者你的配額已用完。只騰出少量空間可能沒有用：請刪除該磁碟上不需要的檔案或快照，然後繼續。"
+          }
+        }
+      }
+    },
     "app.import_folders.stopped.no_space": {
       "localizations": {
         "ar": {

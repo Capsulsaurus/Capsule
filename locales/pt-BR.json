@@ -3359,11 +3359,6 @@
     "origin": "machine",
     "source": "35091f3cbc324fd7"
   },
-  "app.import_folders.count.not_checked": {
-    "message": "Não foi possível verificar se estão danificados: {count} ({kinds}). {command} encontra mais.",
-    "origin": "machine",
-    "source": "54bf587e3c07f9ff"
-  },
   "app.import_folders.count.damaged": {
     "message": "Importados, mas a imagem não pode ser lida: {count}",
     "origin": "machine",
@@ -3433,6 +3428,11 @@
     "message": "Em um formato que o Capsule ainda não mostra: {count}",
     "origin": "machine",
     "source": "c7302795d589258c"
+  },
+  "app.import_folders.count.not_checked": {
+    "message": "Não foi possível verificar se estão danificados: {count} ({kinds}). {command} encontra mais.",
+    "origin": "machine",
+    "source": "54bf587e3c07f9ff"
   },
   "app.import_folders.count.not_joined": {
     "message": "Importados, mas exibidos separados da sua foto: {count}",
@@ -3653,6 +3653,11 @@
     "message": "Importar",
     "origin": "machine",
     "source": "2cff9baabf56ca00"
+  },
+  "app.import_folders.stopped.no_more_files": {
+    "message": "O disco da biblioteca não aceita mais arquivos, embora mostre {available} livres. Ele pode ter atingido o limite de número de arquivos, um disco Btrfs pode estar sem espaço para os próprios registros ou sua cota pode ter se esgotado. Liberar um pouco de espaço pode não resolver: remova dali arquivos ou snapshots de que você não precisa e continue.",
+    "origin": "machine",
+    "source": "a5e88da5a595776b"
   },
   "app.import_folders.stopped.no_space": {
     "message": "O disco da biblioteca está cheio. São necessários {needed} e há {available} livres. Libere espaço e continue.",

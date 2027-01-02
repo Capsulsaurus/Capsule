@@ -225,12 +225,17 @@ fn why_an_import_ended_is_told_with_its_facts_in_every_language() {
         available: 42,
         no_more_files: false,
     };
+    let refused = NotEnoughSpace {
+        no_more_files: true,
+        ..space
+    };
     for locale in supported_locales() {
         let strings = Strings::for_languages([locale]);
         for (stop, facts) in [
             (ImportStop::SourceGone(gone.clone()), &["/mnt/nas"][..]),
             (ImportStop::LibraryGone(library.clone()), &["/mnt/usb"]),
             (ImportStop::NoSpace(space), &["<4711>", "<42>"]),
+            (ImportStop::NoSpace(refused), &["<42>", "Btrfs"]),
         ] {
             let failure = match &stop {
                 ImportStop::NoSpace(space) => ImportFailure::NoSpace(*space),
@@ -248,6 +253,8 @@ fn why_an_import_ended_is_told_with_its_facts_in_every_language() {
                 strings.import_failure(&failure, Path::new("/lib"), bytes)
             );
             assert!(facts.iter().all(|fact| said[0].contains(fact)), "{said:?}");
+            let is_refused = summary.stopped == Some(ImportStop::NoSpace(refused));
+            assert!(!is_refused || !said[0].contains("<4711>"), "{said:?}");
             assert!(said[1].contains('0') && said[2].contains('7'), "{said:?}");
             assert_eq!(said.len(), 3, "{said:?}");
             assert!(!said.concat().contains('{'), "{locale}: {said:?}");

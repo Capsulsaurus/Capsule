@@ -730,6 +730,7 @@
   "app.import_folders.running.hint": "その間も、写真の閲覧やフラグ付けを続けられます。",
   "app.import_folders.show_new": "新しい写真を表示",
   "app.import_folders.start": "読み込む",
+  "app.import_folders.stopped.no_more_files": "ライブラリのディスクには{available}の空きが表示されていますが、これ以上ファイルを受け付けません。ファイル数の上限に達したか、Btrfsのディスクで管理情報用の領域がなくなったか、割り当て容量を使い切った可能性があります。少し空きを作るだけでは解決しないことがあります。そのディスクから不要なファイルやスナップショットを削除してから続けてください。",
   "app.import_folders.stopped.no_space": "ライブラリのディスクがいっぱいです。{needed}必要ですが、空きは{available}です。空きを作ってから続けてください。",
   "app.import_folders.stopped.source_gone": "{path}が見つからないため、読み込みを続けられません。再接続してから続けてください。",
   "app.import_folders.stopped.source_gone_at": "{file}またはその付近で発生しました。毎回そこで発生する場合は、そのファイルまたはフォルダを除外してください。",

@@ -719,6 +719,7 @@
     <string name="app_import_folders_running_hint">You can go on looking through and flagging your photos meanwhile.</string>
     <string name="app_import_folders_show_new">Show New Photos</string>
     <string name="app_import_folders_start">Import</string>
+    <string name="app_import_folders_stopped_no_more_files">The library\'s disk takes no more files, although it shows %s free. It may have reached its limit on the number of files, a Btrfs disk may have no room left for its own records, or your quota may be used up. Freeing a little space may not help: remove files or snapshots there that you don\'t need, then continue.</string>
     <string name="app_import_folders_stopped_no_space">The library\'s disk is full. This needs %1$s, and %2$s is free. Make room, then continue.</string>
     <string name="app_import_folders_stopped_source_gone">%s is no longer there, so the import can\'t go on. Connect it again, then continue.</string>
     <string name="app_import_folders_stopped_source_gone_at">It happened at or near %s. If it happens there every time, leave out that file or its folder.</string>

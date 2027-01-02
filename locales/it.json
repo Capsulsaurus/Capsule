@@ -3359,11 +3359,6 @@
     "origin": "machine",
     "source": "35091f3cbc324fd7"
   },
-  "app.import_folders.count.not_checked": {
-    "message": "Impossibile controllare se sono danneggiati: {count} ({kinds}). {command} ne trova di più.",
-    "origin": "machine",
-    "source": "54bf587e3c07f9ff"
-  },
   "app.import_folders.count.damaged": {
     "message": "Importati, ma l’immagine non è leggibile: {count}",
     "origin": "machine",
@@ -3433,6 +3428,11 @@
     "message": "In un formato che Capsule non può ancora mostrare: {count}",
     "origin": "machine",
     "source": "c7302795d589258c"
+  },
+  "app.import_folders.count.not_checked": {
+    "message": "Impossibile controllare se sono danneggiati: {count} ({kinds}). {command} ne trova di più.",
+    "origin": "machine",
+    "source": "54bf587e3c07f9ff"
   },
   "app.import_folders.count.not_joined": {
     "message": "Importati, ma mostrati separati dalla loro foto: {count}",
@@ -3653,6 +3653,11 @@
     "message": "Importa",
     "origin": "machine",
     "source": "2cff9baabf56ca00"
+  },
+  "app.import_folders.stopped.no_more_files": {
+    "message": "Il disco della libreria non accetta altri file, anche se risultano liberi {available}. Potrebbe aver raggiunto il limite al numero di file, un disco Btrfs potrebbe non avere più posto per i propri dati di gestione o la tua quota potrebbe essere esaurita. Liberare un po’ di spazio potrebbe non bastare: rimuovi da lì file o snapshot che non ti servono, poi continua.",
+    "origin": "machine",
+    "source": "a5e88da5a595776b"
   },
   "app.import_folders.stopped.no_space": {
     "message": "Il disco della libreria è pieno. Servono {needed} e sono liberi {available}. Libera spazio, poi continua.",

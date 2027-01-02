@@ -719,6 +719,7 @@
     <string name="app_import_folders_running_hint">在此期间，你可以继续浏览照片并添加旗标。</string>
     <string name="app_import_folders_show_new">显示新照片</string>
     <string name="app_import_folders_start">导入</string>
+    <string name="app_import_folders_stopped_no_more_files">资料库所在磁盘显示可用 %s，但不再接受新文件。可能是文件数量已达上限、Btrfs 磁盘没有空间存放自身的管理数据，或者你的配额已用完。只腾出少量空间可能没有用：请删除该磁盘上不需要的文件或快照，然后继续。</string>
     <string name="app_import_folders_stopped_no_space">资料库所在磁盘已满。需要 %1$s，可用 %2$s。请腾出空间，然后继续。</string>
     <string name="app_import_folders_stopped_source_gone">%s 已不存在，导入无法继续。请重新连接，然后继续。</string>
     <string name="app_import_folders_stopped_source_gone_at">问题出现在 %s 或其附近。如果每次都在此处出现，请排除该文件或其所在的文件夹。</string>

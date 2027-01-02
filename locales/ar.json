@@ -3359,11 +3359,6 @@
     "origin": "machine",
     "source": "35091f3cbc324fd7"
   },
-  "app.import_folders.count.not_checked": {
-    "message": "تعذّر فحصها بحثًا عن التلف: {count} ({kinds}). يكتشف الأمر {command} المزيد.",
-    "origin": "machine",
-    "source": "54bf587e3c07f9ff"
-  },
   "app.import_folders.count.damaged": {
     "message": "استُوردت لكن تعذّرت قراءة الصورة: {count}",
     "origin": "machine",
@@ -3433,6 +3428,11 @@
     "message": "بتنسيق لا يستطيع Capsule عرضه بعد: {count}",
     "origin": "machine",
     "source": "c7302795d589258c"
+  },
+  "app.import_folders.count.not_checked": {
+    "message": "تعذّر فحصها بحثًا عن التلف: {count} ({kinds}). يكتشف الأمر {command} المزيد.",
+    "origin": "machine",
+    "source": "54bf587e3c07f9ff"
   },
   "app.import_folders.count.not_joined": {
     "message": "استُوردت لكنها تظهر منفصلة عن الصورة التي تخصها: {count}",
@@ -3653,6 +3653,11 @@
     "message": "استيراد",
     "origin": "machine",
     "source": "2cff9baabf56ca00"
+  },
+  "app.import_folders.stopped.no_more_files": {
+    "message": "لم يعد قرص المكتبة يقبل ملفات جديدة، مع أنه يُظهر أن المتاح {available}. ربما بلغ الحد الأقصى لعدد الملفات، أو لم تبقَ في قرص Btrfs مساحة لسجلاته الخاصة، أو استُنفدت حصتك. قد لا يكفي توفير مساحة صغيرة: أزل من القرص ملفات أو لقطات لنظام الملفات لا تحتاج إليها، ثم تابع.",
+    "origin": "machine",
+    "source": "a5e88da5a595776b"
   },
   "app.import_folders.stopped.no_space": {
     "message": "قرص المكتبة ممتلئ. يلزم {needed} والمتاح {available}. وفّر مساحة ثم تابع.",
