@@ -83,6 +83,63 @@ fn another_disk_is_not_blamed_for_a_write_to_the_librarys() {
     );
 }
 
+/// A variable of the environment that names a folder.
+#[cfg(unix)]
+type Variable<'a> = (&'a str, &'a Path);
+
+/// SQLite's own variable comes first, and a folder that is missing is passed over, as SQLite does.
+#[cfg(unix)]
+#[test]
+fn the_folder_of_temporary_files_is_the_one_sqlite_takes() {
+    let (own, general) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let (own, general) = (own.path(), general.path());
+    let absent = own.join("absent");
+    let cases: [(&[Variable<'_>], Option<&Path>); 6] = [
+        (&[("TMPDIR", general), ("SQLITE_TMPDIR", own)], Some(own)),
+        (&[("TMPDIR", general)], Some(general)),
+        (
+            &[("SQLITE_TMPDIR", &absent), ("TMPDIR", general)],
+            Some(general),
+        ),
+        (&[("SQLITE_TMPDIR", &absent), ("TMPDIR", &absent)], None),
+        // SQLite reads these on Windows only.
+        (&[("TMP", general), ("TEMP", general)], None),
+        (&[], None),
+    ];
+    for (set, expected) in cases {
+        assert_eq!(
+            temporary_files(among(set)).as_deref(),
+            expected,
+            "with {set:?}"
+        );
+    }
+}
+
+/// SQLite's message names no disk. The library's is blamed, though it takes the trial and shows room,
+/// where the environment puts the temporary files on it too.
+#[cfg(unix)]
+#[test]
+fn the_library_is_blamed_where_the_temporary_files_are_on_its_volume() {
+    let dir = library();
+    crate::library::space::room::say(dir.path(), 8 << 30);
+    let found =
+        |set: &[Variable<'_>]| trouble_given(dir.path(), "database or disk is full", 0, among(set));
+    assert_eq!(found(&[("TMPDIR", dir.path())]), Some(Trouble::Full));
+    assert_eq!(found(&[("TMPDIR", &dir.path().join("absent"))]), None);
+    assert_eq!(found(&[]), None);
+    set_apart(dir.path());
+    assert_eq!(found(&[("TMPDIR", dir.path())]), None);
+}
+
+/// An environment that holds only the variables in `set`.
+#[cfg(unix)]
+fn among(set: &[Variable<'_>]) -> impl Fn(&'static str) -> Option<OsString> {
+    |name| {
+        let (_, folder) = set.iter().find(|(other, _)| *other == name)?;
+        Some(folder.as_os_str().to_owned())
+    }
+}
+
 #[test]
 fn folders_of_one_volume_are_known_as_such() {
     let dir = library();

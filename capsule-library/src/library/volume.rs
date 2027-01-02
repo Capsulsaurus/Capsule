@@ -3,6 +3,7 @@
 //! What a write failed with often reaches the caller as text, after a catalog or a codec had it. So
 //! whoever has to know whether to go on writes a file of its own and looks at that.
 
+use std::ffi::OsString;
 use std::fs::{self, File};
 use std::io::{self, ErrorKind, Write as _};
 use std::path::{Path, PathBuf};
@@ -103,11 +104,21 @@ const LEAST_ROOM: u64 = 16 * 1024 * 1024;
 /// be room for the trial again. A message of a full disk is then believed, unless the disk may be
 /// another and this one has room.
 pub(crate) fn trouble_of(root: &Path, message: &str, next: u64) -> Option<Trouble> {
+    trouble_given(root, message, next, std::env::var_os)
+}
+
+/// [`trouble_of`], where `variable` looks up the environment.
+fn trouble_given(
+    root: &Path,
+    message: &str,
+    next: u64,
+    variable: impl Fn(&'static str) -> Option<OsString>,
+) -> Option<Trouble> {
     trouble(root).or_else(|| {
         let is_full = says_full(message)
             && (says_quota(message)
                 || is_low(root, next)
-                || !may_be_elsewhere(root, message, temporary_files().as_deref()));
+                || !may_be_elsewhere(root, message, temporary_files(variable).as_deref()));
         is_full.then_some(Trouble::Full)
     })
 }
@@ -122,15 +133,15 @@ fn may_be_elsewhere(root: &Path, message: &str, temporary: Option<&Path>) -> boo
 /// What SQLite says of a full disk.
 const SQLITE_FULL: &str = "database or disk is full";
 
-/// Where SQLite puts its temporary files, if the environment says where.
-fn temporary_files() -> Option<PathBuf> {
+/// Where SQLite puts its temporary files, if the environment, which `variable` looks up, says where.
+fn temporary_files(variable: impl Fn(&'static str) -> Option<OsString>) -> Option<PathBuf> {
     #[cfg(unix)]
     const NAMES: [&str; 2] = ["SQLITE_TMPDIR", "TMPDIR"];
     #[cfg(not(unix))]
     const NAMES: [&str; 2] = ["TMP", "TEMP"];
     NAMES
-        .iter()
-        .filter_map(std::env::var_os)
+        .into_iter()
+        .filter_map(variable)
         .map(PathBuf::from)
         .find(|folder| folder.is_dir())
 }
@@ -192,7 +203,7 @@ pub(crate) fn elsewhere_full(root: &Path, message: &str, next: u64) -> Option<St
     if !says_full(message) || trouble_of(root, message, next).is_some() {
         return None;
     }
-    let folder = temporary_files();
+    let folder = temporary_files(std::env::var_os);
     tracing::error!(%message, ?folder, "library: a disk is full, and it may not be the library's");
     Some(full_elsewhere(message, folder.as_deref()))
 }
