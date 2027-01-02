@@ -221,13 +221,13 @@ release builds on a virtual machine with 24 cores and 16 GB of memory, at a load
 pixels were copied twice after the decoding and no photo of this size was kept. The app holds 23 MB before, and its
 widgets and the graphics card are not in the numbers.
 
-| Zooming                    | Before | Now          |
-| -------------------------- | ------ | ------------ |
-| Into one not seen yet      | 2.7 s  | 1.7 s        |
-| Into one of the last two   | 2.8 s  | under 0.1 ms |
-| Peak memory                | 2.6 GB | 2.4 GB       |
-| Memory with a photo shown  | 1.0 GB | 1.8 GB       |
-| Memory back in the grid    | 0.2 GB | 0.2 GB       |
+| Zooming                   | Before | Now          |
+| ------------------------- | ------ | ------------ |
+| Into one not seen yet     | 2.7 s  | 1.7 s        |
+| Into one of the last two  | 2.8 s  | under 0.1 ms |
+| Peak memory               | 2.6 GB | 2.4 GB       |
+| Memory with a photo shown | 1.0 GB | 1.8 GB       |
+| Memory back in the grid   | 0.2 GB | 0.2 GB       |
 
 The times of the first row are from runs at different loads, so the copies are not all of the difference. With eight more
 of them imported at the same time, the peak was 4.6 GB: an import has an allowance of its own, which is on top. Its
