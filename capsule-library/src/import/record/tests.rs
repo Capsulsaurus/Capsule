@@ -792,18 +792,23 @@ fn a_sidecar_whose_row_is_refused_is_not_stored_twice() {
     }
 }
 
+/// Refuse the row of an asset with `bytes`, and take every other.
+fn refuse_row_of(ws: &Workspace, bytes: &[u8]) {
+    let hash = capsule_core::crypto::hash::hash_bytes(bytes).to_hex();
+    let trigger = format!(
+        "CREATE TRIGGER refuse_asset BEFORE INSERT ON assets WHEN NEW.hash_sha256 = '{hash}'
+         BEGIN SELECT RAISE(ABORT, 'injected catalog failure'); END;"
+    );
+    ws.db().connection().execute_batch(&trigger).unwrap();
+}
+
 /// The index names the photo of a sidecar whose row it took, and has no bytes for a photo whose row
 /// it refused.
 #[test]
 fn a_sidecar_of_a_photo_whose_row_is_refused_is_not_stored_twice() {
     let lib = TempDir::new().unwrap();
     let mut ws = create(lib.path());
-    let photo = capsule_core::crypto::hash::hash_bytes(b"photo").to_hex();
-    let trigger = format!(
-        "CREATE TRIGGER refuse_photo BEFORE INSERT ON assets WHEN NEW.hash_sha256 = '{photo}'
-         BEGIN SELECT RAISE(ABORT, 'injected catalog failure'); END;"
-    );
-    ws.db().connection().execute_batch(&trigger).unwrap();
+    refuse_row_of(&ws, b"photo");
     let files: [(&str, &[u8]); 2] = [("a.arw", b"photo"), ("a.xmp", b"its edits")];
     import_files(&mut ws, &files);
     let held = ws.asset_ids();
@@ -812,6 +817,29 @@ fn a_sidecar_of_a_photo_whose_row_is_refused_is_not_stored_twice() {
 
     import_files(&mut ws, &files);
     assert_eq!(ws.asset_ids(), held);
+}
+
+/// The same where the photo is made, and its row refused, by the run that meets the sidecar again. The
+/// first folder attaches the sidecar that the library had, and the others hold copies of the two.
+#[test]
+fn a_sidecar_of_a_photo_whose_row_is_refused_in_the_same_run_is_not_stored_twice() {
+    let (src, lib) = (TempDir::new().unwrap(), TempDir::new().unwrap());
+    let mut ws = create(lib.path());
+    refuse_row_of(&ws, b"photo");
+    import_files(&mut ws, &[("a.xmp", b"its edits")]);
+    let file = ws.asset_ids()[0];
+    for folder in ["x", "y", "z"].map(|name| src.path().join(name)) {
+        fs::create_dir(&folder).unwrap();
+        fs::write(folder.join("a.arw"), b"photo").unwrap();
+        fs::write(folder.join("a.xmp"), b"its edits").unwrap();
+    }
+
+    import_counting(&mut ws, src.path(), ImportMode::Copy);
+    let photo = holding(&ws, b"photo");
+    assert_eq!(photo.len(), 1);
+    assert_eq!(holding(&ws, b"its edits"), [(file, Some(photo[0].0))]);
+    let rows = ws.db().asset_ids().unwrap();
+    assert_eq!(rows, HashSet::from([file.to_string()]), "only the sidecar");
 }
 
 /// Editors write the same bytes for many photos, so without a row too a sidecar is no copy of one

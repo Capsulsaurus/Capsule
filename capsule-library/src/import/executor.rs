@@ -1387,9 +1387,9 @@ fn execute_candidate(
 
         match workspace.import_read_asset(asset_id, album_id, path, &opts, read, is_announced) {
             Ok(receipt) => {
-                decider.made(asset_id);
+                let hash = workspace.asset(&asset_id).map(|a| a.sidecar.hash);
+                decider.made(asset_id, hash);
                 if receipt.flushed {
-                    let hash = workspace.asset(&asset_id).map(|a| a.sidecar.hash);
                     record.imported(asset_id, hash);
                 } else {
                     record.leave_open();
@@ -1432,9 +1432,9 @@ fn execute_candidate(
                     _ if workspace.may_be_kept(&asset_id) => record.leave_open(),
                     _ => record.failed(asset_id, e.to_string()),
                 }
-                if workspace.asset(&asset_id).is_some() {
+                if let Some(asset) = workspace.asset(&asset_id) {
                     // Its files are in the library, so what follows takes it for imported.
-                    decider.made(asset_id);
+                    decider.made(asset_id, Some(asset.sidecar.hash));
                     copies.imported(decision, path, asset_id);
                     held.imported(path, asset_id);
                 }

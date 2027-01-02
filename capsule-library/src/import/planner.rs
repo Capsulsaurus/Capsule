@@ -872,6 +872,9 @@ type PlannedFiles = HashMap<CopyKey, PathBuf>;
 /// is of, those of that photo.
 type CopyKey = (Hash32, Option<Hash32>);
 
+/// The assets a run made, each with the hash of its bytes.
+type MadeAssets = HashMap<String, Option<Hash32>>;
+
 /// The assets of the library that its index has no row for, each as the index would tell of it
 /// ([`Workspace::settle_index`]). A file is looked for among them by the rules the index is searched by.
 ///
@@ -910,20 +913,22 @@ impl Unindexed {
         self.by_bytes.get(hash)?.first()
     }
 
-    /// Every asset with the bytes of `hash`, in the index or not, by id.
+    /// Every asset with the bytes of `hash`, in the index or not, by id. `made` are the assets of
+    /// this run, whose rows the index may have refused too.
     fn with_indexed(
         &self,
         db: &DatabaseDriver,
         hash: &Hash32,
+        made: &MadeAssets,
     ) -> Result<Vec<AttachedHash>, rusqlite::Error> {
         let mut same = db.attachments_by_hash(&hash.to_hex())?;
-        if self.is_empty() {
-            return Ok(same);
-        }
         // The index names the photo of a file, and not its bytes while that has no row.
         for file in same.iter_mut().filter(|file| file.photo_hash.is_none()) {
             let photo = file.attached_to.as_ref();
-            let bytes = photo.and_then(|photo| self.bytes_of.get(photo));
+            let bytes = photo.and_then(|photo| {
+                let made = || made.get(photo)?.as_ref();
+                self.bytes_of.get(photo).or_else(made)
+            });
             file.photo_hash = bytes.map(Hash32::to_hex);
         }
         same.extend(self.by_bytes.get(hash).into_iter().flatten().cloned());
@@ -945,9 +950,9 @@ fn held_sidecar(
     path: &Path,
     photos: &[Hash32],
     claimed: &mut HashMap<String, Vec<String>>,
-    made: &HashSet<String>,
+    made: &MadeAssets,
 ) -> Option<String> {
-    same.retain(|file| !made.contains(&file.uuid));
+    same.retain(|file| !made.contains_key(&file.uuid));
     let photos: Vec<String> = photos.iter().map(Hash32::to_hex).collect();
     let is_of = |photo: &Option<String>| photo.as_ref().is_some_and(|hash| photos.contains(hash));
     // A photo that was moved to another album left its files in the trash, and has them there too.
@@ -1007,8 +1012,9 @@ pub(crate) struct Decider<'a> {
     planned: PlannedFiles,
     /// The sidecars of the library given to a photo.
     claimed: HashMap<String, Vec<String>>,
-    /// The assets this run made. They are in the index by now, and are told of as copies of a file.
-    made: HashSet<String>,
+    /// The assets this run made, which are told of as copies of a file. They are in the index by now,
+    /// unless it refused their rows.
+    made: MadeAssets,
     /// The first of the files that are one file of an export, by which one and by their bytes.
     twins: HashMap<(PathBuf, Hash32), PathBuf>,
     /// The files an earlier run relocated, whose assets are known whatever their bytes say.
@@ -1024,7 +1030,7 @@ impl<'a> Decider<'a> {
             force: config.force_reimport_duplicates,
             planned: PlannedFiles::new(),
             claimed: HashMap::new(),
-            made: HashSet::new(),
+            made: MadeAssets::new(),
             twins: HashMap::new(),
             rejoined: None,
             unindexed: Unindexed::default(),
@@ -1081,9 +1087,9 @@ impl<'a> Decider<'a> {
         decision_of(candidate, held)
     }
 
-    /// Note that the run made `asset`.
-    pub(crate) fn made(&mut self, asset: Uuid) {
-        self.made.insert(asset.to_string());
+    /// Note that the run made `asset`, whose bytes have the hash `hash`.
+    pub(crate) fn made(&mut self, asset: Uuid, hash: Option<Hash32>) {
+        self.made.insert(asset.to_string(), hash);
     }
 
     /// The members of `candidate` that are again a file this run has: with `--force` a copy is
@@ -1186,11 +1192,11 @@ impl<'a> Decider<'a> {
             let existing = if earlier.is_some() {
                 None
             } else if role == MemberRole::Sidecar && !photos.is_empty() {
-                let same = self.unindexed.with_indexed(db, &hash)?;
+                let same = self.unindexed.with_indexed(db, &hash, &self.made)?;
                 held_sidecar(same, path, &photos, &mut self.claimed, &self.made)
             } else {
                 let indexed = db.find_by_hash(&hash.to_hex())?.map(|row| row.uuid);
-                let indexed = indexed.filter(|uuid| !self.made.contains(uuid));
+                let indexed = indexed.filter(|uuid| !self.made.contains_key(uuid));
                 indexed.or_else(|| Some(self.unindexed.find_by_hash(&hash)?.uuid.clone()))
             };
             if let Some(asset_id) = &existing

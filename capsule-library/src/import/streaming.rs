@@ -818,9 +818,9 @@ where
                 } else {
                     record.failed(asset_id, e.to_string());
                 }
-                if workspace.asset(&asset_id).is_some() {
+                if let Some(asset) = workspace.asset(&asset_id) {
                     // Its files are in the library, so what follows takes it for imported.
-                    decider.made(asset_id);
+                    decider.made(asset_id, Some(asset.sidecar.hash));
                     copies.imported(decision, path, asset_id);
                     held.imported(path, asset_id);
                 }
@@ -844,8 +844,9 @@ where
                 continue;
             }
         };
-        decider.made(asset_id);
-        record.imported(asset_id, workspace.asset(&asset_id).map(|a| a.sidecar.hash));
+        let hash = workspace.asset(&asset_id).map(|a| a.sidecar.hash);
+        decider.made(asset_id, hash);
+        record.imported(asset_id, hash);
         on_event(StreamingEvent::Imported {
             asset_id: imported.asset_id,
             source: path.clone(),
