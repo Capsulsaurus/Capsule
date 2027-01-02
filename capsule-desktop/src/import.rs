@@ -3,7 +3,8 @@
 //!
 //! The import itself is the session's ([`Session::import`]), so that the library can be looked
 //! through and culled meanwhile. The dry run reads the sources on a thread of its own, and asks the
-//! library only at its start and at its end. It gives the report of `capsule import --dry-run`.
+//! library at its start, for the originals of duplicates and of damaged files, and at its end. It gives
+//! the report of `capsule import --dry-run`.
 
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, HashMap};
@@ -23,8 +24,8 @@ use capsule_library::db::DatabaseDriver;
 use capsule_library::import::{
     BadPattern, CancellationToken, CopyOf, DefaultAlbumContext, Exclusions, ExportFound,
     FileForecast, FolderAlbums, ForeignExports, ImportActionPlan, ImportConfig, ImportRecords,
-    KnownSources, ReadingStopped, Suspect, foresee, literally, plan_by_reading_while,
-    scan_paths_watched,
+    KnownSources, ReadingStopped, SourceMetadataIndex, Suspect, foresee, literally,
+    plan_by_reading_while, scan_paths_watched,
 };
 use capsule_library::lifecycle::Workspace;
 use capsule_library::progress::{Amount, Pace, Phase, Progress, Snapshot};
@@ -305,22 +306,24 @@ pub fn check(
         let teller = Arc::clone(&tell);
         let work = move || {
             // Nothing it had is used after a crash.
-            let read = || read(&request, known, look, &stop, &progress);
-            let read = catch_unwind(AssertUnwindSafe(read)).unwrap_or_else(|_| {
+            let foretell = || foretell(&library, &request, known, look, &stop, &progress);
+            let foretold = catch_unwind(AssertUnwindSafe(foretell)).unwrap_or_else(|_| {
                 tracing::error!("a dry run crashed");
-                Err(ImportFailure::Other("the check crashed".to_owned()))
+                let crashed = "the check crashed".to_owned();
+                Some(Err(ImportFailure::Other(crashed)))
             });
-            match read {
-                Ok(Some(mut foretold)) => {
-                    name_whole_copies(&library, &mut foretold.plan.suspects, &stop, &progress);
+            match foretold {
+                Some(Ok(Some((mut read, forecast)))) => {
+                    name_whole_copies(&library, &mut read.plan.suspects, &stop, &progress);
                     if stop.is_cancelled() {
                         tell(Ok(None));
                     } else {
-                        finish(&library, foretold, tell);
+                        finish(&library, read, forecast, tell);
                     }
                 }
-                Ok(None) => tell(Ok(None)),
-                Err(failure) => tell(Err(failure)),
+                Some(Ok(None)) => tell(Ok(None)),
+                Some(Err(failure)) => tell(Err(failure)),
+                None => tracing::debug!("the library was closed during a dry run"),
             }
         };
         let thread = thread::Builder::new().name("capsule-import-check".to_owned());
@@ -330,18 +333,74 @@ pub fn check(
     })
 }
 
-/// What was read of the sources, before the library is asked where its duplicates are.
-struct Foretold {
+/// What was read of the sources.
+struct Read {
     plan: ImportActionPlan,
+    source: SourceMetadataIndex,
     folders: Option<FolderAlbums>,
     albums: Vec<(Uuid, String)>,
-    forecast: Vec<(PathBuf, FileForecast)>,
     candidates: usize,
     files: usize,
     flag: CullFlag,
 }
 
-/// The steps of `capsule import --dry-run`. `None` when it was stopped.
+/// What becomes of each file.
+type Forecast = Vec<(PathBuf, FileForecast)>;
+
+/// The steps of `capsule import --dry-run`: the files are foretold only once the library has looked at
+/// the originals of its duplicates, because that decides which of them come in. `None` when the library
+/// was closed, and nothing in it when it was stopped.
+fn foretell(
+    library: &Weak<Session>,
+    request: &Request,
+    known: KnownSources,
+    look: Look,
+    stop: &CancellationToken,
+    progress: &Progress,
+) -> Option<Result<Option<(Read, Forecast)>, ImportFailure>> {
+    let mut read = match read(request, known, look, stop, progress) {
+        Ok(Some(read)) => read,
+        Ok(None) => return Some(Ok(None)),
+        Err(failure) => return Some(Err(failure)),
+    };
+    read.plan = match look_at_originals(library, read.plan)? {
+        Ok(plan) => plan,
+        Err(failure) => return Some(Err(failure)),
+    };
+    if stop.is_cancelled() {
+        return Some(Ok(None));
+    }
+    let forecast = foresee(&read.plan, &read.source, progress);
+    Some(match forecast {
+        Ok(_) if stop.is_cancelled() => Ok(None),
+        Ok(forecast) => Ok(Some((read, forecast))),
+        Err(gone) => Err(ImportFailure::SourceGone(gone)),
+    })
+}
+
+/// Have the library look at the originals that `plan` takes files for copies of. `None` when it was
+/// closed.
+fn look_at_originals(
+    library: &Weak<Session>,
+    mut plan: ImportActionPlan,
+) -> Option<Result<ImportActionPlan, ImportFailure>> {
+    let (tell, told) = mpsc::channel();
+    let look = move |ws: &mut Workspace| {
+        let looked = plan.look_at_held(ws).map(|()| plan);
+        // The check may have crashed.
+        let _ = tell.send(looked);
+    };
+    // No handle is held during the wait: the library can be closed meanwhile.
+    library.upgrade()?.run(look).ok()?;
+    let looked = told.recv().ok()?;
+    Some(looked.map_err(|error| {
+        tracing::warn!(%error, "a dry run could not look for the originals of copies");
+        // What is left of the plan does not say what becomes of each file.
+        ImportFailure::Other(error.to_string())
+    }))
+}
+
+/// Read the sources, and plan their import by what the index says. `None` when it was stopped.
 #[tracing::instrument(skip_all, fields(sources = request.sources.len()))]
 fn read(
     request: &Request,
@@ -349,7 +408,7 @@ fn read(
     look: Look,
     stop: &CancellationToken,
     progress: &Progress,
-) -> Result<Option<Foretold>, ImportFailure> {
+) -> Result<Option<Read>, ImportFailure> {
     let import = request
         .to_import()
         .map_err(|error| ImportFailure::Other(error.to_string()))?;
@@ -389,15 +448,11 @@ fn read(
         }
         Err(error) => return Err(error.into()),
     };
-    let forecast = foresee(&plan, &source, progress).map_err(ImportFailure::SourceGone)?;
-    if stop.is_cancelled() {
-        return Ok(None);
-    }
-    Ok(Some(Foretold {
+    Ok(Some(Read {
         plan,
+        source,
         folders: config.folders,
         albums: look.albums,
-        forecast,
         candidates: scan.candidates.len(),
         files: scan.total_files(),
         flag: request.flag,
@@ -465,36 +520,29 @@ fn name_whole_copies(
 /// Ask the library which albums its duplicates are in, and tell the report.
 fn finish(
     library: &Weak<Session>,
-    foretold: Foretold,
+    read: Read,
+    forecast: Forecast,
     tell: Arc<impl Fn(End) + Send + Sync + 'static>,
 ) {
     if let Some(session) = library.upgrade() {
         // An ended session has nobody who waits.
         let _ = session.run(move |ws| {
-            let checked = report(foretold, ws);
+            let checked = report(read, forecast, ws);
             tell(Ok(Some(Box::new(checked))));
         });
     }
 }
 
-fn report(foretold: Foretold, ws: &Workspace) -> Checked {
-    let Foretold {
-        mut plan,
+fn report(read: Read, forecast: Forecast, ws: &Workspace) -> Checked {
+    let Read {
+        plan,
+        source: _,
         folders,
         albums,
-        mut forecast,
         candidates,
         files,
         flag,
-    } = foretold;
-    if let Err(error) = plan.look_at_held(ws) {
-        tracing::warn!(%error, "a dry run could not look for the originals of copies");
-    }
-    for (path, file) in &mut forecast {
-        if let Some(found) = plan.lost.get(path) {
-            *file = FileForecast::Skip(found.clone());
-        }
-    }
+    } = read;
     let folder_albums = folders.map(|folders| {
         let id = plan.album.as_ref().map(|album| album.album_id);
         let name = albums.into_iter().find(|(held, _)| Some(*held) == id);

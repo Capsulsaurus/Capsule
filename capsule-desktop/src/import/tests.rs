@@ -42,6 +42,37 @@ impl Scene {
         }
     }
 
+    /// The library closed, every file of the photo `asset` removed, and the library open again. Its
+    /// index still has the photo.
+    fn without_files_of(self, asset: &Uuid) -> Self {
+        let Self {
+            scratch, session, ..
+        } = self;
+        drop(session);
+        let path = scratch.path().join("Library");
+        let name = asset.simple().to_string();
+        let mut folders = vec![path.join("media")];
+        let mut removed = 0;
+        while let Some(folder) = folders.pop() {
+            for entry in std::fs::read_dir(folder).unwrap() {
+                let entry = entry.unwrap();
+                if entry.file_type().unwrap().is_dir() {
+                    folders.push(entry.path());
+                } else if entry.file_name().to_string_lossy().starts_with(&name) {
+                    std::fs::remove_file(entry.path()).unwrap();
+                    removed += 1;
+                }
+            }
+        }
+        assert!(removed > 1, "the original and its records");
+        let opened = library::enter(&path, Step::Unlock, "correct horse").unwrap();
+        Self {
+            session: Arc::new(opened.session),
+            events: opened.events,
+            scratch,
+        }
+    }
+
     fn new_files(&self) -> std::path::PathBuf {
         self.scratch.path().join("new")
     }
@@ -173,6 +204,59 @@ fn a_check_that_skips_imported_files_does_not_read_twice_what_the_last_one_read(
     assert_eq!(counts(&third), (3, 1));
     let afresh = scene.checked(request, KnownSources::default());
     assert_eq!(counts(&afresh), (2, 2), "it is read when nothing knows it");
+}
+
+/// Issue #2130: it was called a duplicate, and its copy too, and then it came in.
+#[test]
+fn a_photo_that_is_lost_entirely_is_foretold_as_an_import_once() {
+    let mut scene = Scene::new();
+    let request = Request {
+        folders_as_albums: true,
+        ..scene.request()
+    };
+    let mut ordinary = scene.check(
+        request.clone(),
+        KnownSources::default(),
+        &CancellationToken::new(),
+    );
+    ordinary.end().unwrap().expect("nobody stopped it");
+    let ordinary = ordinary.watch.look(some_time()).unwrap().now;
+
+    let lost = scene.new_files().join("loose.jpg");
+    let summary = scene.import(&request);
+    let mut outcomes = summary.outcomes.iter();
+    let (_, outcome) = outcomes.find(|(path, _)| path == &lost).unwrap();
+    let ImportOutcome::Imported { asset_id, .. } = *outcome else {
+        panic!("{outcome:?}");
+    };
+    scene = scene.without_files_of(&asset_id);
+    std::fs::copy(&lost, scene.new_files().join("loose copy.jpg")).unwrap();
+
+    let mut heard = scene.check(
+        request.clone(),
+        KnownSources::default(),
+        &CancellationToken::new(),
+    );
+    let report = heard.end().unwrap().expect("nobody stopped it").report;
+    let size = std::fs::metadata(&lost).unwrap().len();
+    assert_eq!((report.would_import, report.planned_bytes), (1, size));
+    let status = |status| {
+        let files = report.outcomes.iter();
+        files.filter(|file| file.status == status).count()
+    };
+    assert_eq!(status(DryRunStatus::WouldImport), 1, "{report:?}");
+    let duplicate = DryRunStatus::Not(FileImportStatus::Duplicate);
+    assert_eq!(status(duplicate), 3, "two held, one copy: {report:?}");
+    assert_eq!(report.outcomes.len(), 4);
+    let folders = &report.folder_albums.as_ref().unwrap().folders;
+    let loose = folders.iter().find(|line| line.folder.is_none()).unwrap();
+    assert_eq!(loose.files, 1, "{folders:?}");
+
+    let far = heard.watch.look(some_time()).unwrap().now;
+    assert_eq!((far.phase, far.done.files), (Phase::Dating, 1));
+    assert_eq!(far.turn, ordinary.turn, "the sources are read once");
+
+    assert_eq!(scene.import(&request).imported_count(), 1);
 }
 
 /// A video of `length` bytes, or one that was cut off there. Each `kind` is another one.
