@@ -3359,11 +3359,6 @@
     "origin": "machine",
     "source": "35091f3cbc324fd7"
   },
-  "app.import_folders.count.not_checked": {
-    "message": "破損を確認できなかったファイル: {count} ({kinds})。{command} ならさらに見つけられます。",
-    "origin": "machine",
-    "source": "54bf587e3c07f9ff"
-  },
   "app.import_folders.count.damaged": {
     "message": "読み込み済みだが画像を読み取れないもの: {count}",
     "origin": "machine",
@@ -3433,6 +3428,11 @@
     "message": "Capsuleがまだ表示できない形式: {count}",
     "origin": "machine",
     "source": "c7302795d589258c"
+  },
+  "app.import_folders.count.not_checked": {
+    "message": "破損を確認できなかったファイル: {count} ({kinds})。{command} ならさらに見つけられます。",
+    "origin": "machine",
+    "source": "54bf587e3c07f9ff"
   },
   "app.import_folders.count.not_joined": {
     "message": "読み込み済みだが対応する写真と別に表示されるもの: {count}",
@@ -4529,6 +4529,16 @@
     "origin": "machine",
     "source": "0cbaefa0aaa1ba57"
   },
+  "app.open_library.refused.another": {
+    "message": "「{name}」があった場所に別のライブラリがあります。それを開くには、そのフォルダを選んでください。",
+    "origin": "machine",
+    "source": "8816d9165f550acf"
+  },
+  "app.open_library.refused.away": {
+    "message": "「{name}」は今読み取れません。ディスクが接続されていない可能性があります。",
+    "origin": "machine",
+    "source": "05eb91425f67e3eb"
+  },
   "app.open_library.refused.in_use": {
     "message": "このライブラリは別のプログラムで開かれています（{host}のプロセス{pid}）。そちらで閉じてから、もう一度お試しください。",
     "origin": "machine",
@@ -4588,6 +4598,11 @@
     "message": "ライブラリのロックを解除",
     "origin": "machine",
     "source": "529f9a5e2c71f9f4"
+  },
+  "app.open_library.wait.title": {
+    "message": "「{name}」を開いています",
+    "origin": "machine",
+    "source": "7c21a3f5f5d189a6"
   },
   "app.open_library.welcome.description": {
     "message": "このコンピュータにあるライブラリを開くか、新しく作成してください。",
@@ -5379,6 +5394,61 @@
     "origin": "machine",
     "source": "ae7d8dfac9ff5e0f"
   },
+  "app.recent.another": {
+    "message": "このフォルダには現在、別のライブラリがあります。",
+    "origin": "machine",
+    "source": "672619be1e396be1"
+  },
+  "app.recent.choices": {
+    "message": "開いたライブラリ",
+    "origin": "machine",
+    "source": "4cbd7c6501114d45"
+  },
+  "app.recent.clear": {
+    "message": "リストを消去",
+    "origin": "machine",
+    "source": "a2a6ef6518bb3311"
+  },
+  "app.recent.failed": {
+    "message": "開いたライブラリのリストを読み取れないか、変更できませんでした: {detail}",
+    "origin": "machine",
+    "source": "0a546300a51289ae"
+  },
+  "app.recent.keep.description": {
+    "message": "あなたのファイルを読める人は、ライブラリの名前とフォルダを見ることができます。オフにするとリストが消去され、以後は残りません。",
+    "origin": "machine",
+    "source": "a7ae94d4753ed2ef"
+  },
+  "app.recent.keep.title": {
+    "message": "開いたライブラリをリストに残す",
+    "origin": "machine",
+    "source": "740ec570dd9bde93"
+  },
+  "app.recent.not_here": {
+    "message": "今は読み取れません。ディスクが接続されていない可能性があります。",
+    "origin": "machine",
+    "source": "d7db44a71bb93e09"
+  },
+  "app.recent.open_last.description": {
+    "message": "このコンピュータがライブラリを記憶していない場合は、パスフレーズが必要です。",
+    "origin": "machine",
+    "source": "2a1eeb0aba67e05e"
+  },
+  "app.recent.open_last.title": {
+    "message": "起動時に最後のライブラリを開く",
+    "origin": "machine",
+    "source": "b4f1ad310c3a30c4"
+  },
+  "app.recent.remove": {
+    "message": "「{name}」をリストから取り除く",
+    "origin": "machine",
+    "source": "f47e53123d3b1806"
+  },
+  "app.recent.title": {
+    "message": "以前に開いたライブラリ",
+    "origin": "machine",
+    "source": "c1036e632486b65e"
+  },
   "app.recently_deleted.auth.reason": {
     "message": "最近削除した写真を表示します。",
     "origin": "machine",
@@ -5728,6 +5798,11 @@
     "message": "このコンピュータの記憶から「{name}」を消去しました。",
     "origin": "machine",
     "source": "d41761820a776c70"
+  },
+  "app.remember.instead": {
+    "message": "代わりにパスフレーズを入力",
+    "origin": "machine",
+    "source": "baa964f8e54838d3"
   },
   "app.remember.not_forgotten": {
     "message": "このコンピュータはまだ「{name}」を記憶している可能性があります。",

@@ -890,6 +890,8 @@
     <string name="app_open_library_open">लाइब्रेरी खोलें…</string>
     <string name="app_open_library_passphrase_field">पासफ़्रेज़</string>
     <string name="app_open_library_passphrase_repeat">पासफ़्रेज़ दोहराएँ</string>
+    <string name="app_open_library_refused_another">“%s” की जगह अब दूसरी लाइब्रेरी है। उसे खोलने के लिए उसका फ़ोल्डर चुनें।</string>
+    <string name="app_open_library_refused_away">“%s” अभी पढ़ी नहीं जा सकती। हो सकता है कि उसकी डिस्क जुड़ी न हो।</string>
     <string name="app_open_library_refused_in_use">किसी दूसरे प्रोग्राम ने यह लाइब्रेरी खोल रखी है (%2$s पर प्रोसेस %1$s)। उसे वहाँ बंद करें, फिर दोबारा कोशिश करें।</string>
     <string name="app_open_library_refused_in_use_here">यह लाइब्रेरी पहले से Capsule की दूसरी विंडो में खुली है। उसी विंडो का इस्तेमाल करें, या उसे बंद करके दोबारा कोशिश करें।</string>
     <string name="app_open_library_refused_keys_missing">इस लाइब्रेरी की कुंजियों वाली फ़ाइल (%s) नहीं मिली। इसे लाइब्रेरी के बैकअप से वापस लाएँ, फिर दोबारा कोशिश करें।</string>
@@ -902,6 +904,7 @@
     <string name="app_open_library_unlock_action">अनलॉक करें</string>
     <string name="app_open_library_unlock_description">“%s” का पासफ़्रेज़ डालें।</string>
     <string name="app_open_library_unlock_title">लाइब्रेरी अनलॉक करें</string>
+    <string name="app_open_library_wait_title">“%s” खोली जा रही है</string>
     <string name="app_open_library_welcome_description">इस कंप्यूटर पर मौजूद लाइब्रेरी खोलें या नई बनाएँ।</string>
     <string name="app_open_library_working">लाइब्रेरी खोली जा रही है…</string>
     <string name="app_passkey_done_authenticator">यहाँ रखी गई</string>
@@ -1057,6 +1060,17 @@
     <string name="app_quota_usage_soft_limit">चेतावनी स्तर</string>
     <string name="app_quota_usage_title">उपयोग</string>
     <string name="app_quota_usage_used">उपयोग किया गया</string>
+    <string name="app_recent_another">इस फ़ोल्डर में अब दूसरी लाइब्रेरी है।</string>
+    <string name="app_recent_choices">खोली गई लाइब्रेरियाँ</string>
+    <string name="app_recent_clear">सूची साफ़ करें</string>
+    <string name="app_recent_failed">खोली गई लाइब्रेरियों की सूची पढ़ी या बदली नहीं जा सकी: %s</string>
+    <string name="app_recent_keep_description">जो भी आपकी फ़ाइलें पढ़ सकता है, वह उनके नाम और फ़ोल्डर देख सकता है। सूची साफ़ करने और आगे कोई सूची न रखने के लिए इसे बंद करें।</string>
+    <string name="app_recent_keep_title">खोली गई लाइब्रेरियों की सूची रखें</string>
+    <string name="app_recent_not_here">अभी पढ़ी नहीं जा सकती। हो सकता है कि इसकी डिस्क जुड़ी न हो।</string>
+    <string name="app_recent_open_last_description">जब तक यह कंप्यूटर लाइब्रेरी को याद न रखे, उसका पासफ़्रेज़ फिर भी ज़रूरी है।</string>
+    <string name="app_recent_open_last_title">शुरू होने पर पिछली लाइब्रेरी खोलें</string>
+    <string name="app_recent_remove">“%s” को सूची से हटाएँ</string>
+    <string name="app_recent_title">पहले खोली गईं</string>
     <string name="app_recently_deleted_auth_reason">अपनी हाल ही में हटाई गई फ़ोटो देखें।</string>
     <string name="app_recently_deleted_empty_description">हटाई गई Capsule फ़ोटो रिकवरी के लिए यहाँ दिखाई देती हैं।</string>
     <string name="app_recently_deleted_empty_title">हाल ही में कुछ नहीं हटाया गया</string>
@@ -1127,6 +1141,7 @@
     <string name="app_remember_forget_message">इसके बाद इसे खोलने के लिए पासफ़्रेज़ चाहिए होगा। लाइब्रेरी में कुछ नहीं बदलता।</string>
     <string name="app_remember_forget_title">इस कंप्यूटर पर “%s” को भूल जाएँ?</string>
     <string name="app_remember_forgotten">यह कंप्यूटर “%s” को भूल गया है।</string>
+    <string name="app_remember_instead">इसके बजाय पासफ़्रेज़ डालें</string>
     <string name="app_remember_not_forgotten">हो सकता है इस कंप्यूटर को “%s” अब भी याद हो।</string>
     <string name="app_remember_not_now">इस कंप्यूटर को यह लाइब्रेरी याद है, लेकिन अभी इसे खोल नहीं सकता।</string>
     <string name="app_remember_offer">इस कंप्यूटर पर याद रखें</string>

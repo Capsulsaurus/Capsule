@@ -890,6 +890,8 @@
     <string name="app_open_library_open">Abrir fototeca…</string>
     <string name="app_open_library_passphrase_field">Frase de contraseña</string>
     <string name="app_open_library_passphrase_repeat">Repetir la frase de contraseña</string>
+    <string name="app_open_library_refused_another">Hay otra fototeca donde estaba «%s». Para abrir esa, elige su carpeta.</string>
+    <string name="app_open_library_refused_away">«%s» no se puede leer ahora. Puede que su disco no esté conectado.</string>
     <string name="app_open_library_refused_in_use">Otro programa tiene abierta esta fototeca (proceso %1$s en %2$s). Ciérrala allí e inténtalo de nuevo.</string>
     <string name="app_open_library_refused_in_use_here">Esta fototeca ya está abierta en otra ventana de Capsule. Usa esa ventana, o ciérrala e inténtalo de nuevo.</string>
     <string name="app_open_library_refused_keys_missing">Falta el archivo que contiene las claves de esta fototeca (%s). Recupéralo de una copia de seguridad de la fototeca e inténtalo de nuevo.</string>
@@ -902,6 +904,7 @@
     <string name="app_open_library_unlock_action">Desbloquear</string>
     <string name="app_open_library_unlock_description">Introduce la frase de contraseña de «%s».</string>
     <string name="app_open_library_unlock_title">Desbloquear fototeca</string>
+    <string name="app_open_library_wait_title">Abriendo «%s»</string>
     <string name="app_open_library_welcome_description">Abre la fototeca de este ordenador o crea una nueva.</string>
     <string name="app_open_library_working">Abriendo la fototeca…</string>
     <string name="app_passkey_done_authenticator">Guardada en</string>
@@ -1057,6 +1060,17 @@
     <string name="app_quota_usage_soft_limit">Nivel de aviso</string>
     <string name="app_quota_usage_title">Uso</string>
     <string name="app_quota_usage_used">Usado</string>
+    <string name="app_recent_another">Ahora hay otra fototeca en esta carpeta.</string>
+    <string name="app_recent_choices">Fototecas abiertas</string>
+    <string name="app_recent_clear">Vaciar la lista</string>
+    <string name="app_recent_failed">No se pudo leer o cambiar la lista de fototecas abiertas: %s</string>
+    <string name="app_recent_keep_description">Quien pueda leer tus archivos puede ver sus nombres y carpetas. Desactívalo para vaciar la lista y no guardar ninguna.</string>
+    <string name="app_recent_keep_title">Mantener una lista de las fototecas abiertas</string>
+    <string name="app_recent_not_here">No se puede leer ahora. Puede que su disco no esté conectado.</string>
+    <string name="app_recent_open_last_description">Su frase de contraseña sigue siendo necesaria, salvo que este ordenador recuerde la fototeca.</string>
+    <string name="app_recent_open_last_title">Abrir la última fototeca al iniciar</string>
+    <string name="app_recent_remove">Quitar «%s» de la lista</string>
+    <string name="app_recent_title">Abiertas antes</string>
     <string name="app_recently_deleted_auth_reason">Ver tus fotos eliminadas recientemente.</string>
     <string name="app_recently_deleted_empty_description">Las fotos de Capsule eliminadas aparecen aquí para que puedas recuperarlas.</string>
     <string name="app_recently_deleted_empty_title">No hay elementos eliminados recientemente</string>
@@ -1127,6 +1141,7 @@
     <string name="app_remember_forget_message">A partir de entonces necesitarás su frase de contraseña para abrirla. Nada cambia en la fototeca.</string>
     <string name="app_remember_forget_title">¿Olvidar «%s» en este ordenador?</string>
     <string name="app_remember_forgotten">Este ordenador ha olvidado «%s».</string>
+    <string name="app_remember_instead">Introducir la frase de contraseña</string>
     <string name="app_remember_not_forgotten">Puede que este ordenador todavía recuerde «%s».</string>
     <string name="app_remember_not_now">Este ordenador recuerda esta fototeca, pero ahora no puede abrirla.</string>
     <string name="app_remember_offer">Recordar en este ordenador</string>

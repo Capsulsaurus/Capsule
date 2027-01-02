@@ -890,6 +890,8 @@
     <string name="app_open_library_open">ライブラリを開く…</string>
     <string name="app_open_library_passphrase_field">パスフレーズ</string>
     <string name="app_open_library_passphrase_repeat">パスフレーズ（確認）</string>
+    <string name="app_open_library_refused_another">「%s」があった場所に別のライブラリがあります。それを開くには、そのフォルダを選んでください。</string>
+    <string name="app_open_library_refused_away">「%s」は今読み取れません。ディスクが接続されていない可能性があります。</string>
     <string name="app_open_library_refused_in_use">このライブラリは別のプログラムで開かれています（%2$sのプロセス%1$s）。そちらで閉じてから、もう一度お試しください。</string>
     <string name="app_open_library_refused_in_use_here">このライブラリは、Capsuleの別のウィンドウですでに開かれています。そのウィンドウを使うか、閉じてからもう一度お試しください。</string>
     <string name="app_open_library_refused_keys_missing">このライブラリの鍵が入ったファイル（%s）が見つかりません。ライブラリのバックアップから元に戻して、もう一度お試しください。</string>
@@ -902,6 +904,7 @@
     <string name="app_open_library_unlock_action">ロックを解除</string>
     <string name="app_open_library_unlock_description">「%s」のパスフレーズを入力してください。</string>
     <string name="app_open_library_unlock_title">ライブラリのロックを解除</string>
+    <string name="app_open_library_wait_title">「%s」を開いています</string>
     <string name="app_open_library_welcome_description">このコンピュータにあるライブラリを開くか、新しく作成してください。</string>
     <string name="app_open_library_working">ライブラリを開いています…</string>
     <string name="app_passkey_done_authenticator">保存先</string>
@@ -1057,6 +1060,17 @@
     <string name="app_quota_usage_soft_limit">警告レベル</string>
     <string name="app_quota_usage_title">使用状況</string>
     <string name="app_quota_usage_used">使用済み</string>
+    <string name="app_recent_another">このフォルダには現在、別のライブラリがあります。</string>
+    <string name="app_recent_choices">開いたライブラリ</string>
+    <string name="app_recent_clear">リストを消去</string>
+    <string name="app_recent_failed">開いたライブラリのリストを読み取れないか、変更できませんでした: %s</string>
+    <string name="app_recent_keep_description">あなたのファイルを読める人は、ライブラリの名前とフォルダを見ることができます。オフにするとリストが消去され、以後は残りません。</string>
+    <string name="app_recent_keep_title">開いたライブラリをリストに残す</string>
+    <string name="app_recent_not_here">今は読み取れません。ディスクが接続されていない可能性があります。</string>
+    <string name="app_recent_open_last_description">このコンピュータがライブラリを記憶していない場合は、パスフレーズが必要です。</string>
+    <string name="app_recent_open_last_title">起動時に最後のライブラリを開く</string>
+    <string name="app_recent_remove">「%s」をリストから取り除く</string>
+    <string name="app_recent_title">以前に開いたライブラリ</string>
     <string name="app_recently_deleted_auth_reason">最近削除した写真を表示します。</string>
     <string name="app_recently_deleted_empty_description">削除した Capsule の写真は、復元できるようここに表示されます。</string>
     <string name="app_recently_deleted_empty_title">最近削除した項目なし</string>
@@ -1127,6 +1141,7 @@
     <string name="app_remember_forget_message">以後、開くにはパスフレーズが必要です。ライブラリの内容は変わりません。</string>
     <string name="app_remember_forget_title">このコンピュータの記憶から「%s」を消去しますか？</string>
     <string name="app_remember_forgotten">このコンピュータの記憶から「%s」を消去しました。</string>
+    <string name="app_remember_instead">代わりにパスフレーズを入力</string>
     <string name="app_remember_not_forgotten">このコンピュータはまだ「%s」を記憶している可能性があります。</string>
     <string name="app_remember_not_now">このコンピュータはこのライブラリを記憶していますが、今は開けません。</string>
     <string name="app_remember_offer">このコンピュータに記憶する</string>

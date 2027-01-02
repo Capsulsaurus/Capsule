@@ -3359,11 +3359,6 @@
     "origin": "machine",
     "source": "35091f3cbc324fd7"
   },
-  "app.import_folders.count.not_checked": {
-    "message": "Impossible de vérifier s'ils sont endommagés : {count} ({kinds}). {command} en trouve davantage.",
-    "origin": "machine",
-    "source": "54bf587e3c07f9ff"
-  },
   "app.import_folders.count.damaged": {
     "message": "Importés, mais l’image est illisible : {count}",
     "origin": "machine",
@@ -3433,6 +3428,11 @@
     "message": "Dans un format que Capsule ne peut pas encore afficher : {count}",
     "origin": "machine",
     "source": "c7302795d589258c"
+  },
+  "app.import_folders.count.not_checked": {
+    "message": "Impossible de vérifier s'ils sont endommagés : {count} ({kinds}). {command} en trouve davantage.",
+    "origin": "machine",
+    "source": "54bf587e3c07f9ff"
   },
   "app.import_folders.count.not_joined": {
     "message": "Importés, mais affichés séparément de leur photo : {count}",
@@ -4529,6 +4529,16 @@
     "origin": "machine",
     "source": "0cbaefa0aaa1ba57"
   },
+  "app.open_library.refused.another": {
+    "message": "Une autre photothèque se trouve à la place de « {name} ». Pour l’ouvrir, choisissez son dossier.",
+    "origin": "machine",
+    "source": "8816d9165f550acf"
+  },
+  "app.open_library.refused.away": {
+    "message": "« {name} » ne peut pas être lue pour le moment. Son disque n’est peut-être pas connecté.",
+    "origin": "machine",
+    "source": "05eb91425f67e3eb"
+  },
   "app.open_library.refused.in_use": {
     "message": "Un autre programme utilise cette photothèque (processus {pid} sur {host}). Fermez-la dans ce programme, puis réessayez.",
     "origin": "machine",
@@ -4588,6 +4598,11 @@
     "message": "Déverrouiller la photothèque",
     "origin": "machine",
     "source": "529f9a5e2c71f9f4"
+  },
+  "app.open_library.wait.title": {
+    "message": "Ouverture de « {name} »",
+    "origin": "machine",
+    "source": "7c21a3f5f5d189a6"
   },
   "app.open_library.welcome.description": {
     "message": "Ouvrez la photothèque de cet ordinateur ou créez-en une.",
@@ -5379,6 +5394,61 @@
     "origin": "machine",
     "source": "ae7d8dfac9ff5e0f"
   },
+  "app.recent.another": {
+    "message": "Une autre photothèque se trouve maintenant dans ce dossier.",
+    "origin": "machine",
+    "source": "672619be1e396be1"
+  },
+  "app.recent.choices": {
+    "message": "Photothèques ouvertes",
+    "origin": "machine",
+    "source": "4cbd7c6501114d45"
+  },
+  "app.recent.clear": {
+    "message": "Effacer la liste",
+    "origin": "machine",
+    "source": "a2a6ef6518bb3311"
+  },
+  "app.recent.failed": {
+    "message": "La liste des photothèques ouvertes n’a pas pu être lue ou modifiée : {detail}",
+    "origin": "machine",
+    "source": "0a546300a51289ae"
+  },
+  "app.recent.keep.description": {
+    "message": "Toute personne pouvant lire vos fichiers peut voir leurs noms et leurs dossiers. Désactivez cette option pour effacer la liste et ne plus en garder.",
+    "origin": "machine",
+    "source": "a7ae94d4753ed2ef"
+  },
+  "app.recent.keep.title": {
+    "message": "Lister les photothèques ouvertes",
+    "origin": "machine",
+    "source": "740ec570dd9bde93"
+  },
+  "app.recent.not_here": {
+    "message": "Lecture impossible pour le moment. Son disque n’est peut-être pas connecté.",
+    "origin": "machine",
+    "source": "d7db44a71bb93e09"
+  },
+  "app.recent.open_last.description": {
+    "message": "Sa phrase secrète reste nécessaire, sauf si cet ordinateur se souvient de la photothèque.",
+    "origin": "machine",
+    "source": "2a1eeb0aba67e05e"
+  },
+  "app.recent.open_last.title": {
+    "message": "Ouvrir la dernière photothèque au démarrage",
+    "origin": "machine",
+    "source": "b4f1ad310c3a30c4"
+  },
+  "app.recent.remove": {
+    "message": "Retirer « {name} » de la liste",
+    "origin": "machine",
+    "source": "f47e53123d3b1806"
+  },
+  "app.recent.title": {
+    "message": "Déjà ouvertes",
+    "origin": "machine",
+    "source": "c1036e632486b65e"
+  },
   "app.recently_deleted.auth.reason": {
     "message": "Afficher vos photos supprimées récemment.",
     "origin": "machine",
@@ -5728,6 +5798,11 @@
     "message": "Cet ordinateur a oublié « {name} ».",
     "origin": "machine",
     "source": "d41761820a776c70"
+  },
+  "app.remember.instead": {
+    "message": "Saisir plutôt la phrase secrète",
+    "origin": "machine",
+    "source": "baa964f8e54838d3"
   },
   "app.remember.not_forgotten": {
     "message": "Cet ordinateur se souvient peut-être encore de « {name} ».",

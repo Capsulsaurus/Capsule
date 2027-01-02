@@ -3359,11 +3359,6 @@
     "origin": "machine",
     "source": "35091f3cbc324fd7"
   },
-  "app.import_folders.count.not_checked": {
-    "message": "손상 여부를 확인할 수 없었던 파일: {count} ({kinds}). {command} 명령은 더 많이 찾아냅니다.",
-    "origin": "machine",
-    "source": "54bf587e3c07f9ff"
-  },
   "app.import_folders.count.damaged": {
     "message": "가져왔지만 이미지를 읽을 수 없음: {count}",
     "origin": "machine",
@@ -3433,6 +3428,11 @@
     "message": "Capsule이 아직 표시할 수 없는 형식: {count}",
     "origin": "machine",
     "source": "c7302795d589258c"
+  },
+  "app.import_folders.count.not_checked": {
+    "message": "손상 여부를 확인할 수 없었던 파일: {count} ({kinds}). {command} 명령은 더 많이 찾아냅니다.",
+    "origin": "machine",
+    "source": "54bf587e3c07f9ff"
   },
   "app.import_folders.count.not_joined": {
     "message": "가져왔지만 해당 사진과 따로 표시됨: {count}",
@@ -4529,6 +4529,16 @@
     "origin": "machine",
     "source": "0cbaefa0aaa1ba57"
   },
+  "app.open_library.refused.another": {
+    "message": "‘{name}’ 보관함이 있던 위치에 다른 보관함이 있습니다. 그 보관함을 열려면 해당 폴더를 선택하세요.",
+    "origin": "machine",
+    "source": "8816d9165f550acf"
+  },
+  "app.open_library.refused.away": {
+    "message": "지금은 ‘{name}’ 보관함을 읽을 수 없습니다. 디스크가 연결되어 있지 않을 수 있습니다.",
+    "origin": "machine",
+    "source": "05eb91425f67e3eb"
+  },
   "app.open_library.refused.in_use": {
     "message": "다른 프로그램에서 이 보관함을 열고 있습니다({host}의 프로세스 {pid}). 그곳에서 닫은 다음 다시 시도하세요.",
     "origin": "machine",
@@ -4588,6 +4598,11 @@
     "message": "보관함 잠금 해제",
     "origin": "machine",
     "source": "529f9a5e2c71f9f4"
+  },
+  "app.open_library.wait.title": {
+    "message": "‘{name}’ 여는 중",
+    "origin": "machine",
+    "source": "7c21a3f5f5d189a6"
   },
   "app.open_library.welcome.description": {
     "message": "이 컴퓨터에 있는 보관함을 열거나 새로 만드세요.",
@@ -5379,6 +5394,61 @@
     "origin": "machine",
     "source": "ae7d8dfac9ff5e0f"
   },
+  "app.recent.another": {
+    "message": "이제 이 폴더에는 다른 보관함이 있습니다.",
+    "origin": "machine",
+    "source": "672619be1e396be1"
+  },
+  "app.recent.choices": {
+    "message": "연 보관함",
+    "origin": "machine",
+    "source": "4cbd7c6501114d45"
+  },
+  "app.recent.clear": {
+    "message": "목록 지우기",
+    "origin": "machine",
+    "source": "a2a6ef6518bb3311"
+  },
+  "app.recent.failed": {
+    "message": "연 보관함의 목록을 읽거나 변경할 수 없습니다: {detail}",
+    "origin": "machine",
+    "source": "0a546300a51289ae"
+  },
+  "app.recent.keep.description": {
+    "message": "내 파일을 읽을 수 있는 사람은 보관함의 이름과 폴더를 볼 수 있습니다. 끄면 목록이 지워지고 더 이상 남지 않습니다.",
+    "origin": "machine",
+    "source": "a7ae94d4753ed2ef"
+  },
+  "app.recent.keep.title": {
+    "message": "연 보관함을 목록에 남기기",
+    "origin": "machine",
+    "source": "740ec570dd9bde93"
+  },
+  "app.recent.not_here": {
+    "message": "지금은 읽을 수 없습니다. 디스크가 연결되어 있지 않을 수 있습니다.",
+    "origin": "machine",
+    "source": "d7db44a71bb93e09"
+  },
+  "app.recent.open_last.description": {
+    "message": "이 컴퓨터가 보관함을 기억하지 않으면 암호문이 여전히 필요합니다.",
+    "origin": "machine",
+    "source": "2a1eeb0aba67e05e"
+  },
+  "app.recent.open_last.title": {
+    "message": "시작할 때 마지막 보관함 열기",
+    "origin": "machine",
+    "source": "b4f1ad310c3a30c4"
+  },
+  "app.recent.remove": {
+    "message": "목록에서 ‘{name}’ 제거",
+    "origin": "machine",
+    "source": "f47e53123d3b1806"
+  },
+  "app.recent.title": {
+    "message": "이전에 연 보관함",
+    "origin": "machine",
+    "source": "c1036e632486b65e"
+  },
   "app.recently_deleted.auth.reason": {
     "message": "최근 삭제된 사진을 봅니다.",
     "origin": "machine",
@@ -5728,6 +5798,11 @@
     "message": "이 컴퓨터가 ‘{name}’을(를) 잊었습니다.",
     "origin": "machine",
     "source": "d41761820a776c70"
+  },
+  "app.remember.instead": {
+    "message": "대신 암호문 입력",
+    "origin": "machine",
+    "source": "baa964f8e54838d3"
   },
   "app.remember.not_forgotten": {
     "message": "이 컴퓨터가 아직 ‘{name}’을(를) 기억할 수 있습니다.",

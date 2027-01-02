@@ -890,6 +890,8 @@
     <string name="app_open_library_open">Открыть медиатеку…</string>
     <string name="app_open_library_passphrase_field">Парольная фраза</string>
     <string name="app_open_library_passphrase_repeat">Повторите парольную фразу</string>
+    <string name="app_open_library_refused_another">На месте «%s» теперь другая медиатека. Чтобы открыть её, выберите её папку.</string>
+    <string name="app_open_library_refused_away">«%s» сейчас не читается. Возможно, её диск не подключён.</string>
     <string name="app_open_library_refused_in_use">Медиатека открыта в другой программе (процесс %1$s на %2$s). Закройте её там и повторите попытку.</string>
     <string name="app_open_library_refused_in_use_here">Эта медиатека уже открыта в другом окне Capsule. Перейдите в то окно или закройте его и повторите попытку.</string>
     <string name="app_open_library_refused_keys_missing">Отсутствует файл с ключами этой медиатеки (%s). Восстановите его из резервной копии медиатеки и повторите попытку.</string>
@@ -902,6 +904,7 @@
     <string name="app_open_library_unlock_action">Разблокировать</string>
     <string name="app_open_library_unlock_description">Введите парольную фразу для «%s».</string>
     <string name="app_open_library_unlock_title">Разблокировка медиатеки</string>
+    <string name="app_open_library_wait_title">Открытие «%s»</string>
     <string name="app_open_library_welcome_description">Откройте медиатеку на этом компьютере или создайте новую.</string>
     <string name="app_open_library_working">Открытие медиатеки…</string>
     <string name="app_passkey_done_authenticator">Хранится в</string>
@@ -1057,6 +1060,17 @@
     <string name="app_quota_usage_soft_limit">Уровень предупреждения</string>
     <string name="app_quota_usage_title">Использование</string>
     <string name="app_quota_usage_used">Использовано</string>
+    <string name="app_recent_another">В этой папке теперь другая медиатека.</string>
+    <string name="app_recent_choices">Открытые медиатеки</string>
+    <string name="app_recent_clear">Очистить список</string>
+    <string name="app_recent_failed">Не удалось прочитать или изменить список открытых медиатек: %s</string>
+    <string name="app_recent_keep_description">Их имена и папки видны всем, кто может читать ваши файлы. Выключите, чтобы очистить список и больше его не вести.</string>
+    <string name="app_recent_keep_title">Вести список открытых медиатек</string>
+    <string name="app_recent_not_here">Сейчас не читается. Возможно, её диск не подключён.</string>
+    <string name="app_recent_open_last_description">Её парольная фраза всё равно нужна, если этот компьютер не помнит медиатеку.</string>
+    <string name="app_recent_open_last_title">Открывать последнюю медиатеку при запуске</string>
+    <string name="app_recent_remove">Убрать «%s» из списка</string>
+    <string name="app_recent_title">Открытые ранее</string>
     <string name="app_recently_deleted_auth_reason">Просмотр недавно удалённых фото.</string>
     <string name="app_recently_deleted_empty_description">Удалённые фото Capsule появляются здесь, чтобы их можно было восстановить.</string>
     <string name="app_recently_deleted_empty_title">Нет недавно удалённых</string>
@@ -1127,6 +1141,7 @@
     <string name="app_remember_forget_message">После этого для открытия понадобится парольная фраза. В самой медиатеке ничего не изменится.</string>
     <string name="app_remember_forget_title">Забыть «%s» на этом компьютере?</string>
     <string name="app_remember_forgotten">Этот компьютер забыл «%s».</string>
+    <string name="app_remember_instead">Ввести парольную фразу</string>
     <string name="app_remember_not_forgotten">Возможно, этот компьютер всё ещё помнит «%s».</string>
     <string name="app_remember_not_now">Этот компьютер помнит эту медиатеку, но сейчас не может её открыть.</string>
     <string name="app_remember_offer">Запомнить на этом компьютере</string>

@@ -3359,11 +3359,6 @@
     "origin": "machine",
     "source": "35091f3cbc324fd7"
   },
-  "app.import_folders.count.not_checked": {
-    "message": "क्षति के लिए जाँचे नहीं जा सके: {count} ({kinds})। {command} और भी ढूँढता है।",
-    "origin": "machine",
-    "source": "54bf587e3c07f9ff"
-  },
   "app.import_folders.count.damaged": {
     "message": "इंपोर्ट हुईं, पर चित्र पढ़ा नहीं जा सकता: {count}",
     "origin": "machine",
@@ -3433,6 +3428,11 @@
     "message": "ऐसे फ़ॉर्मैट में, जिसे Capsule अभी नहीं दिखा सकता: {count}",
     "origin": "machine",
     "source": "c7302795d589258c"
+  },
+  "app.import_folders.count.not_checked": {
+    "message": "क्षति के लिए जाँचे नहीं जा सके: {count} ({kinds})। {command} और भी ढूँढता है।",
+    "origin": "machine",
+    "source": "54bf587e3c07f9ff"
   },
   "app.import_folders.count.not_joined": {
     "message": "इंपोर्ट हुईं, पर अपनी फ़ोटो से अलग दिखती हैं: {count}",
@@ -4529,6 +4529,16 @@
     "origin": "machine",
     "source": "0cbaefa0aaa1ba57"
   },
+  "app.open_library.refused.another": {
+    "message": "“{name}” की जगह अब दूसरी लाइब्रेरी है। उसे खोलने के लिए उसका फ़ोल्डर चुनें।",
+    "origin": "machine",
+    "source": "8816d9165f550acf"
+  },
+  "app.open_library.refused.away": {
+    "message": "“{name}” अभी पढ़ी नहीं जा सकती। हो सकता है कि उसकी डिस्क जुड़ी न हो।",
+    "origin": "machine",
+    "source": "05eb91425f67e3eb"
+  },
   "app.open_library.refused.in_use": {
     "message": "किसी दूसरे प्रोग्राम ने यह लाइब्रेरी खोल रखी है ({host} पर प्रोसेस {pid})। उसे वहाँ बंद करें, फिर दोबारा कोशिश करें।",
     "origin": "machine",
@@ -4588,6 +4598,11 @@
     "message": "लाइब्रेरी अनलॉक करें",
     "origin": "machine",
     "source": "529f9a5e2c71f9f4"
+  },
+  "app.open_library.wait.title": {
+    "message": "“{name}” खोली जा रही है",
+    "origin": "machine",
+    "source": "7c21a3f5f5d189a6"
   },
   "app.open_library.welcome.description": {
     "message": "इस कंप्यूटर पर मौजूद लाइब्रेरी खोलें या नई बनाएँ।",
@@ -5379,6 +5394,61 @@
     "origin": "machine",
     "source": "ae7d8dfac9ff5e0f"
   },
+  "app.recent.another": {
+    "message": "इस फ़ोल्डर में अब दूसरी लाइब्रेरी है।",
+    "origin": "machine",
+    "source": "672619be1e396be1"
+  },
+  "app.recent.choices": {
+    "message": "खोली गई लाइब्रेरियाँ",
+    "origin": "machine",
+    "source": "4cbd7c6501114d45"
+  },
+  "app.recent.clear": {
+    "message": "सूची साफ़ करें",
+    "origin": "machine",
+    "source": "a2a6ef6518bb3311"
+  },
+  "app.recent.failed": {
+    "message": "खोली गई लाइब्रेरियों की सूची पढ़ी या बदली नहीं जा सकी: {detail}",
+    "origin": "machine",
+    "source": "0a546300a51289ae"
+  },
+  "app.recent.keep.description": {
+    "message": "जो भी आपकी फ़ाइलें पढ़ सकता है, वह उनके नाम और फ़ोल्डर देख सकता है। सूची साफ़ करने और आगे कोई सूची न रखने के लिए इसे बंद करें।",
+    "origin": "machine",
+    "source": "a7ae94d4753ed2ef"
+  },
+  "app.recent.keep.title": {
+    "message": "खोली गई लाइब्रेरियों की सूची रखें",
+    "origin": "machine",
+    "source": "740ec570dd9bde93"
+  },
+  "app.recent.not_here": {
+    "message": "अभी पढ़ी नहीं जा सकती। हो सकता है कि इसकी डिस्क जुड़ी न हो।",
+    "origin": "machine",
+    "source": "d7db44a71bb93e09"
+  },
+  "app.recent.open_last.description": {
+    "message": "जब तक यह कंप्यूटर लाइब्रेरी को याद न रखे, उसका पासफ़्रेज़ फिर भी ज़रूरी है।",
+    "origin": "machine",
+    "source": "2a1eeb0aba67e05e"
+  },
+  "app.recent.open_last.title": {
+    "message": "शुरू होने पर पिछली लाइब्रेरी खोलें",
+    "origin": "machine",
+    "source": "b4f1ad310c3a30c4"
+  },
+  "app.recent.remove": {
+    "message": "“{name}” को सूची से हटाएँ",
+    "origin": "machine",
+    "source": "f47e53123d3b1806"
+  },
+  "app.recent.title": {
+    "message": "पहले खोली गईं",
+    "origin": "machine",
+    "source": "c1036e632486b65e"
+  },
   "app.recently_deleted.auth.reason": {
     "message": "अपनी हाल ही में हटाई गई फ़ोटो देखें।",
     "origin": "machine",
@@ -5728,6 +5798,11 @@
     "message": "यह कंप्यूटर “{name}” को भूल गया है।",
     "origin": "machine",
     "source": "d41761820a776c70"
+  },
+  "app.remember.instead": {
+    "message": "इसके बजाय पासफ़्रेज़ डालें",
+    "origin": "machine",
+    "source": "baa964f8e54838d3"
   },
   "app.remember.not_forgotten": {
     "message": "हो सकता है इस कंप्यूटर को “{name}” अब भी याद हो।",

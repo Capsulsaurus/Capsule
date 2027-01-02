@@ -890,6 +890,8 @@
     <string name="app_open_library_open">開啟圖庫⋯</string>
     <string name="app_open_library_passphrase_field">密碼短語</string>
     <string name="app_open_library_passphrase_repeat">再次輸入密碼短語</string>
+    <string name="app_open_library_refused_another">「%s」原來的位置現在是另一個圖庫。若要開啟它，請選擇其檔案夾。</string>
+    <string name="app_open_library_refused_away">現在無法讀取「%s」。其磁碟可能未連接。</string>
     <string name="app_open_library_refused_in_use">另一個程式正在使用此圖庫（%2$s 上的程序 %1$s）。請在那裡關閉它，然後再試一次。</string>
     <string name="app_open_library_refused_in_use_here">此圖庫已在另一個 Capsule 視窗中打開。請使用那個視窗，或將其關閉後再試一次。</string>
     <string name="app_open_library_refused_keys_missing">存放此圖庫密鑰的檔案（%s）不見了。請從圖庫的備份中還原它，然後再試一次。</string>
@@ -902,6 +904,7 @@
     <string name="app_open_library_unlock_action">解鎖</string>
     <string name="app_open_library_unlock_description">請輸入「%s」的密碼短語。</string>
     <string name="app_open_library_unlock_title">解鎖圖庫</string>
+    <string name="app_open_library_wait_title">正在開啟「%s」</string>
     <string name="app_open_library_welcome_description">開啟這部電腦上的圖庫，或建立新的圖庫。</string>
     <string name="app_open_library_working">正在開啟圖庫⋯</string>
     <string name="app_passkey_done_authenticator">儲存位置</string>
@@ -1057,6 +1060,17 @@
     <string name="app_quota_usage_soft_limit">警告門檻</string>
     <string name="app_quota_usage_title">用量</string>
     <string name="app_quota_usage_used">已使用</string>
+    <string name="app_recent_another">此檔案夾中現在是另一個圖庫。</string>
+    <string name="app_recent_choices">開啟過的圖庫</string>
+    <string name="app_recent_clear">清除列表</string>
+    <string name="app_recent_failed">無法讀取或更改開啟過的圖庫列表：%s</string>
+    <string name="app_recent_keep_description">能讀取你檔案的人可以看到它們的名稱和檔案夾。關閉此項會清除列表，並且不再保留。</string>
+    <string name="app_recent_keep_title">列出開啟過的圖庫</string>
+    <string name="app_recent_not_here">現在無法讀取。其磁碟可能未連接。</string>
+    <string name="app_recent_open_last_description">除非這部電腦記住了該圖庫，否則仍需要其密碼短語。</string>
+    <string name="app_recent_open_last_title">啟動時開啟上次的圖庫</string>
+    <string name="app_recent_remove">從列表中移除「%s」</string>
+    <string name="app_recent_title">先前開啟過</string>
     <string name="app_recently_deleted_auth_reason">檢視您最近刪除的照片。</string>
     <string name="app_recently_deleted_empty_description">已刪除的 Capsule 照片會顯示在這裡以供復原。</string>
     <string name="app_recently_deleted_empty_title">沒有最近刪除的項目</string>
@@ -1127,6 +1141,7 @@
     <string name="app_remember_forget_message">之後需要密碼短語才能打開它。圖庫中的內容不會改變。</string>
     <string name="app_remember_forget_title">在這部電腦上忘記「%s」？</string>
     <string name="app_remember_forgotten">這部電腦已忘記「%s」。</string>
+    <string name="app_remember_instead">改為輸入密碼短語</string>
     <string name="app_remember_not_forgotten">這部電腦可能仍記得「%s」。</string>
     <string name="app_remember_not_now">這部電腦記住了此圖庫，但現在無法打開。</string>
     <string name="app_remember_offer">在這部電腦上記住</string>
