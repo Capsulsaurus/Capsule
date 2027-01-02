@@ -1866,7 +1866,7 @@ fn a_full_disk_that_is_not_the_librarys_is_named_as_such() {
         Err(error) => error.to_string(),
     };
     assert!(
-        told.contains("a disk is full, and not that of the library"),
+        told.contains("a disk is full, and it is not known which"),
         "{told}"
     );
 }

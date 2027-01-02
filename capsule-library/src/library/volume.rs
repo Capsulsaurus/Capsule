@@ -105,40 +105,34 @@ const LEAST_ROOM: u64 = 16 * 1024 * 1024;
 pub(crate) fn trouble_of(root: &Path, message: &str, next: u64) -> Option<Trouble> {
     trouble(root).or_else(|| {
         let is_full = says_full(message)
-            && (says_quota(message) || is_low(root, next) || !may_be_elsewhere(root, message));
+            && (says_quota(message)
+                || is_low(root, next)
+                || !may_be_elsewhere(root, message, temporary_files().as_deref()));
         is_full.then_some(Trouble::Full)
     })
 }
 
 /// Whether the write that failed with `message`, of a full disk, may have been to another volume than
 /// that of the library at `root`. Capsule writes to the library only. SQLite, which does not say which
-/// file it was, also writes temporary files.
-fn may_be_elsewhere(root: &Path, message: &str) -> bool {
-    message.contains(SQLITE_FULL) && !is_same_volume(root, &temporary_files())
+/// file it was, also writes `temporary` files, whose folder is not always known.
+fn may_be_elsewhere(root: &Path, message: &str, temporary: Option<&Path>) -> bool {
+    message.contains(SQLITE_FULL) && !temporary.is_some_and(|folder| is_same_volume(root, folder))
 }
 
 /// What SQLite says of a full disk.
 const SQLITE_FULL: &str = "database or disk is full";
 
-/// Where SQLite puts its temporary files: the first folder of its list that takes files.
-#[cfg(unix)]
-fn temporary_files() -> PathBuf {
-    use rustix::fs::{Access, access};
-
-    ["SQLITE_TMPDIR", "TMPDIR"]
+/// Where SQLite puts its temporary files, if the environment says where.
+fn temporary_files() -> Option<PathBuf> {
+    #[cfg(unix)]
+    const NAMES: [&str; 2] = ["SQLITE_TMPDIR", "TMPDIR"];
+    #[cfg(not(unix))]
+    const NAMES: [&str; 2] = ["TMP", "TEMP"];
+    NAMES
         .iter()
         .filter_map(std::env::var_os)
         .map(PathBuf::from)
-        .chain(["/var/tmp", "/usr/tmp", "/tmp"].map(PathBuf::from))
-        .find(|folder| {
-            folder.is_dir() && access(folder, Access::WRITE_OK | Access::EXEC_OK).is_ok()
-        })
-        .unwrap_or_else(|| PathBuf::from("."))
-}
-
-#[cfg(not(unix))]
-fn temporary_files() -> PathBuf {
-    std::env::temp_dir()
+        .find(|folder| folder.is_dir())
 }
 
 /// Whether two folders are on one volume. `false` where that cannot be told.
@@ -191,7 +185,7 @@ pub(crate) fn no_more_files(available: u64) -> String {
     )
 }
 
-/// What to tell of a failure with `message` when the disk that is full is not the library's. It
+/// What to tell of a failure with `message` when the disk that is full may not be the library's. It
 /// may be that where the catalog puts its temporary files, which is named if it is full. `None` where
 /// that is not what happened.
 pub(crate) fn elsewhere_full(root: &Path, message: &str, next: u64) -> Option<String> {
@@ -199,13 +193,14 @@ pub(crate) fn elsewhere_full(root: &Path, message: &str, next: u64) -> Option<St
         return None;
     }
     let folder = temporary_files();
-    tracing::error!(%message, ?folder, "library: a disk is full, and it is not the library's");
-    Some(full_elsewhere(message, &folder))
+    tracing::error!(%message, ?folder, "library: a disk is full, and it may not be the library's");
+    Some(full_elsewhere(message, folder.as_deref()))
 }
 
-/// [`elsewhere_full`], where temporary files are put in `folder`.
-fn full_elsewhere(message: &str, folder: &Path) -> String {
-    if is_low(folder, 0) || trouble_in(folder) == Some(Trouble::Full) {
+/// [`elsewhere_full`], where temporary files are put in `folder`, if that is known.
+fn full_elsewhere(message: &str, folder: Option<&Path>) -> String {
+    let is_full = |folder: &&Path| is_low(folder, 0) || trouble_in(folder) == Some(Trouble::Full);
+    if let Some(folder) = folder.filter(is_full) {
         return format!(
             "the disk for temporary files is full ({}), and not that of the library. Free some \
              space there and run the same command again",
@@ -213,8 +208,9 @@ fn full_elsewhere(message: &str, folder: &Path) -> String {
         );
     }
     format!(
-        "a disk is full, and not that of the library, which has room ({message}). It may be the one \
-         the system puts temporary files on. Free some space there and run the same command again"
+        "a disk is full, and it is not known which ({message}). That of the library shows room and \
+         takes files now. It may be the one the system puts temporary files on. Free some space \
+         there and run the same command again"
     )
 }
 

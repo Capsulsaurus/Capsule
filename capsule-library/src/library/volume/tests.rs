@@ -52,7 +52,7 @@ fn a_volume_with_room_is_not_blamed_for_a_full_disk() {
     let message = "database or disk is full";
     assert_eq!(trouble_of(dir.path(), message, 0), None);
     let told = elsewhere_full(dir.path(), message, 0).unwrap();
-    assert!(told.contains("not that of the library"), "{told}");
+    assert!(told.contains("it is not known which"), "{told}");
     // More than any volume has left: what failed did not fit, though the trial does again.
     let full = Some(Trouble::Full);
     assert_eq!(trouble_of(dir.path(), message, u64::MAX), full);
@@ -70,10 +70,10 @@ fn another_disk_is_not_blamed_for_a_write_to_the_librarys() {
     crate::library::space::room::say(dir.path(), 8 << 30);
     let failed = io::Error::from_raw_os_error(FULL).to_string();
     let sqlite = "database or disk is full";
-    assert!(may_be_elsewhere(dir.path(), sqlite) != is_same_volume(dir.path(), &temporary_files()));
-    set_apart(dir.path());
-    assert!(may_be_elsewhere(dir.path(), sqlite));
-    assert!(!may_be_elsewhere(dir.path(), &failed));
+    let on_the_same = Some(dir.path());
+    assert!(!may_be_elsewhere(dir.path(), sqlite, on_the_same));
+    assert!(may_be_elsewhere(dir.path(), sqlite, None));
+    assert!(!may_be_elsewhere(dir.path(), &failed, None));
     assert_eq!(trouble(dir.path()), None);
     assert_eq!(elsewhere_full(dir.path(), &failed, 0), None);
     let told = volume_failure(dir.path(), &failed).unwrap();
@@ -106,13 +106,17 @@ fn only_a_disk_that_is_full_is_named_as_full() {
     let message = "database or disk is full";
     let folder = tempfile::tempdir().unwrap();
     let name = folder.path().display().to_string();
-    let told = full_elsewhere(message, folder.path());
-    assert!(
-        told.contains("It may be") && !told.contains(&name),
-        "{told}"
-    );
+    for told in [
+        full_elsewhere(message, Some(folder.path())),
+        full_elsewhere(message, None),
+    ] {
+        assert!(
+            told.contains("It may be") && !told.contains(&name),
+            "{told}"
+        );
+    }
     fail(folder.path(), FULL, 0);
-    let told = full_elsewhere(message, folder.path());
+    let told = full_elsewhere(message, Some(folder.path()));
     assert!(told.contains("the disk for temporary files is full") && told.contains(&name));
 }
 
