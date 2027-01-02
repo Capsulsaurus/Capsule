@@ -1435,8 +1435,10 @@ fn with_a_copy_in_another_album() -> (Fixture, Uuid, Uuid, Uuid) {
     (lib, file, entry, copy)
 }
 
-fn in_days(days: i64) -> Timestamp {
-    Timestamp::now() + SignedDuration::from_hours(24 * days)
+/// `days` after the last delete of `id`.
+fn days_after(ws: &Workspace, id: &Uuid, days: i64) -> Timestamp {
+    let (deleted, ..) = last_delete(ws.asset(id).unwrap()).unwrap();
+    deleted + SignedDuration::from_hours(24 * days)
 }
 
 fn expired_at(ws: &Workspace, now: Timestamp) -> BTreeSet<Uuid> {
@@ -1454,7 +1456,7 @@ fn a_copy_that_was_deleted_is_not_made_again() {
         if by_hand {
             lib.ws.purge(&copy).unwrap();
         } else {
-            let then = in_days(31);
+            let then = days_after(&lib.ws, &copy, 31);
             assert_eq!(expired_at(&lib.ws, then), BTreeSet::from([copy]));
             lib.ws.purge_at(&copy, then).unwrap();
         }
@@ -1484,7 +1486,7 @@ fn a_copy_that_was_deleted_is_not_made_again() {
         has_none(&ws, &moved);
         ws.set_caption(&moved, "another").unwrap();
         has_none(&ws, &moved);
-        assert!(expired_at(&ws, in_days(366)).contains(&file));
+        assert!(expired_at(&ws, days_after(&ws, &file, 366)).contains(&file));
         assert_eq!(ws.verify(&moved).unwrap(), VerifyOutcome::Accept);
     }
 }
@@ -1570,13 +1572,13 @@ fn a_file_left_in_the_trash_waits_for_a_photo_that_is_there_too() {
         // The departed entry has 30 days, and the photo 60.
         for days in [1, 31, 59] {
             assert_eq!(
-                expired_at(&lib.ws, in_days(days)),
+                expired_at(&lib.ws, days_after(&lib.ws, &photo, days)),
                 BTreeSet::new(),
                 "{what}"
             );
         }
         if purges {
-            let then = in_days(61);
+            let then = days_after(&lib.ws, &photo, 61);
             assert_eq!(expired_at(&lib.ws, then), way, "{what}");
             for id in &way {
                 lib.ws.purge_at(id, then).unwrap();
@@ -1591,7 +1593,11 @@ fn a_file_left_in_the_trash_waits_for_a_photo_that_is_there_too() {
         assert_eq!(fs::read(kept).unwrap(), b"a.dop", "{what}");
         assert_eq!(left(&lib.ws, &photo), [], "{what}");
         way.remove(&photo);
-        assert_eq!(expired_at(&lib.ws, in_days(61)), way, "{what}");
+        assert_eq!(
+            expired_at(&lib.ws, days_after(&lib.ws, &photo, 61)),
+            way,
+            "{what}"
+        );
     }
 }
 
@@ -1607,6 +1613,9 @@ fn a_file_that_was_deleted_alone_does_not_wait_for_its_photo() {
         }
         lib.ws.soft_delete(&file, 30).unwrap();
         lib.ws.soft_delete(&photo, 60).unwrap();
-        assert_eq!(expired_at(&lib.ws, in_days(31)), BTreeSet::from([file]));
+        assert_eq!(
+            expired_at(&lib.ws, days_after(&lib.ws, &photo, 31)),
+            BTreeSet::from([file])
+        );
     }
 }
