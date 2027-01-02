@@ -672,8 +672,14 @@ impl Strings {
         self.with("app.import_folders.stopped.source_gone", &path)
     }
 
+    /// What the library's disk lacks. One that refuses files while it shows room does not take more
+    /// once a little is freed, so that is not what is advised.
     fn no_space(&self, space: NotEnoughSpace, size: Size) -> String {
         let (needed, available) = (size(space.needed), size(space.available));
+        if space.no_more_files {
+            let available = [("available", Value::Str(&available))];
+            return self.with("app.import_folders.stopped.no_more_files", &available);
+        }
         let both = [
             ("needed", Value::Str(&needed)),
             ("available", Value::Str(&available)),

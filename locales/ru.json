@@ -3359,11 +3359,6 @@
     "origin": "machine",
     "source": "35091f3cbc324fd7"
   },
-  "app.import_folders.count.not_checked": {
-    "message": "Не удалось проверить на повреждения: {count} ({kinds}). {command} находит больше.",
-    "origin": "machine",
-    "source": "54bf587e3c07f9ff"
-  },
   "app.import_folders.count.damaged": {
     "message": "Импортировано, но изображение не читается: {count}",
     "origin": "machine",
@@ -3433,6 +3428,11 @@
     "message": "В формате, который Capsule пока не показывает: {count}",
     "origin": "machine",
     "source": "c7302795d589258c"
+  },
+  "app.import_folders.count.not_checked": {
+    "message": "Не удалось проверить на повреждения: {count} ({kinds}). {command} находит больше.",
+    "origin": "machine",
+    "source": "54bf587e3c07f9ff"
   },
   "app.import_folders.count.not_joined": {
     "message": "Импортировано, но показано отдельно от своего фото: {count}",
@@ -3653,6 +3653,11 @@
     "message": "Импортировать",
     "origin": "machine",
     "source": "2cff9baabf56ca00"
+  },
+  "app.import_folders.stopped.no_more_files": {
+    "message": "Диск медиатеки больше не принимает файлы, хотя показывает, что свободно {available}. Возможно, достигнут предел числа файлов, на диске Btrfs не осталось места для его собственных служебных данных или исчерпана ваша квота. Освободить немного места может быть недостаточно: удалите с диска ненужные файлы или снимки файловой системы и продолжите.",
+    "origin": "machine",
+    "source": "a5e88da5a595776b"
   },
   "app.import_folders.stopped.no_space": {
     "message": "Диск медиатеки заполнен. Нужно {needed}, свободно {available}. Освободите место и продолжите.",

@@ -3,6 +3,7 @@
 //! What a write failed with often reaches the caller as text, after a catalog or a codec had it. So
 //! whoever has to know whether to go on writes a file of its own and looks at that.
 
+use std::ffi::OsString;
 use std::fs::{self, File};
 use std::io::{self, ErrorKind, Write as _};
 use std::path::{Path, PathBuf};
@@ -100,12 +101,76 @@ const LEAST_ROOM: u64 = 16 * 1024 * 1024;
 
 /// What is wrong with the volume of the library at `root`, after something failed with `message` that
 /// was to write `next` bytes. The volume is tried first. What failed was removed by then, so there may
-/// be room for the trial again; a message of a full disk is believed only if there is little else.
+/// be room for the trial again. A message of a full disk is then believed, unless the disk may be
+/// another and this one has room.
 pub(crate) fn trouble_of(root: &Path, message: &str, next: u64) -> Option<Trouble> {
+    trouble_given(root, message, next, std::env::var_os)
+}
+
+/// [`trouble_of`], where `variable` looks up the environment.
+fn trouble_given(
+    root: &Path,
+    message: &str,
+    next: u64,
+    variable: impl Fn(&'static str) -> Option<OsString>,
+) -> Option<Trouble> {
     trouble(root).or_else(|| {
-        let is_full = says_full(message) && (says_quota(message) || is_low(root, next));
+        let is_full = says_full(message)
+            && (says_quota(message)
+                || is_low(root, next)
+                || !may_be_elsewhere(root, message, temporary_files(variable).as_deref()));
         is_full.then_some(Trouble::Full)
     })
+}
+
+/// Whether the write that failed with `message`, of a full disk, may have been to another volume than
+/// that of the library at `root`. Capsule writes to the library only. SQLite, which does not say which
+/// file it was, also writes `temporary` files, whose folder is not always known.
+fn may_be_elsewhere(root: &Path, message: &str, temporary: Option<&Path>) -> bool {
+    message.contains(SQLITE_FULL) && !temporary.is_some_and(|folder| is_same_volume(root, folder))
+}
+
+/// What SQLite says of a full disk.
+const SQLITE_FULL: &str = "database or disk is full";
+
+/// Where SQLite puts its temporary files, if the environment, which `variable` looks up, says where.
+fn temporary_files(variable: impl Fn(&'static str) -> Option<OsString>) -> Option<PathBuf> {
+    #[cfg(unix)]
+    const NAMES: [&str; 2] = ["SQLITE_TMPDIR", "TMPDIR"];
+    #[cfg(not(unix))]
+    const NAMES: [&str; 2] = ["TMP", "TEMP"];
+    NAMES
+        .into_iter()
+        .filter_map(variable)
+        .map(PathBuf::from)
+        .find(|folder| folder.is_dir())
+}
+
+/// Whether two folders are on one volume. `false` where that cannot be told.
+fn is_same_volume(one: &Path, other: &Path) -> bool {
+    !faults::are_apart(one) && is_on_one_volume(one, other).unwrap_or(false)
+}
+
+/// By the device. The subvolumes of a Btrfs volume are a device each, and are known by their space,
+/// which they share to the block.
+#[cfg(unix)]
+fn is_on_one_volume(one: &Path, other: &Path) -> io::Result<bool> {
+    use std::os::unix::fs::MetadataExt as _;
+
+    if fs::metadata(one)?.dev() == fs::metadata(other)?.dev() {
+        return Ok(true);
+    }
+    let space = |folder: &Path| {
+        rustix::fs::statvfs(folder).map(|stat| (stat.f_frsize, stat.f_blocks, stat.f_bfree))
+    };
+    Ok(space(one)? == space(other)?)
+}
+
+/// By the drive or the share.
+#[cfg(not(unix))]
+fn is_on_one_volume(one: &Path, other: &Path) -> io::Result<bool> {
+    let (one, other) = (fs::canonicalize(one)?, fs::canonicalize(other)?);
+    Ok(one.components().next() == other.components().next())
 }
 
 /// Whether the volume of `folder` has little beside the next `next` bytes.
@@ -131,35 +196,33 @@ pub(crate) fn no_more_files(available: u64) -> String {
     )
 }
 
-/// What to tell of a failure with `message` when the disk that is full is not the library's. It
-/// may be that where the catalog puts its temporary files, which is named if it is full. `None` where that is not what happened.
+/// What to tell of a failure with `message` when the disk that is full may not be the library's. It
+/// may be that where the catalog puts its temporary files, which is named if it is full. `None` where
+/// that is not what happened.
 pub(crate) fn elsewhere_full(root: &Path, message: &str, next: u64) -> Option<String> {
     if !says_full(message) || trouble_of(root, message, next).is_some() {
         return None;
     }
-    let folder = ["SQLITE_TMPDIR", "TMPDIR", "TMP"]
-        .iter()
-        .find_map(std::env::var_os)
-        .map(PathBuf::from);
-    tracing::error!(%message, ?folder, "library: a disk is full, and it is not the library's");
+    let folder = temporary_files(std::env::var_os);
+    tracing::error!(%message, ?folder, "library: a disk is full, and it may not be the library's");
     Some(full_elsewhere(message, folder.as_deref()))
 }
 
-/// [`elsewhere_full`], where temporary files are put in `folder`, if the user said where.
+/// [`elsewhere_full`], where temporary files are put in `folder`, if that is known.
 fn full_elsewhere(message: &str, folder: Option<&Path>) -> String {
     let is_full = |folder: &&Path| is_low(folder, 0) || trouble_in(folder) == Some(Trouble::Full);
-    match folder.filter(is_full) {
-        Some(folder) => format!(
+    if let Some(folder) = folder.filter(is_full) {
+        return format!(
             "the disk for temporary files is full ({}), and not that of the library. Free some \
              space there and run the same command again",
             folder.display()
-        ),
-        None => format!(
-            "a disk is full, and not that of the library, which has room ({message}). It may be the \
-             one the system puts temporary files on. Free some space there and run the same command \
-             again"
-        ),
+        );
     }
+    format!(
+        "a disk is full, and it is not known which ({message}). That of the library shows room and \
+         takes files now. It may be the one the system puts temporary files on. Free some space \
+         there and run the same command again"
+    )
 }
 
 /// What to tell of a failure with `message` of work on the library at `root`, such as opening it,
@@ -236,8 +299,7 @@ pub(crate) fn says_full(message: &str) -> bool {
     const CODES: &[i32] = &[28, 69];
     #[cfg(not(unix))]
     const CODES: &[i32] = &[39, 112, 1295]; // ERROR_HANDLE_DISK_FULL, ERROR_DISK_FULL, quota
-    // What SQLite says of it.
-    message.contains("database or disk is full")
+    message.contains(SQLITE_FULL)
         || message.contains(&io::Error::from(ErrorKind::StorageFull).to_string())
         || CODES
             .iter()
@@ -254,6 +316,11 @@ pub(crate) mod faults {
     #[expect(clippy::unnecessary_wraps, reason = "a test makes it fail")]
     pub(crate) fn check(_: &Path) -> io::Result<()> {
         Ok(())
+    }
+
+    #[inline]
+    pub(crate) fn are_apart(_: &Path) -> bool {
+        false
     }
 }
 

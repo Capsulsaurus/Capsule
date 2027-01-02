@@ -3359,11 +3359,6 @@
     "origin": "machine",
     "source": "35091f3cbc324fd7"
   },
-  "app.import_folders.count.not_checked": {
-    "message": "No se pudo comprobar si están dañados: {count} ({kinds}). {command} encuentra más.",
-    "origin": "machine",
-    "source": "54bf587e3c07f9ff"
-  },
   "app.import_folders.count.damaged": {
     "message": "Importados, pero la imagen no se puede leer: {count}",
     "origin": "machine",
@@ -3433,6 +3428,11 @@
     "message": "En un formato que Capsule aún no puede mostrar: {count}",
     "origin": "machine",
     "source": "c7302795d589258c"
+  },
+  "app.import_folders.count.not_checked": {
+    "message": "No se pudo comprobar si están dañados: {count} ({kinds}). {command} encuentra más.",
+    "origin": "machine",
+    "source": "54bf587e3c07f9ff"
   },
   "app.import_folders.count.not_joined": {
     "message": "Importados, pero se muestran separados de su foto: {count}",
@@ -3653,6 +3653,11 @@
     "message": "Importar",
     "origin": "machine",
     "source": "2cff9baabf56ca00"
+  },
+  "app.import_folders.stopped.no_more_files": {
+    "message": "El disco de la fototeca no admite más archivos, aunque muestra {available} libres. Puede que haya alcanzado su límite de número de archivos, que a un disco Btrfs no le quede sitio para sus propios registros o que hayas agotado tu cuota. Liberar un poco de espacio quizá no baste: elimina de ahí archivos o instantáneas que no necesites y continúa.",
+    "origin": "machine",
+    "source": "a5e88da5a595776b"
   },
   "app.import_folders.stopped.no_space": {
     "message": "El disco de la fototeca está lleno. Se necesitan {needed} y hay {available} libres. Libera espacio y continúa.",

@@ -1169,14 +1169,23 @@ fn a_failure_at_any_step_loses_no_file() {
     }
 }
 
-/// Every file has one outcome, and it says where the file is.
+/// Every file has one outcome, and it says where the file is. Those that a run stopped by a full disk
+/// did not reach are counted and lie where they were.
 fn assert_told_truly(
     fixture: &Fixture,
     files: &[(&str, Vec<u8>)],
     summary: &ImportExecutionSummary,
     when: &str,
 ) {
-    assert_eq!(summary.outcomes.len(), files.len(), "{when}: {summary:?}");
+    let told = summary.outcomes.len() + summary.not_reached;
+    assert_eq!(told, files.len(), "{when}: {summary:?}");
+    let is_full = matches!(summary.stopped, Some(ImportStop::NoSpace(_)));
+    assert!(is_full || summary.not_reached == 0, "{when}: {summary:?}");
+    let is_told = |path: &Path| summary.outcomes.iter().any(|(told, _)| told == path);
+    for (name, _) in files {
+        let path = fixture.source().join(name);
+        assert!(is_told(&path) || path.is_file(), "{when}: {name}");
+    }
     for (path, outcome) in &summary.outcomes {
         assert!(path.starts_with(fixture.source()));
         match outcome {

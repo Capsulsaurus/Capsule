@@ -719,6 +719,7 @@
     <string name="app_import_folders_running_hint">يمكنك في هذه الأثناء متابعة تصفّح صورك ووضع العلامات عليها.</string>
     <string name="app_import_folders_show_new">عرض الصور الجديدة</string>
     <string name="app_import_folders_start">استيراد</string>
+    <string name="app_import_folders_stopped_no_more_files">لم يعد قرص المكتبة يقبل ملفات جديدة، مع أنه يُظهر أن المتاح %s. ربما بلغ الحد الأقصى لعدد الملفات، أو لم تبقَ في قرص Btrfs مساحة لسجلاته الخاصة، أو استُنفدت حصتك. قد لا يكفي توفير مساحة صغيرة: أزل من القرص ملفات أو لقطات لنظام الملفات لا تحتاج إليها، ثم تابع.</string>
     <string name="app_import_folders_stopped_no_space">قرص المكتبة ممتلئ. يلزم %1$s والمتاح %2$s. وفّر مساحة ثم تابع.</string>
     <string name="app_import_folders_stopped_source_gone">لم يعد %s موجودًا، لذا لا يمكن متابعة الاستيراد. أعد توصيله ثم تابع.</string>
     <string name="app_import_folders_stopped_source_gone_at">حدث ذلك عند %s أو بالقرب منه. إذا تكرر ذلك هناك في كل مرة، فاستبعد هذا الملف أو مجلده.</string>

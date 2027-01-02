@@ -3359,11 +3359,6 @@
     "origin": "machine",
     "source": "35091f3cbc324fd7"
   },
-  "app.import_folders.count.not_checked": {
-    "message": "无法检查是否损坏：{count}（{kinds}）。{command} 能发现更多问题。",
-    "origin": "machine",
-    "source": "54bf587e3c07f9ff"
-  },
   "app.import_folders.count.damaged": {
     "message": "已导入，但无法读取图像：{count}",
     "origin": "machine",
@@ -3433,6 +3428,11 @@
     "message": "Capsule 尚无法显示的格式：{count}",
     "origin": "machine",
     "source": "c7302795d589258c"
+  },
+  "app.import_folders.count.not_checked": {
+    "message": "无法检查是否损坏：{count}（{kinds}）。{command} 能发现更多问题。",
+    "origin": "machine",
+    "source": "54bf587e3c07f9ff"
   },
   "app.import_folders.count.not_joined": {
     "message": "已导入，但与所属照片分开显示：{count}",
@@ -3653,6 +3653,11 @@
     "message": "导入",
     "origin": "machine",
     "source": "2cff9baabf56ca00"
+  },
+  "app.import_folders.stopped.no_more_files": {
+    "message": "资料库所在磁盘显示可用 {available}，但不再接受新文件。可能是文件数量已达上限、Btrfs 磁盘没有空间存放自身的管理数据，或者你的配额已用完。只腾出少量空间可能没有用：请删除该磁盘上不需要的文件或快照，然后继续。",
+    "origin": "machine",
+    "source": "a5e88da5a595776b"
   },
   "app.import_folders.stopped.no_space": {
     "message": "资料库所在磁盘已满。需要 {needed}，可用 {available}。请腾出空间，然后继续。",

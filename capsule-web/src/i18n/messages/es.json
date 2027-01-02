@@ -730,6 +730,7 @@
   "app.import_folders.running.hint": "Mientras tanto, puedes seguir viendo y marcando tus fotos.",
   "app.import_folders.show_new": "Mostrar fotos nuevas",
   "app.import_folders.start": "Importar",
+  "app.import_folders.stopped.no_more_files": "El disco de la fototeca no admite más archivos, aunque muestra {available} libres. Puede que haya alcanzado su límite de número de archivos, que a un disco Btrfs no le quede sitio para sus propios registros o que hayas agotado tu cuota. Liberar un poco de espacio quizá no baste: elimina de ahí archivos o instantáneas que no necesites y continúa.",
   "app.import_folders.stopped.no_space": "El disco de la fototeca está lleno. Se necesitan {needed} y hay {available} libres. Libera espacio y continúa.",
   "app.import_folders.stopped.source_gone": "{path} ya no está, así que la importación no puede seguir. Vuelve a conectarlo y continúa.",
   "app.import_folders.stopped.source_gone_at": "Ocurrió en {file} o cerca. Si ocurre ahí cada vez, omite ese archivo o su carpeta.",

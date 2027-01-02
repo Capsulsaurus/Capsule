@@ -719,6 +719,7 @@
     <string name="app_import_folders_running_hint">Enquanto isso, você pode continuar vendo e marcando suas fotos.</string>
     <string name="app_import_folders_show_new">Mostrar fotos novas</string>
     <string name="app_import_folders_start">Importar</string>
+    <string name="app_import_folders_stopped_no_more_files">O disco da biblioteca não aceita mais arquivos, embora mostre %s livres. Ele pode ter atingido o limite de número de arquivos, um disco Btrfs pode estar sem espaço para os próprios registros ou sua cota pode ter se esgotado. Liberar um pouco de espaço pode não resolver: remova dali arquivos ou snapshots de que você não precisa e continue.</string>
     <string name="app_import_folders_stopped_no_space">O disco da biblioteca está cheio. São necessários %1$s e há %2$s livres. Libere espaço e continue.</string>
     <string name="app_import_folders_stopped_source_gone">%s não está mais lá, então a importação não pode seguir. Conecte de novo e continue.</string>
     <string name="app_import_folders_stopped_source_gone_at">Aconteceu em %s ou perto dele. Se acontecer ali todas as vezes, deixe de fora esse arquivo ou a pasta dele.</string>

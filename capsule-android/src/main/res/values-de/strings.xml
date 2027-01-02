@@ -719,6 +719,7 @@
     <string name="app_import_folders_running_hint">Du kannst deine Fotos währenddessen weiter durchsehen und markieren.</string>
     <string name="app_import_folders_show_new">Neue Fotos anzeigen</string>
     <string name="app_import_folders_start">Importieren</string>
+    <string name="app_import_folders_stopped_no_more_files">Der Datenträger der Mediathek nimmt keine weiteren Dateien auf, obwohl %s als frei angezeigt werden. Vielleicht ist die Höchstzahl an Dateien erreicht, ein Btrfs-Datenträger hat keinen Platz mehr für seine eigenen Verwaltungsdaten oder dein Kontingent ist aufgebraucht. Etwas Platz zu schaffen hilft möglicherweise nicht: Entferne dort Dateien oder Snapshots, die du nicht brauchst, und setze dann fort.</string>
     <string name="app_import_folders_stopped_no_space">Der Datenträger der Mediathek ist voll. Benötigt werden %1$s, frei sind %2$s. Schaffe Platz und setze dann fort.</string>
     <string name="app_import_folders_stopped_source_gone">%s ist nicht mehr da, daher kann der Import nicht weiterlaufen. Verbinde den Ordner wieder und setze dann fort.</string>
     <string name="app_import_folders_stopped_source_gone_at">Es geschah bei oder nahe %s. Wenn es dort jedes Mal geschieht, lass diese Datei oder ihren Ordner aus.</string>

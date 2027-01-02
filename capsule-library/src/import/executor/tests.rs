@@ -1847,6 +1847,7 @@ fn a_full_disk_that_is_not_the_librarys_is_named_as_such() {
     let src = TempDir::new().unwrap();
     let lib_dir = TempDir::new().unwrap();
     let mut ws = signed_workspace(lib_dir.path());
+    crate::library::volume::faults::set_apart(lib_dir.path());
     let planned = planned_photos(src.path(), &ws, ImportMode::Copy);
     let db = ws.db().connection();
     // A few rows would fit in the pages there are, so each brings more than fits.
@@ -1865,7 +1866,7 @@ fn a_full_disk_that_is_not_the_librarys_is_named_as_such() {
         Err(error) => error.to_string(),
     };
     assert!(
-        told.contains("a disk is full, and not that of the library"),
+        told.contains("a disk is full, and it is not known which"),
         "{told}"
     );
 }

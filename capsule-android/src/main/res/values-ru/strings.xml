@@ -719,6 +719,7 @@
     <string name="app_import_folders_running_hint">Тем временем можно продолжать просматривать и отмечать фото.</string>
     <string name="app_import_folders_show_new">Показать новые фото</string>
     <string name="app_import_folders_start">Импортировать</string>
+    <string name="app_import_folders_stopped_no_more_files">Диск медиатеки больше не принимает файлы, хотя показывает, что свободно %s. Возможно, достигнут предел числа файлов, на диске Btrfs не осталось места для его собственных служебных данных или исчерпана ваша квота. Освободить немного места может быть недостаточно: удалите с диска ненужные файлы или снимки файловой системы и продолжите.</string>
     <string name="app_import_folders_stopped_no_space">Диск медиатеки заполнен. Нужно %1$s, свободно %2$s. Освободите место и продолжите.</string>
     <string name="app_import_folders_stopped_source_gone">%s больше не доступен, поэтому импорт не может продолжаться. Подключите его снова и продолжите.</string>
     <string name="app_import_folders_stopped_source_gone_at">Это произошло на файле %s или рядом с ним. Если это происходит там каждый раз, исключите этот файл или его папку.</string>

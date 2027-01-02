@@ -2895,6 +2895,10 @@
     "message": "Import",
     "context": "Button (verb) that starts the import."
   },
+  "app.import_folders.stopped.no_more_files": {
+    "message": "The library's disk takes no more files, although it shows {available} free. It may have reached its limit on the number of files, a Btrfs disk may have no room left for its own records, or your quota may be used up. Freeing a little space may not help: remove files or snapshots there that you don't need, then continue.",
+    "context": "Why an import stopped when the library's disk refuses new files although it shows free space. {available} is an amount of data. A snapshot is one of a file system, and a quota is a user's share of the disk."
+  },
   "app.import_folders.stopped.no_space": {
     "message": "The library's disk is full. This needs {needed}, and {available} is free. Make room, then continue.",
     "context": "Why an import stopped or did not start. {needed} and {available} are amounts of data."

@@ -1,6 +1,6 @@
 //! Failures that a test puts in the way of every write to a library.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard, PoisonError};
@@ -38,4 +38,19 @@ pub(crate) fn check(path: &Path) -> io::Result<()> {
         return Ok(());
     }
     Err(io::Error::from_raw_os_error(*code))
+}
+
+/// The libraries whose temporary files are said to be on another volume.
+static APART: Mutex<BTreeSet<PathBuf>> = Mutex::new(BTreeSet::new());
+
+/// Say that temporary files are on another volume than the library at `root`. On the disk of a test
+/// they are mostly on the same.
+pub(crate) fn set_apart(root: &Path) {
+    let mut apart = APART.lock().unwrap_or_else(PoisonError::into_inner);
+    apart.insert(root.to_path_buf());
+}
+
+pub(crate) fn are_apart(root: &Path) -> bool {
+    let apart = APART.lock().unwrap_or_else(PoisonError::into_inner);
+    apart.contains(root)
 }

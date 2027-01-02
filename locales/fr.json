@@ -3359,11 +3359,6 @@
     "origin": "machine",
     "source": "35091f3cbc324fd7"
   },
-  "app.import_folders.count.not_checked": {
-    "message": "Impossible de vérifier s'ils sont endommagés : {count} ({kinds}). {command} en trouve davantage.",
-    "origin": "machine",
-    "source": "54bf587e3c07f9ff"
-  },
   "app.import_folders.count.damaged": {
     "message": "Importés, mais l’image est illisible : {count}",
     "origin": "machine",
@@ -3433,6 +3428,11 @@
     "message": "Dans un format que Capsule ne peut pas encore afficher : {count}",
     "origin": "machine",
     "source": "c7302795d589258c"
+  },
+  "app.import_folders.count.not_checked": {
+    "message": "Impossible de vérifier s'ils sont endommagés : {count} ({kinds}). {command} en trouve davantage.",
+    "origin": "machine",
+    "source": "54bf587e3c07f9ff"
   },
   "app.import_folders.count.not_joined": {
     "message": "Importés, mais affichés séparément de leur photo : {count}",
@@ -3653,6 +3653,11 @@
     "message": "Importer",
     "origin": "machine",
     "source": "2cff9baabf56ca00"
+  },
+  "app.import_folders.stopped.no_more_files": {
+    "message": "Le disque de la photothèque n’accepte plus de fichiers, bien qu’il indique {available} libres. Il a peut-être atteint sa limite de nombre de fichiers, un disque Btrfs n’a peut-être plus de place pour ses propres données de gestion, ou votre quota est peut-être épuisé. Libérer un peu d’espace peut ne pas suffire : supprimez-y des fichiers ou des instantanés dont vous n’avez pas besoin, puis continuez.",
+    "origin": "machine",
+    "source": "a5e88da5a595776b"
   },
   "app.import_folders.stopped.no_space": {
     "message": "Le disque de la photothèque est plein. Il faut {needed} et {available} sont libres. Libérez de l’espace, puis continuez.",
