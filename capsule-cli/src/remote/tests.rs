@@ -1999,6 +1999,42 @@ fn a_restore_that_only_brings_a_file_sends_the_mark_of_its_copy() {
     );
 }
 
+/// A restore that also gives the photo a copy of a file ends in the mark of that copy. When it could not
+/// be sent, the same command again sends both records and signs nothing.
+#[tokio::test]
+async fn a_restore_with_a_marked_copy_is_sent_again_after_a_failed_send() {
+    use capsule_core::crypto::provenance::Action;
+
+    let mut held = crate::left_behind::tests::held();
+    let (ws, photo) = (&mut held.ws, held.photo);
+    // The file goes to the trash with its photo, and cannot come back itself.
+    ws.hold_newer(vec![]);
+    ws.soft_delete(&photo, 0).expect("deleted");
+    ws.hold_newer(vec![held.file]);
+    let feed = vec![listed(ws, &photo, 1)];
+    let restore = request(TrashAction::TrashRestore, photo);
+
+    let problem = serde_json::json!({ "type": "about:blank", "title": "Down", "status": 503 });
+    let (remote, session, _) = ops_mock(503, problem, feed.clone()).await;
+    let summary = trash_with(&remote, ws, session, &restore).await;
+    assert_eq!((summary.applied, summary.failed), (0, 1), "{summary:#?}");
+    let signed = ws.asset(&photo).expect("held").chain.records().iter();
+    let signed: Vec<_> = signed.map(|r| r.manifest.core.action).collect();
+    let expected = [
+        Action::Create,
+        Action::Delete,
+        Action::TrashRestore,
+        Action::MetadataUpdate,
+    ];
+    assert_eq!(signed, expected);
+
+    let (remote, session, seen) = ops_mock(200, applied_body(photo, "metadata-update"), feed).await;
+    let summary = trash_with(&remote, ws, session, &restore).await;
+    assert_eq!((summary.applied, summary.failed), (1, 0), "{summary:#?}");
+    assert_eq!(posted_ops(&seen), 2, "the restore, then the mark");
+    assert_eq!(chain_len(ws, &photo), expected.len(), "nothing new signed");
+}
+
 /// A library of two albums against the escrow mock, which refuses one album's escrow as
 /// full: one asset in each album, and a resumed session against the mock.
 struct EscrowRun {
