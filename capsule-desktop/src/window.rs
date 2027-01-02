@@ -1260,7 +1260,9 @@ fn spinner(text: &str) -> gtk4::Box {
     let working = gtk4::Box::new(gtk4::Orientation::Horizontal, 12);
     working.set_halign(Align::Center);
     working.set_visible(false);
-    working.append(&gtk4::Spinner::builder().spinning(true).build());
+    let spinner = gtk4::Spinner::builder().spinning(true).build();
+    name(&spinner, text);
+    working.append(&spinner);
     working.append(&gtk4::Label::new(Some(text)));
     working
 }

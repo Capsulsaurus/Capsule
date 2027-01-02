@@ -844,16 +844,13 @@ fn every_control_of_the_page_that_waits_has_a_role_and_a_name() {
     let title = [("name", Value::Str(name))];
     let title = app.strings.with("app.open_library.wait.title", &title);
     assert_eq!(app.page().title(), title);
+    let waits = plain(AccessibleRole::ProgressBar, &app.get("app.remember.asking"));
     let expected = [
+        waits,
         button(&app.get("app.remember.instead")),
         button(&app.back()),
     ];
-    let told = controls(app.page().upcast_ref());
-    let told: Vec<_> = told
-        .into_iter()
-        .filter(|one| !one.starts_with("ProgressBar"))
-        .collect();
-    assert_eq!(told, expected);
+    app.wait_for_controls(&app.page(), &expected);
     drop(held);
 }
 

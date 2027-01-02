@@ -577,6 +577,34 @@ fn a_slow_key_store_that_opens_nothing_is_followed_by_the_question_and_the_reaso
     assert_eq!(it.store.state().asked, 1);
 }
 
+/// Nor is it asked for while the key that was found opens the library, which its disk makes slow.
+#[gtk4::test]
+fn a_slow_library_is_waited_for_without_a_question() {
+    let it = Remembering::start();
+    it.remember();
+    // Its keys come out of a pipe, once somebody writes into that.
+    let keys = it.path().join(".library/albums.cbor");
+    let kept = it.scratch.path().join("albums.cbor");
+    std::fs::rename(&keys, &kept).unwrap();
+    let made = Command::new("mkfifo").arg(&keys).status().unwrap();
+    assert!(made.success());
+    it.choose();
+    it.wait_unasked_for(&it.app.say("working"));
+    assert!(
+        !it.app.texts().contains(&it.say("asking")),
+        "it has answered"
+    );
+    assert!(!it.app.texts().contains(&it.say("instead")));
+    assert!(!it.can_go_back(), "the library is opening");
+
+    let bytes = std::fs::read(&kept).unwrap();
+    let mut pipe = std::fs::OpenOptions::new().write(true).open(&keys).unwrap();
+    std::fs::rename(&kept, &keys).unwrap();
+    std::io::Write::write_all(&mut pipe, &bytes).unwrap();
+    drop(pipe);
+    it.wait_unasked_for(&it.app.photos(0));
+}
+
 /// The first page and no other, while a key opens the library fast or not at all.
 #[gtk4::test]
 fn a_library_that_no_passphrase_opens_says_so_on_the_first_page() {
@@ -716,6 +744,7 @@ fn a_listed_library_that_is_gone_or_replaced_says_so_and_opens_no_other() {
     let away = scratch.join("Unplugged");
     std::fs::rename(&photos, &away).unwrap();
     let name = "Photos".to_owned();
+    it.app.wait_until("the list", || it.listed().len() == 1);
     it.open_listed("Photos");
     it.wait_unasked_for(
         &it.app
