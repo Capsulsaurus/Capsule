@@ -842,6 +842,28 @@ fn a_sidecar_of_a_photo_whose_row_is_refused_in_the_same_run_is_not_stored_twice
     assert_eq!(rows, HashSet::from([file.to_string()]), "only the sidecar");
 }
 
+/// A sidecar that was thrown away is not given to a photo that comes later, without a row too.
+#[test]
+fn a_trashed_sidecar_without_a_row_is_not_given_to_a_photo() {
+    let lib = TempDir::new().unwrap();
+    let mut ws = create(lib.path());
+    refuse_rows(&ws);
+    let file: (&str, &[u8]) = ("a.xmp", b"its edits");
+    import_files(&mut ws, &[file]);
+    let trashed = ws.asset_ids()[0];
+    // It is signed, and then its row is refused.
+    ws.soft_delete(&trashed, 30).unwrap_err();
+
+    import_files(&mut ws, &[("a.arw", b"photo"), file]);
+    assert!(ws.db().asset_ids().unwrap().is_empty());
+    assert!(ws.is_trashed(&trashed));
+    let photo = holding(&ws, b"photo")[0].0;
+    let held = holding(&ws, file.1);
+    assert_eq!(held.len(), 2);
+    assert!(held.contains(&(trashed, None)));
+    assert!(held.iter().any(|(_, of)| *of == Some(photo)));
+}
+
 /// Editors write the same bytes for many photos, so without a row too a sidecar is no copy of one
 /// that is attached to another photo, or that stands alone under another name.
 #[test]
