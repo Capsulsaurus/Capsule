@@ -7,13 +7,13 @@
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
+use capsule_app::docs::heic_guide;
 use capsule_core::media::{StillFormat, decode_guarded};
 use capsule_library::decoder::{
     HeicReport, SystemDecoder, UnfitFfmpeg, heic_report, heic_turned_away,
 };
 use serde::Serialize;
 
-use crate::docs::DocsReport;
 use crate::failure::Failure;
 use crate::output::{Report, tell};
 
@@ -204,15 +204,6 @@ fn ffmpeg(heic: &HeicDecoder) -> String {
                 .to_owned()
         }
     }
-}
-
-/// The page that says how to get a decoder of HEIC photos.
-#[must_use]
-pub fn heic_guide() -> String {
-    format!(
-        "{}guides/troubleshooting/#heic-photos-have-no-pictures",
-        DocsReport::current().url()
-    )
 }
 
 /// What is missing here to read a HEIC, and how to get it.

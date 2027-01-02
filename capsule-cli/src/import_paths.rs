@@ -161,7 +161,7 @@ fn next_step(wrong: &[WrongPath], several: bool) -> String {
     if let Some(library) = library.filter(|path| path.problem != Problem::NoPermission) {
         steps.push(format!(
             "Check --library, or make a new library with `capsule library init {} --name NAME`.",
-            crate::foreign_export::quoted(Path::new(&library.path))
+            capsule_app::import_report::foreign_export::quoted(Path::new(&library.path))
         ));
     }
     if has(GivenAs::Source, Problem::OverlapsLibrary) {

@@ -12,9 +12,9 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use capsule_app::import_report::FileImportStatus;
+use capsule_app::import_report::dry_run::{DryRunReport, DryRunStatus};
 use capsule_app::session::{Event, ImportFailure, Session};
-use capsule_cli::import_report::FileImportStatus;
-use capsule_cli::import_report::dry_run::{DryRunReport, DryRunStatus};
 use capsule_core::sidecar::CullFlag;
 use capsule_library::import::{
     CancellationToken, ExportFound, ImportExecutionSummary, ImportOutcome, ImportProgressEvent,

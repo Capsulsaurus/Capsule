@@ -58,6 +58,7 @@ use std::net::{IpAddr, SocketAddr};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
+use capsule_app::sent::{self, LedgerError};
 use capsule_core::crypto::hand_off::Withdrawal;
 use capsule_core::crypto::hash::hash_bytes;
 use capsule_core::crypto::keys::HybridVerifyingKey;
@@ -155,6 +156,12 @@ impl From<PeeringError> for PeerError {
     }
 }
 
+impl From<LedgerError> for PeerError {
+    fn from(error: LedgerError) -> Self {
+        Self::State(error.to_string())
+    }
+}
+
 fn state_error(what: &str) -> impl Fn(io::Error) -> PeerError + '_ {
     move |error| PeerError::State(format!("{what}: {error}"))
 }
@@ -233,15 +240,12 @@ impl PeerState {
     ///
     /// [`PeerError::State`] when the platform has no data directory.
     pub fn for_device(device: Uuid) -> Result<Self, PeerError> {
-        let data = crate::utils::directories::get_data_dir()
-            .ok_or_else(|| PeerError::State("no data directory".into()))?;
-        Ok(Self::new(
-            data.join("peer").join(device.simple().to_string()),
-        ))
+        let folder = sent::peer_folder(device).ok_or(LedgerError::NoFolder)?;
+        Ok(Self::new(folder))
     }
 
     fn ledger_path(&self) -> PathBuf {
-        self.root.join("origin.json")
+        sent::ledger_path(&self.root)
     }
 
     /// The origin ledger, empty when none was written yet.
@@ -250,12 +254,7 @@ impl PeerState {
     ///
     /// [`PeerError::State`] when it cannot be read or does not parse.
     pub fn load_ledger(&self) -> Result<OriginLedger, PeerError> {
-        match fs::read(self.ledger_path()) {
-            Ok(bytes) => serde_json::from_slice(&bytes)
-                .map_err(|error| PeerError::State(format!("the origin ledger: {error}"))),
-            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(OriginLedger::new()),
-            Err(error) => Err(state_error("read the origin ledger")(error)),
-        }
+        Ok(sent::load_ledger(&self.root)?)
     }
 
     /// Persist the origin ledger durably.
@@ -2040,20 +2039,6 @@ pub fn delegated_for_push(device: Uuid) -> BTreeSet<Uuid> {
         PeerState::for_device(device)
             .and_then(|state| delegated_assets(&state, &SystemBootClock::default())),
     )
-}
-
-/// The assets `device` handed to another device, whatever became of each hand-off since.
-///
-/// # Errors
-///
-/// [`PeerError`] when the ledger cannot be read.
-pub fn handed_off(device: Uuid) -> Result<Vec<Uuid>, PeerError> {
-    PeerState::for_device(device).and_then(|state| handed_off_by(&state))
-}
-
-fn handed_off_by(state: &PeerState) -> Result<Vec<Uuid>, PeerError> {
-    let ledger = state.load_ledger()?;
-    Ok(ledger.delegations().map(|d| d.asset_id).collect())
 }
 
 /// The push's skip set from reading the ledger: what it read, or nothing when it could not.

@@ -5,12 +5,11 @@ use std::path::Path;
 use std::time::Duration;
 
 use capsule_app::edit_folder::{Refused, Report, Taken, Tally, Which, Why};
+use capsule_app::import_report::dry_run::DryRunReport;
+use capsule_app::import_report::{foreign_export, kinds_not_checked};
 use capsule_app::pass::{Give, StepFlag, Verb};
 use capsule_app::remember::{KeyStoreError, NotOpened, NotRemembered};
 use capsule_app::session::{ImportFailure, ImportRefused};
-use capsule_cli::foreign_export;
-use capsule_cli::import_report::dry_run::DryRunReport;
-use capsule_cli::import_report::kinds_not_checked;
 use capsule_core::culling::GroupCullState;
 use capsule_core::sidecar::{CaptureSource, CullFlag};
 use capsule_i18n::{Bundle, Value, negotiate, supported_locales};

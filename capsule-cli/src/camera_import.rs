@@ -469,7 +469,7 @@ pub fn summary_lines(report: &CameraImportReport) -> Vec<String> {
     }
     lines.extend(import_report::summary_lines(&report.import));
     let apart = report.import.not_joined.iter();
-    lines.extend(apart.map(|file| format!("  ✗ {}", file.line())));
+    lines.extend(apart.map(|file| format!("  ✗ {}", crate::import_report::not_joined_line(file))));
     lines
 }
 

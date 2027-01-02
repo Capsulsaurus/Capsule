@@ -1,11 +1,5 @@
 //! `capsule docs`: where the documentation for this build is.
-//!
-//! The docs domain keeps each release's docs under `/v/X.Y/`, redirects an exact version there,
-//! and shows the unreleased docs for a version it has no release of, so the exact version is
-//! always a working address. Nothing is fetched or opened.
-
-/// The documentation site.
-const DOCS_ORIGIN: &str = "https://capsule.justinchung.net";
+//! [`capsule_app::docs`] has the address.
 
 /// What `capsule docs --json` prints.
 #[derive(Debug, PartialEq, Eq, serde::Serialize)]
@@ -25,7 +19,7 @@ impl DocsReport {
     fn for_version(version: &'static str) -> Self {
         Self {
             version,
-            url: format!("{DOCS_ORIGIN}/v/{version}/"),
+            url: capsule_app::docs::of_version(version),
         }
     }
 

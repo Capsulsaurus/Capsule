@@ -13,10 +13,10 @@ use std::sync::{Arc, Weak, mpsc};
 use std::thread;
 use std::time::{Duration, Instant};
 
+use capsule_app::import_report::FileImportStatus;
+use capsule_app::import_report::dry_run::{DryRunReport, DryRunStatus, FileVerdict, Tally, filed};
+use capsule_app::import_report::folders::{AlbumRef, FolderReport};
 use capsule_app::session::{Ended, Import, ImportFailure, Session, all_there};
-use capsule_cli::import_report::FileImportStatus;
-use capsule_cli::import_report::dry_run::{DryRunReport, DryRunStatus, FileVerdict, Tally, filed};
-use capsule_cli::import_report::folders::{AlbumRef, FolderReport};
 use capsule_core::media::whole::Judgement;
 use capsule_core::sidecar::CullFlag;
 use capsule_library::db::DatabaseDriver;

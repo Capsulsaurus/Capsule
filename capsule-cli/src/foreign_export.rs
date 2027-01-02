@@ -3,22 +3,8 @@
 
 use std::path::{Path, PathBuf};
 
+use capsule_app::import_report::foreign_export::{command, whole, word};
 use capsule_library::import::{ExportFound, FoundExport};
-
-/// The command that imports the folders and archives of `found` with their records into `library`. All
-/// are in it, since parts of one export need each other. `None` when no folder can be named.
-#[must_use]
-pub fn command(found: &ExportFound, library: &Path) -> Option<String> {
-    let paths = found.exports.iter().map(|export| quoted(&export.path));
-    let paths: Vec<String> = paths.collect();
-    (!paths.is_empty()).then(|| {
-        format!(
-            "capsule import {} --provider takeout --library {}",
-            paths.join(" "),
-            quoted(library)
-        )
-    })
-}
 
 /// Why the import of `sources` into `library` was refused, and the ways on. The export comes first in
 /// them, because the library keeps what the first import said of a photo and skips the second.
@@ -74,19 +60,6 @@ fn capitalised(text: &str) -> String {
         let first: String = first.to_uppercase().collect();
         first + signs.as_str()
     })
-}
-
-/// `path` as a shell takes it for one word, from any folder.
-pub(crate) fn quoted(path: &Path) -> String {
-    word(&whole(path).to_string_lossy())
-}
-
-fn whole(path: &Path) -> PathBuf {
-    std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf())
-}
-
-fn word(text: &str) -> String {
-    format!("'{}'", text.replace('\'', r"'\''"))
 }
 
 #[cfg(test)]

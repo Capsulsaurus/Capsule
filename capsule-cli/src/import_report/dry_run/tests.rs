@@ -1,4 +1,6 @@
-use capsule_library::import::{EmptyFile, ImportOutcome};
+use capsule_core::media::whole::Judgement;
+use capsule_core::sidecar::CaptureSource;
+use capsule_library::import::{EmptyFile, FileForecast, ImportOutcome, PlanCounts, Suspect};
 
 use super::*;
 

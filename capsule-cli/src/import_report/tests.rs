@@ -1,8 +1,12 @@
 use std::path::PathBuf;
 
 use capsule_core::exif::LeftOut;
-use capsule_library::import::{EmptyFile, NotEnoughSpace, PlanCounts, SourceGone};
+use capsule_library::import::{
+    EmptyFile, ImportExecutionSummary, ImportOutcome, ImportStop, JoinKind, NotJoined, PlanCounts,
+    SourceGone,
+};
 use capsule_library::library::LibraryGone;
+use capsule_library::lifecycle::{DerivativeStatus, StrandedOriginal};
 use uuid::Uuid;
 
 use super::*;
