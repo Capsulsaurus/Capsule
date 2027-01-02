@@ -468,22 +468,27 @@ fn hidden_and_trashed_ids_can_be_left_out_of_albums_and_stacks() {
 /// is hidden or in the trash, whoever wrote it, and how many there are.
 #[test]
 fn a_catalogue_without_the_gated_photos_has_nothing_of_them() {
-    let mut fx = Fixture::with_assets(4);
+    let mut fx = Fixture::with_assets(5);
     let [hidden, trashed, shown, alone] = [fx.ids[0], fx.ids[1], fx.ids[2], fx.ids[3]];
+    let attached = fx.ids[4];
     let (mixed, all_gated) = (Uuid::now_v7(), Uuid::now_v7());
     fx.stack(mixed, shown, StackRole::Primary);
     fx.stack(mixed, trashed, StackRole::Member);
     fx.stack(all_gated, hidden, StackRole::Primary);
+    fx.ws
+        .set_attachment(&attached, Some(hidden))
+        .expect("a file of the hidden photo");
     fx.ws.set_hidden(&hidden, true).expect("hide");
+    assert!(!fx.ws.is_hidden(&attached), "only its photo is");
     fx.ws.soft_delete(&trashed, 30).expect("delete");
     let unreadable = Uuid::from_u128(9);
-    fx.ws.hold_newer([hidden, shown, unreadable]);
+    fx.ws.hold_newer([hidden, attached, shown, unreadable]);
     let lines = BTreeMap::from([(hidden, "handed over".to_owned())]);
     let whole = collect(&fx.ws).with_delegations(lines);
     let timeline = whole.timeline().to_vec();
     assert_eq!((whole.assets().len(), whole.left_out()), (4, 0));
 
-    assert_eq!(gated(&fx.ws), HashSet::from([hidden, trashed]));
+    assert_eq!(gated(&fx.ws), HashSet::from([hidden, attached, trashed]));
     let left = whole.without(&gated(&fx.ws));
 
     assert_eq!(left.left_out(), 2);
@@ -505,7 +510,7 @@ fn a_catalogue_without_the_gated_photos_has_nothing_of_them() {
     assert_eq!(
         unread,
         [unreadable],
-        "a hidden photo is not told as unreadable"
+        "neither a hidden photo nor its file is told as unreadable"
     );
 }
 
