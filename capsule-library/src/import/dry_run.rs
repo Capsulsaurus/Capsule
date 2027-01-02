@@ -1,6 +1,8 @@
 //! What executing a plan would do to each file, without doing it (SSoT: import/pipeline § Plan &
 //! Confirm).
 
+use std::collections::{HashMap, HashSet};
+use std::io;
 use std::path::{Path, PathBuf};
 
 use capsule_core::import::scan::ImportCandidate;
@@ -14,7 +16,8 @@ use crate::import::planner::{Holder, ImportActionPlan, ImportDecision};
 use crate::import::progress::ImportOutcome;
 use crate::import::relocate::{CannotRelocate, LeftInPlace, Volume, volume_for};
 use crate::import::roots::{SourceGone, unless_gone};
-use crate::lifecycle::{folded_source, outlook};
+use crate::lifecycle::ahead::{Limits, ahead};
+use crate::lifecycle::{FileOutlook, folded_source, outlook};
 use crate::progress::{Amount, Phase, Progress};
 
 /// What would become of one source file.
@@ -61,8 +64,8 @@ fn stays(volume: &Volume, candidate: &ImportCandidate, path: &Path) -> Option<Le
 
 /// What [`execute_with_source_metadata`](crate::import::execute_with_source_metadata) would do to
 /// each file of `plan`, which [`plan_by_reading`](crate::import::plan_by_reading) made, if no file
-/// changes and none fails to be written. It writes nothing. Each
-/// file to be imported is opened and its start, its EXIF and the index of a video are read, and no
+/// changes and none fails to be written. It writes nothing. What the plan did not learn of a file to be
+/// imported when it read it is read now, on all cores: the start of a file and the index of a video. No
 /// pixel is decoded.
 ///
 /// # Errors
@@ -73,7 +76,7 @@ pub fn foresee(
     source: &SourceMetadataIndex,
     progress: &Progress,
 ) -> Result<Vec<(PathBuf, FileForecast)>, SourceGone> {
-    forecast(plan, source, None, progress)
+    forecast(plan, source, None, progress, Limits::default())
 }
 
 /// [`foresee`] for an import that relocates into the library at `root`, over a plan that
@@ -90,15 +93,91 @@ pub fn foresee_relocation(
     progress: &Progress,
 ) -> Result<Vec<(PathBuf, FileForecast)>, ForesightError> {
     let volume = volume_for(plan, source, root)?;
-    Ok(forecast(plan, source, Some(&volume), progress)?)
+    let limits = Limits::default();
+    Ok(forecast(plan, source, Some(&volume), progress, limits)?)
+}
+
+/// What the import can say of each file to be imported, and of the primary file of its candidate where
+/// `with_primary`. What the plan did not learn is read within `limits` and taken in the order of the
+/// plan. Each file to be imported is told to `progress` once.
+struct Outlooks<'p> {
+    plan: &'p ImportActionPlan,
+    read: HashMap<&'p Path, io::Result<FileOutlook>>,
+}
+
+impl<'p> Outlooks<'p> {
+    fn read(
+        plan: &'p ImportActionPlan,
+        volume: Option<&Volume>,
+        with_primary: bool,
+        progress: &Progress,
+        limits: Limits,
+    ) -> Result<Self, SourceGone> {
+        let mut met = HashSet::new();
+        // With whether it is to be imported.
+        let mut wanted: Vec<(&Path, bool)> = Vec::new();
+        for (candidate, decision) in plan.actions.iter().filter(|(_, d)| d.imports()) {
+            let primary = candidate.primary_path();
+            let primary = (with_primary && candidate.members.len() > 1).then_some(primary);
+            let files = candidate.source_paths.iter().filter(|path| {
+                !decision.holds(path) && volume.is_none_or(|v| stays(v, candidate, path).is_none())
+            });
+            for path in primary.into_iter().chain(files) {
+                if known(plan, path).is_none() && met.insert(path.as_path()) {
+                    wanted.push((path, !decision.holds(path)));
+                }
+            }
+        }
+        tracing::debug!(
+            files = wanted.len(),
+            "import: looking at files for their dates"
+        );
+        let read = ahead(
+            &wanted,
+            limits,
+            |(path, _), allowance| outlook(path, allowance),
+            |mut results| {
+                let files = wanted.iter().enumerate();
+                let taken = files.map(|(job, (path, is_imported))| {
+                    progress.at(path);
+                    // A job that panicked is done again, with nothing beside it.
+                    let found = results.take(job).flatten().unwrap_or_else(|| {
+                        outlook(path, &()).expect("a file that need not wait is not given up")
+                    });
+                    let found = unless_gone(&plan.roots, path, found)?;
+                    progress.done(u64::from(*is_imported), 0);
+                    Ok((*path, found))
+                });
+                taken.collect::<Result<_, SourceGone>>()
+            },
+        )?;
+        Ok(Self { plan, read })
+    }
+
+    /// Of the file at `path`, or why it could not be read.
+    fn of(&self, path: &Path) -> Result<FileOutlook, String> {
+        if let Some(known) = known(self.plan, path) {
+            return Ok(known);
+        }
+        // One that could not be relocated a moment ago was not looked at.
+        let changed = || "it changed during the dry run".to_owned();
+        let read = self.read.get(path).ok_or_else(changed)?;
+        read.as_ref().copied().map_err(ToString::to_string)
+    }
+}
+
+/// What the plan learnt of the file at `path` when it read it.
+fn known(plan: &ImportActionPlan, path: &Path) -> Option<FileOutlook> {
+    plan.looked.get(path)?.outlook
 }
 
 #[tracing::instrument(skip_all, fields(candidates = plan.actions.len(), notes = plan.notes.len()))]
-fn forecast(
+pub(super) fn forecast(
     plan: &ImportActionPlan,
     source: &SourceMetadataIndex,
     volume: Option<&Volume>,
     progress: &Progress,
+    limits: Limits,
 ) -> Result<Vec<(PathBuf, FileForecast)>, SourceGone> {
     let imported = plan
         .actions
@@ -138,6 +217,8 @@ fn forecast(
         let outcome = outcome.clone();
         (path.clone(), FileForecast::Skip(outcome))
     }));
+    let with_primary = copies.embedded_unread();
+    let outlooks = Outlooks::read(plan, volume, with_primary, progress, limits)?;
     for (candidate, decision) in &plan.actions {
         let settled = decision.settled_outcomes(candidate).into_iter();
         files.extend(settled.map(|(path, outcome)| {
@@ -160,15 +241,16 @@ fn forecast(
         // The time in the primary file goes for the others of its candidate too.
         let primary = candidate.primary_path();
         let (primary_dated, primary_container_dated) =
-            if candidate.members.len() > 1 && copies.embedded_unread() {
-                unless_gone(&plan.roots, primary, outlook(primary))?
-                    .map_or((false, false), |file| (file.dated, file.container_dated))
+            if candidate.members.len() > 1 && with_primary {
+                let primary = outlooks.of(primary);
+                primary.map_or((false, false), |file| (file.dated, file.container_dated))
             } else {
                 (false, false)
             };
         for path in candidate.source_paths.iter().filter(|p| !decision.holds(p)) {
-            progress.at(path);
-            progress.done(1, 0);
+            if !outlooks.read.contains_key(path.as_path()) {
+                progress.done(1, 0);
+            }
             if let Some(reason) = volume.and_then(|v| stays(v, candidate, path)) {
                 let outcome = ImportOutcome::LeftInPlace(reason);
                 files.push((path.clone(), FileForecast::Skip(outcome)));
@@ -184,7 +266,7 @@ fn forecast(
                 }
                 Ok(false)
             };
-            let forecast = match unless_gone(&plan.roots, path, outlook(path))? {
+            let forecast = match outlooks.of(path) {
                 // It opens, but the plan could not read it to its end.
                 Ok(_) if plan.seen(path).hash.is_none() => {
                     let reason = plan.unread.get(path).cloned();
@@ -224,9 +306,7 @@ fn forecast(
                         || file.recognised.is_taken_for_media())
                     .then_some(file.recognised),
                 },
-                Err(error) => {
-                    FileForecast::Skip(ImportOutcome::CorruptUnreadable(error.to_string()))
-                }
+                Err(error) => FileForecast::Skip(ImportOutcome::CorruptUnreadable(error)),
             };
             files.push((path.clone(), forecast));
         }

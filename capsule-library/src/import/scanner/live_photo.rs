@@ -5,11 +5,12 @@ use std::ffi::{OsStr, OsString};
 use std::io;
 use std::path::{Path, PathBuf};
 
-use capsule_core::exif::live_photo::{clip_live_photo_id, still_live_photo_id};
+use capsule_core::exif::live_photo::{CLIP_SIZE_LIMIT, clip_live_photo_id, still_live_photo_id};
 use capsule_core::import::scan::SourceRoot;
 
 use crate::import::roots::{SourceGone, unless_gone};
 use crate::import::steady::{Noting, SteadyFile, unless_unread, waits_on};
+use crate::lifecycle::ahead::{Allowance, Limits, ahead};
 use crate::progress::{Amount, Phase, Progress};
 
 /// The still and the clip of one Live Photo.
@@ -51,6 +52,7 @@ pub(super) fn pairs(
         files,
         roots,
         progress,
+        Limits::default(),
         clip_live_photo_id,
         still_live_photo_id,
     )
@@ -64,15 +66,23 @@ pub(super) fn pairs_read_by(
     files: &[PathBuf],
     roots: &[SourceRoot],
     progress: &Progress,
+    limits: Limits,
     read_clip: ReadIdentifier,
     read_still: ReadIdentifier,
 ) -> Result<Found, SourceGone> {
-    let clips = by_identifier(files, roots, progress, &["mov", "mp4"], read_clip)?;
+    let clips = by_identifier(files, roots, progress, limits, &["mov", "mp4"], read_clip)?;
     if clips.found.is_empty() && clips.unread.is_empty() {
         return Ok(Found::default());
     }
     let still_extensions = ["heic", "heif", "jpg", "jpeg"];
-    let stills = by_identifier(files, roots, progress, &still_extensions, read_still)?;
+    let stills = by_identifier(
+        files,
+        roots,
+        progress,
+        limits,
+        &still_extensions,
+        read_still,
+    )?;
     let mut pairs = Vec::new();
     for (identifier, clips) in &clips.found {
         let Some(stills) = stills.found.get(identifier) else {
@@ -147,29 +157,64 @@ struct Identified {
 /// The files with one of `extensions` that carry an identifier, under it.
 ///
 /// One that cannot be read is no file without an identifier, and is told of as unread. One that reads
-/// and is damaged has none.
+/// and is damaged has none. They are read ahead within `limits`, and taken in the order of `files`.
 fn by_identifier(
     files: &[PathBuf],
     roots: &[SourceRoot],
     progress: &Progress,
+    limits: Limits,
     extensions: &[&str],
     read: ReadIdentifier,
 ) -> Result<Identified, SourceGone> {
     let mut identified = Identified::default();
-    let files = || files.iter().filter(|path| has_extension(path, extensions));
-    let total = Amount {
-        files: files().count() as u64,
-        bytes: 0,
+    let files: Vec<&PathBuf> = files
+        .iter()
+        .filter(|path| has_extension(path, extensions))
+        .collect();
+    progress.begin(Phase::Pairing, Some(Amount::of_files(files.len())));
+    let work = |path: &&PathBuf, allowance: &dyn Allowance| read_one(path, read, allowance);
+    ahead(&files, limits, work, |mut results| {
+        for (job, path) in files.iter().copied().enumerate() {
+            progress.at(path);
+            // A job that panicked is done again, with nothing beside it.
+            let read = results.take(job).flatten().unwrap_or_else(|| {
+                read_one(path, read, &()).expect("a file that need not wait is not given up")
+            });
+            identified.take(path, unless_gone(roots, path, read)?);
+            progress.done(1, 0);
+        }
+        Ok(())
+    })?;
+    Ok(identified)
+}
+
+/// What came of reading the identifier of a file: that the file did not read, or that it is damaged.
+type Identifier = io::Result<io::Result<Option<String>>>;
+
+/// Read the identifier of the file at `path`. `None` if the run is over.
+fn read_one(path: &Path, read: ReadIdentifier, allowance: &dyn Allowance) -> Option<Identifier> {
+    let file = match SteadyFile::open(path) {
+        Ok(file) => file,
+        Err(error) => return Some(Err(error)),
     };
-    progress.begin(Phase::Pairing, Some(total));
-    for path in files() {
-        progress.at(path);
-        let read = SteadyFile::open(path).and_then(|file| unless_unread(file, read));
-        match unless_gone(roots, path, read)? {
+    // The reader of a clip lists its samples, and no larger file is read at all.
+    let needed = file.metadata().len().min(CLIP_SIZE_LIMIT);
+    if !allowance.take(needed) {
+        return None;
+    }
+    let read = unless_unread(file, read);
+    allowance.give_back(needed);
+    Some(read)
+}
+
+impl Identified {
+    /// Note what was `read` of the file at `path`.
+    fn take(&mut self, path: &Path, read: Identifier) {
+        match read {
             Ok(Ok(Some(identifier))) => {
                 tracing::trace!(path = %path.display(), "import scan: Live Photo identifier found");
-                let found = &mut identified.found;
-                found.entry(identifier).or_default().push(path.clone());
+                let found = self.found.entry(identifier).or_default();
+                found.push(path.to_path_buf());
             }
             Ok(Ok(None)) => {
                 tracing::trace!(path = %path.display(), "import scan: no Live Photo identifier");
@@ -185,12 +230,10 @@ fn by_identifier(
                     %error,
                     "import scan: the Live Photo identifier could not be read; the file is not imported in this run"
                 );
-                identified.unread.insert(path.clone(), error.to_string());
+                self.unread.insert(path.to_path_buf(), error.to_string());
             }
         }
-        progress.done(1, 0);
     }
-    Ok(identified)
 }
 
 /// Give each of `stills` one of `clips`, which all carry one identifier.

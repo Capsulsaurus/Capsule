@@ -114,3 +114,24 @@ fn a_tiff_gives_the_same_from_a_reader_and_from_memory() {
     assert_eq!(extract.embedded.left_out, [LeftOut::Xmp]);
     assert_eq!(extract, extract_exif_from_reader(&mut Cursor::new(&broken)));
 }
+
+/// Without the text, everything else is the same, from a JPEG and from a TIFF.
+#[test]
+fn the_fields_do_not_depend_on_the_text() {
+    let jpeg = jpeg_with_date_time_original(b"2019:03:04 05:06:07\0");
+    // The TIFF in it, behind the SOI, the APP1 marker, its length and the name of EXIF.
+    let tiff = jpeg[12..jpeg.len() - 2].to_vec();
+    for bytes in [
+        jpeg,
+        tiff,
+        b"not an image".to_vec(),
+        b"MM\0\x2A\xFF".to_vec(),
+    ] {
+        let whole = extract_exif_from_bytes(&bytes);
+        let expected = ExifExtract {
+            embedded: EmbeddedText::default(),
+            ..whole
+        };
+        assert_eq!(extract_exif_without_text(bytes), expected);
+    }
+}

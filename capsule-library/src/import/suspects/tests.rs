@@ -12,6 +12,7 @@ use crate::import::steady::faults;
 use crate::import::{
     CancellationToken, ImportExecutionSummary, ImportOutcome, ImportRecords, execute,
 };
+use crate::lifecycle::ahead::tests::{Asked, Recorded};
 use crate::lifecycle::{fast_workspace, jpeg};
 
 fn boxed(kind: &[u8; 4], content: &[u8]) -> Vec<u8> {
@@ -172,10 +173,48 @@ fn a_sound_file_is_read_once() {
         fs::write(&path, &bytes).unwrap();
         let before = faults::bytes_read(&path);
         assert_eq!(
-            look_at(&path, &Progress::default()).unwrap().judgement,
+            look_at(&path, &(), &Progress::default())
+                .unwrap()
+                .unwrap()
+                .judgement,
             Judgement::Sound
         );
         assert_eq!(faults::bytes_read(&path) - before, bytes.len() as u64);
+    }
+}
+
+/// What is held of a file counts against the allowance, and so does a JPEG that is decoded to judge it.
+/// It is read once for all of that, and not at all if there is no room before the run is over.
+#[test]
+fn what_is_held_to_judge_a_file_is_allowed_first() {
+    let src = TempDir::new().unwrap();
+    let path = src.path().join("no end.jpg");
+    let whole = jpeg(640, 480, None);
+    let bytes = &whole[..whole.len() - 2];
+    fs::write(&path, bytes).unwrap();
+    let size = bytes.len() as u64;
+
+    let allowance = Recorded::default();
+    let looked = look_at(&path, &allowance, &Progress::default());
+    assert!(looked.unwrap().unwrap().outlook.is_some());
+    assert_eq!(faults::bytes_read(&path), size);
+    let asked = allowance.asked();
+    let [
+        Asked::Take(held),
+        Asked::Take(decoding),
+        Asked::GiveBack(decoded),
+        Asked::GiveBack(let_go),
+    ] = asked[..]
+    else {
+        panic!("{asked:?}");
+    };
+    assert_eq!((held, let_go), (size, size));
+    assert!(decoding >= 640 * 480 * 3, "{decoding}");
+    assert_eq!(decoded, decoding);
+
+    for granted in 0..2 {
+        let over = Recorded::granting(granted);
+        assert!(look_at(&path, &over, &Progress::default()).is_none());
     }
 }
 

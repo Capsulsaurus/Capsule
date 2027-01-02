@@ -64,6 +64,8 @@ fn a_plan_that_reads_tells_how_far_it_is_and_can_be_stopped() {
         true
     };
     plan_by_reading_while(&scan, &db, &config, &source, read).unwrap();
+    // It may be asked again while it waits for a file.
+    told.dedup();
     assert_eq!(told.len(), 4);
     assert_eq!((told[0], told[3]), ((0, 0), (3, 23)));
 
@@ -72,6 +74,91 @@ fn a_plan_that_reads_tells_how_far_it_is_and_can_be_stopped() {
         let stopped = plan_by_reading_while(&scan, &db, &config, &source, go_on);
         assert!(stopped.unwrap_err().is::<ReadingStopped>());
     }
+}
+
+/// A stop is heard while a file is read, and the read ends.
+#[test]
+fn a_plan_is_stopped_in_the_middle_of_a_file() {
+    let tmp = TempDir::new().unwrap();
+    let path = tmp.path().join("long.mov");
+    let size = 16 << 30;
+    fs::File::create(&path).unwrap().set_len(size).unwrap();
+    let scan = scan(&[tmp.path().to_path_buf()]).unwrap();
+    let source = SourceMetadataIndex::empty();
+    let mut asked = 0;
+    let go_on = |far: ReadSoFar| {
+        assert_eq!(far.files, 0);
+        asked += 1;
+        asked < 3
+    };
+    let config = ImportConfig::default();
+    let stopped = plan_by_reading_while(&scan, &make_db(), &config, &source, go_on);
+    assert!(stopped.unwrap_err().is::<ReadingStopped>());
+}
+
+/// Pipeline P7: what a dry run says is the same for any number of threads.
+#[test]
+fn a_dry_run_does_not_depend_on_the_threads() {
+    use capsule_core::exif::live_photo::fixtures::{iphone_heic, iphone_mov};
+    use capsule_core::media::video::fixtures::mov_recorded;
+
+    use crate::import::dry_run::forecast;
+    use crate::import::enrichment::archive_tests::contested_jpeg;
+    use crate::lifecycle::jpeg;
+
+    let tmp = TempDir::new().unwrap();
+    let whole = jpeg(64, 48, None);
+    let long = jpeg(1600, 1200, None);
+    for at in 0..6_u32 {
+        let folder = tmp.path().join(at.to_string());
+        fs::create_dir(&folder).unwrap();
+        let id = format!("live {at}");
+        for (name, bytes) in [
+            // The same in every folder.
+            ("copy.jpg", whole.clone()),
+            ("dated.jpg", contested_jpeg()),
+            ("no end.jpg", whole[..whole.len() - 2].to_vec()),
+            ("cut.jpg", long[..long.len() / 2].to_vec()),
+            ("twice.jpg", [&whole[..], &whole].concat()),
+            ("empty.jpg", Vec::new()),
+            // One of each.
+            ("pair.arw", format!("raw {at}").into_bytes()),
+            ("pair.jpg", format!("jpeg {at}").into_bytes()),
+            ("pair.xmp", b"<x/>".to_vec()),
+            ("live.heic", iphone_heic(&id)),
+            ("live.mov", iphone_mov(&id)),
+            ("clip.mov", mov_recorded(3_729_215_167 + at, None)),
+            ("notes.txt", vec![b'a'; 1 + at as usize * 50_000]),
+        ] {
+            fs::write(folder.join(name), bytes).unwrap();
+        }
+    }
+    let scan = scan(&[tmp.path().to_path_buf()]).unwrap();
+    let (db, source) = (make_db(), SourceMetadataIndex::empty());
+    let config = ImportConfig::default();
+    let mut reports = Vec::new();
+    let mut report = |threads| {
+        // Without room for two files at once, too.
+        for memory in [1, 4 << 30] {
+            let limits = Limits {
+                threads,
+                memory,
+                ..Limits::default()
+            };
+            let plan = in_order(&scan, &config).unwrap();
+            let plan = read_plan(plan, &db, &config, &source, None, limits, |_| true).unwrap();
+            let forecast = forecast(&plan, &source, None, &Progress::default(), limits).unwrap();
+            let seen: BTreeMap<_, _> = plan.seen.iter().collect();
+            reports.push(format!(
+                "{:?} {:?} {:?} {:?} {seen:?} {forecast:?}",
+                plan.actions, plan.counts, plan.unfit, plan.suspects
+            ));
+        }
+    };
+    report(1);
+    report(8);
+    assert!(reports[0].contains("EarlierFile") && reports[0].contains("CutShort"));
+    assert!(reports.iter().all(|report| *report == reports[0]));
 }
 
 /// A dry run that is made again has the same answer without reading a file twice.

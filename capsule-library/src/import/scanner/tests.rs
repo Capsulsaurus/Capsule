@@ -1,9 +1,11 @@
 use std::fs;
 
 use capsule_core::exif::live_photo::fixtures::{iphone_heic, iphone_jpeg, iphone_mov};
+use capsule_core::exif::live_photo::{clip_live_photo_id, still_live_photo_id};
 use tempfile::TempDir;
 
 use super::*;
+use crate::lifecycle::ahead::Limits;
 use crate::progress::Progress;
 
 fn create_file(dir: &Path, name: &str) -> PathBuf {
@@ -347,10 +349,50 @@ fn no_still_is_read_without_a_clip_to_pair() {
         &[still, clip],
         &[],
         &Progress::default(),
+        Limits::default(),
         |_| Ok(None),
         |_| panic!("a still was read"),
     );
     assert!(pairs.unwrap().pairs.is_empty());
+}
+
+/// The files are read side by side, and which of several copies go together does not depend on it.
+#[test]
+fn the_pairs_do_not_depend_on_the_threads() {
+    let tmp = TempDir::new().unwrap();
+    let mut files = Vec::new();
+    for at in 0..40 {
+        let id = format!("{IDENTIFIER}-{}", at % 7);
+        let (still, clip) = (format!("{at}.HEIC"), format!("{}.MOV", at / 2));
+        write_all(
+            tmp.path(),
+            &[(&still, iphone_heic(&id)), (&clip, iphone_mov(&id))],
+        );
+        files.extend([still, clip].map(|name| tmp.path().join(name)));
+    }
+    files.sort();
+    files.dedup();
+    let pairs = |threads| {
+        let limits = Limits {
+            threads,
+            ..Limits::default()
+        };
+        let found = live_photo::pairs_read_by(
+            &files,
+            &[],
+            &Progress::default(),
+            limits,
+            |file| clip_live_photo_id(file),
+            |file| still_live_photo_id(file),
+        );
+        let pairs = found.unwrap().pairs.into_iter();
+        pairs
+            .map(|pair| (pair.identifier, pair.still, pair.clip))
+            .collect::<Vec<_>>()
+    };
+    let one = pairs(1);
+    assert!(!one.is_empty());
+    assert_eq!(pairs(8), one);
 }
 
 /// Pipeline S11 while the files are read to pair them: the first clip or still that cannot be read
