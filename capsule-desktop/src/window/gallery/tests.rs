@@ -673,6 +673,15 @@ fn a_double_click_goes_to_the_photos_pixels_and_back() {
 }
 
 #[gtk4::test]
+fn going_back_to_the_grid_lets_the_large_originals_go() {
+    let (app, _) = one_photo();
+    assert!(app.gallery.pictures.keeps_large());
+    app.window.imp().pages.pop();
+    app.wait_until(|| app.gallery.viewer.borrow().is_none());
+    assert!(!app.gallery.pictures.keeps_large());
+}
+
+#[gtk4::test]
 fn a_zoomed_photo_is_culled_by_key_and_the_next_one_is_whole() {
     let (app, viewer) = one_photo();
     let whole = width(&viewer);

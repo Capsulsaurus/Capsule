@@ -4,8 +4,11 @@ use gamut_png::PngEncoder;
 use rawshift_image::core::metadata::MetadataKey;
 
 use super::*;
+use crate::lqip::Gamut;
 use crate::media::rendition::tests::{gamma, rgb_icc, srgb_curve};
-use crate::media::{DecodedImage, RawshiftDecoder, decode_guarded, provisional_thumbnail};
+use crate::media::{
+    DecodedImage, RawshiftDecoder, StillFormat, decode_guarded, provisional_thumbnail,
+};
 
 /// The colorants Apple publishes in its Display P3 profile.
 const DISPLAY_P3: [[f64; 3]; 3] = [
@@ -97,6 +100,34 @@ fn decode(bytes: &[u8], ext: &str) -> DecodedImage {
 fn colours(image: &RgbaImage) -> Vec<[u8; 3]> {
     let pixels = image.rgba.as_chunks::<4>().0;
     pixels.iter().map(|p| [p[0], p[1], p[2]]).collect()
+}
+
+/// A frame of 200 megapixels is 800 MB, so a second one counts.
+#[test]
+fn a_frame_that_is_not_needed_any_more_gives_its_own_pixels() {
+    let image = RgbaImage {
+        width: 4,
+        height: 2,
+        rgba: (0..32).collect(),
+    };
+    for to_srgb in [
+        None,
+        ToSrgb::from_profile(&IccProfile::builtin(BuiltinProfile::DisplayP3).unwrap()),
+    ] {
+        let decoded = DecodedImage {
+            image: image.clone(),
+            gamut: Gamut::Srgb,
+            to_srgb,
+            orientation_applied: 1,
+            format: StillFormat::Png,
+        };
+        let pixels = decoded.image.rgba.as_ptr();
+        for edge in [2, 4, u32::MAX] {
+            let copied = decoded.srgb_within(edge);
+            assert_eq!(decoded.clone().into_srgb_within(edge), copied, "{edge}");
+        }
+        assert_eq!(decoded.into_srgb_within(4).rgba.as_ptr(), pixels);
+    }
 }
 
 #[track_caller]

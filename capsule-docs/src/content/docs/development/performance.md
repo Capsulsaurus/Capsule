@@ -216,6 +216,23 @@ limit alone was lifted. One photo on one core, release builds without link-time 
 FFmpeg read the HEIC, which has flat tiles, and the 3.2 GB are the process that ran it. Eight such JPEGs imported in one
 run took 40 s and 2.4 GB with both tiers. `capsule library previews` made their previews in 49 s with 1.9 GB.
 
+Zooming into four such photos in the Linux app, one after the other, and then going back. Generated baseline JPEGs, in
+release builds on a virtual machine with 24 cores and 16 GB of memory, at a load of 15 to 25, one run each. Before, the
+pixels were copied twice after the decoding and no photo of this size was kept. The app holds 23 MB before, and its
+widgets and the graphics card are not in the numbers.
+
+| Zooming                   | Before | Now          |
+| ------------------------- | ------ | ------------ |
+| Into one not seen yet     | 2.7 s  | 1.7 s        |
+| Into one of the last two  | 2.8 s  | under 0.1 ms |
+| Peak memory               | 2.6 GB | 2.4 GB       |
+| Memory with a photo shown | 1.0 GB | 1.8 GB       |
+| Memory back in the grid   | 0.2 GB | 0.2 GB       |
+
+The times of the first row are from runs at different loads, so the copies are not all of the difference. With eight more
+of them imported at the same time, the peak was 4.6 GB: an import has an allowance of its own, which is on top. Its
+effect before the change was not measured. HEIC was not measured here.
+
 ### Opening a library
 
 An open that lists each month's folder once, against the build before it, which listed it again for each photo. Libraries
@@ -349,7 +366,8 @@ with the library.
 `capsule-library/src/lifecycle/search/tests/scale.rs` prints the search and location numbers. It is run by hand, because
 a machine under load is no judge. The import numbers come from `capsule import --stage-log`.
 `capsule-core/src/media/tests.rs::measures_a_preview` prints the tiers', and
-`capsule-desktop/tests/pace.rs` the Linux app's.
+`capsule-desktop/tests/pace.rs` the Linux app's. `capsule-desktop/tests/originals.rs` prints the zoom into large
+photos.
 
 `capsule-library/src/lifecycle/original_names/tests.rs::a_folder_is_listed_once_for_all_its_photos` counts how often an
 open and a check list a folder, and

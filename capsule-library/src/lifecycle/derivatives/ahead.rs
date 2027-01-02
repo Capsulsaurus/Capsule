@@ -22,6 +22,8 @@ use std::time::Duration;
 
 mod memory;
 
+pub use memory::available as available_memory;
+
 /// How much work may be under way at once.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Limits {
