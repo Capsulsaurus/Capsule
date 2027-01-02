@@ -269,3 +269,6 @@ fn has_extension(path: &Path, extensions: &[&str]) -> bool {
             .any(|extension| found.eq_ignore_ascii_case(extension))
     })
 }
+
+#[cfg(test)]
+mod tests;
