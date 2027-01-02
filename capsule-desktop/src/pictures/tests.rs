@@ -1,6 +1,7 @@
 //! What is read first, what is kept, and why there is no picture.
 
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{Receiver, Sender};
 use std::time::Duration;
 
@@ -48,7 +49,10 @@ fn a_small_photo_is_whole_and_a_thumbnail_that_stands_for_a_large_one_is_not() {
 /// Photos from this one on have a stored picture.
 const STORED: u128 = 1000;
 
-/// Pictures of ten bytes. Reading an original waits for a word, so that a test decides what is
+/// Photos from this one on have a large original, of 25 pixels.
+const LARGE: u128 = 500;
+
+/// Pictures of ten bytes, and large ones of a hundred. Reading an original waits for a word, so that a test decides what is
 /// waiting.
 struct Fake {
     asked: Sender<Vec<Key>>,
@@ -68,10 +72,19 @@ impl Read for Fake {
         (key.photo.as_u128() >= STORED).then(|| Ok(picture(10)))
     }
 
-    fn original(&self, key: Key, (): &()) -> Outcome {
+    fn pixels(&self, key: Key, (): &()) -> u64 {
+        if (LARGE..STORED).contains(&key.photo.as_u128()) {
+            25
+        } else {
+            0
+        }
+    }
+
+    fn original(&self, key: Key, found: &()) -> Outcome {
         self.starts.send(key).unwrap();
         let _ = lock(&self.gate).recv();
-        Ok(picture(10))
+        let bytes = self.pixels(key, found) * 4;
+        Ok(picture(if bytes > 0 { bytes as usize } else { 10 }))
     }
 }
 
@@ -90,12 +103,21 @@ const SOON: Duration = Duration::from_secs(30);
 
 impl Bench {
     fn new(limit: usize) -> Self {
+        Self::with_spare(limit, Arc::new(AtomicU64::new(1 << 20)))
+    }
+
+    /// With this much memory to spare.
+    fn with_spare(limit: usize, spare: Arc<AtomicU64>) -> Self {
         let (asks, asked) = channel();
         let (starts, started) = channel();
         let (go, gate) = channel::<()>();
         let (done, ready) = channel();
         let pictures = Pictures::start(
-            limit,
+            Budget {
+                kept: limit,
+                large: 100,
+                spare: Box::new(move || Some(spare.load(Ordering::SeqCst))),
+            },
             Arc::new(Fake {
                 asked: asks,
                 starts,
@@ -122,7 +144,10 @@ impl Bench {
             desk.wanted().all(|key| {
                 matches!(
                     desk.stages.get(&key),
-                    Some(Stage::Lacking(()) | Stage::Reading(true))
+                    Some(
+                        Stage::Lacking((), _)
+                            | Stage::Reading(Origin::Original | Origin::LargeOriginal)
+                    )
                 )
             })
         };
@@ -231,6 +256,98 @@ fn the_library_is_asked_for_all_cells_at_once_and_for_a_window_s_picture_alone()
         [asked[1].len(), asked[2].len()],
         [ASKED_AT_ONCE, 100 - ASKED_AT_ONCE]
     );
+}
+
+/// Zoom into the photo `at`, and wait until its original is read.
+fn zoom(bench: &Bench, at: u128) {
+    bench.pictures.look_at(Some(key(at)), []);
+    assert_eq!(bench.next(), at);
+    bench.end(1);
+}
+
+impl Bench {
+    /// Which of the large originals `of` are there, without using them.
+    fn large(&self, of: impl IntoIterator<Item = u128>) -> Vec<u128> {
+        let desk = lock(&self.pictures.shared.desk);
+        of.into_iter().filter(|at| desk.has(key(*at))).collect()
+    }
+}
+
+#[test]
+fn the_last_two_large_originals_are_kept_and_push_no_other_picture_out() {
+    let bench = Bench::new(20);
+    // All that the other budget takes.
+    for at in [1, 2] {
+        bench.pictures.want(key(at));
+        bench.next();
+        bench.end(1);
+    }
+    for at in [LARGE, LARGE + 1] {
+        zoom(&bench, at);
+    }
+    assert_eq!(bench.large([1, 2, LARGE, LARGE + 1]).len(), 4);
+    // Going back to the first takes no reading, and makes the other the older one.
+    assert!(bench.pictures.get(key(LARGE)).is_some());
+    bench.pictures.look_at(Some(key(LARGE)), []);
+    zoom(&bench, LARGE + 2);
+    assert_eq!(bench.large(LARGE..LARGE + 3), [LARGE, LARGE + 2]);
+    assert_eq!(bench.large([1, 2]), [1, 2]);
+}
+
+#[test]
+fn large_originals_are_let_go_with_the_single_view() {
+    let bench = Bench::new(1000);
+    zoom(&bench, LARGE);
+    zoom(&bench, 1);
+    // One is still read when the user goes back to the grid.
+    bench.pictures.look_at(Some(key(LARGE + 1)), []);
+    bench.next();
+    bench.pictures.look_at(None, [key(1)]);
+    assert!(bench.large(LARGE..LARGE + 2).is_empty());
+    bench.end(1);
+    assert!(bench.large(LARGE..LARGE + 2).is_empty());
+    assert_eq!(bench.large([1]), [1]);
+}
+
+#[test]
+fn room_is_made_before_the_next_large_original_is_read() {
+    let spare = Arc::new(AtomicU64::new(1 << 20));
+    let bench = Bench::with_spare(1000, Arc::clone(&spare));
+    for at in [LARGE, LARGE + 1] {
+        zoom(&bench, at);
+    }
+    let all = LARGE..LARGE + 4;
+    bench.pictures.look_at(Some(key(LARGE + 2)), []);
+    bench.next();
+    assert_eq!(bench.large(all.clone()), [LARGE + 1]);
+    bench.end(1);
+    // Less than reading the next one takes beside what stays.
+    spare.store(25 * READING_BYTES - 1, Ordering::SeqCst);
+    bench.pictures.look_at(Some(key(LARGE + 3)), []);
+    bench.next();
+    assert!(bench.large(all.clone()).is_empty());
+    bench.end(1);
+    // A quarter of 399 bytes and the 100 that it has itself is enough for one.
+    assert_eq!(bench.large(all.clone()), [LARGE + 3]);
+    // And of 200 it is not.
+    spare.store(100, Ordering::SeqCst);
+    zoom(&bench, LARGE);
+    assert!(bench.large(all).is_empty());
+}
+
+#[test]
+fn one_large_original_is_read_at_a_time_and_holds_up_no_other_picture() {
+    let bench = Bench::new(1000);
+    bench.pictures.want(key(LARGE));
+    assert_eq!(bench.next(), LARGE);
+    bench.pictures.want(key(LARGE + 1));
+    bench.settle();
+    bench.pictures.want(key(1));
+    assert_eq!(bench.next(), 1, "the large one before it waits");
+    // The gate lets either go first.
+    bench.go.send(()).unwrap();
+    bench.go.send(()).unwrap();
+    assert_eq!(bench.next(), LARGE + 1);
 }
 
 #[test]
@@ -368,6 +485,78 @@ fn a_photo_is_read_at_each_size_and_one_that_cannot_be_says_why() {
         Err(Unreadable::Other(reason)) if reason.contains("closed")
     ));
     assert!(Arc::into_inner(session).is_some());
+}
+
+/// A field of `/proc/self/status`, in megabytes.
+#[cfg(target_os = "linux")]
+fn memory(field: &str) -> u64 {
+    let status = std::fs::read_to_string("/proc/self/status").unwrap();
+    let line = status.lines().find(|line| line.starts_with(field)).unwrap();
+    let kib = line.split_whitespace().nth(1).unwrap();
+    kib.parse::<u64>().unwrap() / 1000
+}
+
+/// Zooms into photos of 200 megapixels and goes back to one. Printed and never asserted, because a
+/// machine under load is no judge. GTK is not in it.
+///
+/// ```sh
+/// cargo test --release -p capsule-desktop --lib -- --ignored --nocapture measures_large_originals
+/// ```
+#[cfg(target_os = "linux")]
+#[test]
+#[ignore = "a measurement, run by hand"]
+fn measures_large_originals() {
+    use std::time::Instant;
+
+    let scratch = TempDir::new().unwrap();
+    let files: Vec<PathBuf> = (0..4_u32)
+        .map(|at| {
+            let path = scratch.path().join(format!("{at}.jpg"));
+            let mut state = 0x9E37_79B9_u32 ^ at;
+            let image = image::RgbImage::from_fn(16_320, 12_240, |x, y| {
+                state = state.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+                let noise = (state >> 29) as u8;
+                let shade = |at: u32, of: u32| (at * 200 / of) as u8 + noise;
+                image::Rgb([shade(x, 16_320), shade(y, 12_240), 90 + noise])
+            });
+            image.save(&path).unwrap();
+            path
+        })
+        .collect();
+    let (opened, ids) = with(scratch.path(), files);
+    let reader = Arc::new(Reader::new(Arc::new(opened.session), RawshiftDecoder));
+    let (done, ready) = channel();
+    let pictures = Pictures::start(Budget::default(), reader, move |key, outcome| {
+        let _ = done.send((key, outcome.is_ok()));
+    });
+    let pictures = pictures.unwrap();
+    // The peak from here on: making the files took more.
+    std::fs::write("/proc/self/clear_refs", "5").unwrap();
+    println!("open: {} MB", memory("VmRSS"));
+    for at in [0, 1, 2, 3, 2, 3, 0] {
+        let size = Size::Actual;
+        let key = Key {
+            photo: ids[at],
+            size,
+        };
+        let asked = Instant::now();
+        pictures.look_at(Some(key), []);
+        let is_there = pictures.get(key).is_some();
+        if !is_there {
+            assert_eq!(ready.recv().unwrap(), (key, true));
+        }
+        println!(
+            "photo {at}: kept {is_there}, {:.1} ms; {} MB now, {} MB at most",
+            asked.elapsed().as_secs_f64() * 1000.0,
+            memory("VmRSS"),
+            memory("VmHWM")
+        );
+    }
+    let asked = Instant::now();
+    pictures.look_at(None, []);
+    println!("left in {:.1} ms", asked.elapsed().as_secs_f64() * 1000.0);
+    thread::sleep(Duration::from_secs(1));
+    println!("in the grid: {} MB", memory("VmRSS"));
 }
 
 /// What the user can do about it differs, so each finding is told apart.

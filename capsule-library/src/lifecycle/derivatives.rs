@@ -57,6 +57,7 @@ pub(crate) mod ahead;
 mod missing;
 mod record;
 
+pub use ahead::available_memory;
 pub use missing::{MissingDerivatives, MissingEvent};
 pub(super) use record::DerivativeRecord;
 

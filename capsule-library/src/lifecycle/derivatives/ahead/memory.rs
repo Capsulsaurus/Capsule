@@ -12,9 +12,9 @@ pub(super) fn allowance(available: Option<u64>) -> u64 {
 }
 
 /// The bytes that programs can still take without swapping, or the limit of the group this process is
-/// in, if that is less. `None` where the system does not say.
+/// in, if that is less. `None` where the system does not say. What this process holds is not in it.
 #[cfg(target_os = "linux")]
-pub(super) fn available() -> Option<u64> {
+pub fn available() -> Option<u64> {
     use std::fs::read_to_string;
     use std::path::Path;
 
@@ -32,7 +32,7 @@ pub(super) fn available() -> Option<u64> {
 }
 
 #[cfg(not(target_os = "linux"))]
-pub(super) const fn available() -> Option<u64> {
+pub const fn available() -> Option<u64> {
     None
 }
 

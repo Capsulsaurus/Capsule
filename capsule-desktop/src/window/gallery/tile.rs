@@ -2,6 +2,8 @@
 //!
 //! Each flag has a sign of its own, a tick or a cross, and none is told by a colour alone.
 
+use std::sync::Arc;
+
 use capsule_app::pass::StepFlag;
 use capsule_app::preview::PreviewImage;
 use capsule_core::culling::GroupCullState;
@@ -173,6 +175,15 @@ impl Tile {
     }
 }
 
+/// The core's pixels as the owner that GTK is given.
+struct Pixels(Arc<Vec<u8>>);
+
+impl AsRef<[u8]> for Pixels {
+    fn as_ref(&self) -> &[u8] {
+        &self.0
+    }
+}
+
 /// The core's pixels as GTK takes them, without a copy.
 pub(super) fn texture(picture: &PreviewImage) -> gdk::MemoryTexture {
     let side = |pixels: u32| i32::try_from(pixels).expect("the decoder's limit is far below");
@@ -180,7 +191,7 @@ pub(super) fn texture(picture: &PreviewImage) -> gdk::MemoryTexture {
         side(picture.width),
         side(picture.height),
         gdk::MemoryFormat::R8g8b8a8,
-        &glib::Bytes::from_owned(picture.rgba.clone()),
+        &glib::Bytes::from_owned(Pixels(Arc::clone(&picture.rgba))),
         picture.width as usize * 4,
     )
 }

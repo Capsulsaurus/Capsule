@@ -130,7 +130,7 @@ pub use self::backup::{BackupImport, PeerExport, RefusedAsset, RestoreVerdict, S
 pub(crate) use self::derivatives::ahead;
 #[cfg(test)]
 pub(crate) use self::derivatives::tests as derivative_fixtures;
-pub use self::derivatives::{MissingDerivatives, MissingEvent, StoredDerivative};
+pub use self::derivatives::{MissingDerivatives, MissingEvent, StoredDerivative, available_memory};
 use self::drops::{InboxEntry, IssuedLink};
 pub use self::duplicates::{DuplicateGroup, MergedDuplicates, NotTaken, TextField};
 pub use self::enrollment::{

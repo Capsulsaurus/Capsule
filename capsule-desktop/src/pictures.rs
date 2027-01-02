@@ -12,13 +12,13 @@ use std::num::NonZero;
 use std::path::PathBuf;
 use std::sync::mpsc::channel;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
-use std::thread;
+use std::{mem, thread};
 
 use capsule_app::preview::{PreviewImage, Sources, Surface, previewable};
 use capsule_app::session::Session;
 use capsule_core::media::{Decoder, StillFormat};
 use capsule_library::decoder::{HeicReport, heic_report};
-use capsule_library::lifecycle::Workspace;
+use capsule_library::lifecycle::{Workspace, available_memory};
 use uuid::Uuid;
 
 use crate::browse::is_video;
@@ -136,6 +136,9 @@ pub trait Read: Send + Sync + 'static {
     /// The answer, where it needs no original: the stored picture, or that there can be none.
     fn stored(&self, key: Key, found: &Self::Found) -> Option<Outcome>;
 
+    /// How many pixels the original has, or zero where nobody knows before it is read.
+    fn pixels(&self, key: Key, found: &Self::Found) -> u64;
+
     /// The picture from the original, or from whatever else there is.
     ///
     /// # Errors
@@ -210,6 +213,10 @@ impl Read for Reader {
         Some(Err(why(sources, reason)))
     }
 
+    fn pixels(&self, _: Key, sources: &Sources) -> u64 {
+        sources.pixels.unwrap_or_default()
+    }
+
     #[tracing::instrument(level = "debug", skip(self, sources))]
     fn original(&self, key: Key, sources: &Sources) -> Outcome {
         let (surface, edge) = key.size.surface();
@@ -256,7 +263,7 @@ fn why(sources: &Sources, reason: String) -> Unreadable {
 }
 
 /// How many originals are read at a time. A decoder of a 24 megapixel original holds some 250 MB, so
-/// this bounds the memory and not the cores.
+/// this bounds the memory and not the cores. Of large ones ([`Budget::large`]) one is read at a time.
 const READERS: usize = 3;
 
 /// For how many cells the library is asked at once: a screen full of them.
@@ -269,9 +276,47 @@ fn decoders() -> usize {
     (cores / 2).clamp(2, 8)
 }
 
-/// How many bytes of pixels are kept: two dozen or so for the window, and the grid's many times
-/// over.
-pub const KEPT: usize = 512 << 20;
+/// What the pictures may take of the memory.
+pub struct Budget {
+    /// How many bytes of pixels are kept, without the large originals.
+    pub kept: usize,
+    /// From how many bytes of pixels on an original is a large one, which has a budget of its own
+    /// and pushes no other picture out.
+    pub large: usize,
+    /// How many bytes of memory the computer has to spare now, if it says so.
+    pub spare: Box<dyn Fn() -> Option<u64> + Send + Sync>,
+}
+
+impl Default for Budget {
+    /// Two dozen pictures or so for the window, and the grid's many times over. A large original is one
+    /// of 33 megapixels or more, of which three or fewer would fill that.
+    fn default() -> Self {
+        Self {
+            kept: 512 << 20,
+            large: 128 << 20,
+            spare: Box::new(available_memory),
+        }
+    }
+}
+
+impl std::fmt::Debug for Budget {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Budget")
+            .field("kept", &self.kept)
+            .field("large", &self.large)
+            .finish_non_exhaustive()
+    }
+}
+
+/// How many large originals are kept at most: 200 megapixels are 800 MB.
+const LARGE_KEPT: usize = 2;
+
+/// The part of the memory to spare that they may take: a quarter.
+const LARGE_SHARE: u64 = 4;
+
+/// What the reading of an original takes for each of its pixels, at most. A HEIC takes it in the
+/// process that decodes it, and a JPEG takes half.
+const READING_BYTES: u64 = 16;
 
 /// What a refusal counts as, so that a library full of them has a limit too.
 const REFUSAL_COST: usize = 4 << 10;
@@ -299,10 +344,18 @@ enum Stage<F> {
     Asked,
     /// That is known, and nobody has looked at it.
     Found(F),
-    /// No stored picture serves.
-    Lacking(F),
-    /// A thread is at it: whether with the original.
-    Reading(bool),
+    /// No stored picture serves, and the original has this many pixels.
+    Lacking(F, u64),
+    /// A thread is at it, with this.
+    Reading(Origin),
+}
+
+/// What a picture is read from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Origin {
+    Stored,
+    Original,
+    LargeOriginal,
 }
 
 /// What is wanted, most urgent first, and what is there. A key is wanted until its picture is there.
@@ -316,6 +369,7 @@ struct Desk<F> {
     /// Those that were begun.
     stages: HashMap<Key, Stage<F>>,
     cache: Cache,
+    large: Large,
     closed: bool,
 }
 
@@ -325,19 +379,20 @@ impl<R: Read> std::fmt::Debug for Pictures<R> {
         f.debug_struct("Pictures")
             .field("kept", &desk.cache.kept.len())
             .field("bytes", &desk.cache.bytes)
+            .field("large", &desk.large.kept.len())
             .finish_non_exhaustive()
     }
 }
 
 impl<R: Read> Pictures<R> {
-    /// Read pictures with `reader`, and keep at most `limit` bytes of them. `on_ready` is called on
+    /// Read pictures with `reader`, and keep them within `budget`. `on_ready` is called on
     /// a thread of the reading with each one that was read, so it should pass it on and return.
     ///
     /// # Errors
     ///
     /// The system gave no thread.
     pub fn start(
-        limit: usize,
+        budget: Budget,
         reader: Arc<R>,
         on_ready: impl Fn(Key, Outcome) + Send + Sync + 'static,
     ) -> std::io::Result<Self> {
@@ -347,8 +402,15 @@ impl<R: Read> Pictures<R> {
             ahead: VecDeque::new(),
             stages: HashMap::new(),
             cache: Cache {
-                limit,
+                limit: budget.kept,
                 ..Cache::default()
+            },
+            large: Large {
+                from: budget.large as u64,
+                spare: budget.spare,
+                is_alone: false,
+                kept: VecDeque::new(),
+                gone: Vec::new(),
             },
             closed: false,
         };
@@ -381,17 +443,25 @@ impl<R: Read> Pictures<R> {
     /// The picture, if it was read and is still kept.
     #[must_use]
     pub fn get(&self, key: Key) -> Option<Outcome> {
-        lock(&self.shared.desk).cache.get(key)
+        let mut desk = lock(&self.shared.desk);
+        let large = desk.large.get(key).map(Ok);
+        large.or_else(|| desk.cache.get(key))
     }
 
     /// Read `key` for a cell that came on the screen, after those that came before it.
     pub fn want(&self, key: Key) {
         let mut desk = lock(&self.shared.desk);
-        if !desk.cache.kept.contains_key(&key) && !desk.shown.contains(&key) {
+        if !desk.has(key) && !desk.shown.contains(&key) {
             desk.shown.push_back(key);
             drop(desk);
             self.shared.wake();
         }
+    }
+
+    /// Whether a photo is shown alone, so that large originals are kept.
+    #[cfg(all(test, feature = "gtk"))]
+    pub(crate) fn keeps_large(&self) -> bool {
+        lock(&self.shared.desk).large.is_alone
     }
 
     /// The cell that wanted `key` left the screen. A picture that is being read is still kept.
@@ -402,14 +472,17 @@ impl<R: Read> Pictures<R> {
     }
 
     /// Read `now` before all else, and `ahead` when nothing on the screen waits. Both replace what
-    /// the last call asked for.
+    /// the last call asked for. Without a `now` no photo is shown alone, and the large originals are
+    /// let go.
     pub fn look_at(&self, now: Option<Key>, ahead: impl IntoIterator<Item = Key>) {
         let mut desk = lock(&self.shared.desk);
-        desk.now = now.filter(|key| !desk.cache.kept.contains_key(key));
+        desk.large.is_alone = now.is_some();
+        if now.is_none() {
+            desk.large.let_go(0);
+        }
+        desk.now = now.filter(|key| !desk.has(*key));
         let ahead = ahead.into_iter();
-        desk.ahead = ahead
-            .filter(|key| !desk.cache.kept.contains_key(key))
-            .collect();
+        desk.ahead = ahead.filter(|key| !desk.has(*key)).collect();
         desk.clear_up();
         drop(desk);
         self.shared.wake();
@@ -421,6 +494,8 @@ impl<R: Read> Drop for Pictures<R> {
         let mut desk = lock(&self.shared.desk);
         desk.closed = true;
         desk.cache = Cache::default();
+        desk.large.let_go(0);
+        desk.large.gone.clear();
         desk.stages.clear();
         drop(desk);
         self.shared.wake();
@@ -459,8 +534,9 @@ fn decode<R: Read>(shared: &Shared<R::Found>, reader: &R, on_ready: &dyn Fn(Key,
         if let Some(outcome) = reader.stored(key, &found) {
             shared.keep(key, outcome, on_ready);
         } else {
+            let pixels = reader.pixels(key, &found);
             let mut desk = lock(&shared.desk);
-            desk.stages.insert(key, Stage::Lacking(found));
+            desk.stages.insert(key, Stage::Lacking(found, pixels));
             desk.clear_up();
             drop(desk);
             shared.developing.notify_one();
@@ -491,8 +567,17 @@ impl<F> Shared<F> {
             if desk.closed {
                 return None;
             }
-            if let Some(taken) = take(&mut desk) {
-                return Some(taken);
+            let taken = take(&mut desk);
+            let gone = mem::take(&mut desk.large.gone);
+            if taken.is_some() || !gone.is_empty() {
+                // Before the next one is read, and with nobody waiting for the desk.
+                drop(desk);
+                drop(gone);
+                if taken.is_some() {
+                    return taken;
+                }
+                desk = lock(&self.desk);
+                continue;
             }
             desk = work.wait(desk).unwrap_or_else(PoisonError::into_inner);
         }
@@ -506,7 +591,12 @@ impl<F> Shared<F> {
         desk.shown.retain(|wanted| *wanted != key);
         desk.ahead.retain(|wanted| *wanted != key);
         if !desk.closed {
-            desk.cache.keep(key, outcome.clone());
+            match &outcome {
+                Ok(picture) if desk.large.is_large(picture.rgba.len() as u64) => {
+                    desk.large.keep(key, picture.clone());
+                }
+                _ => desk.cache.keep(key, outcome.clone()),
+            }
         }
         drop(desk);
         on_ready(key, outcome);
@@ -517,6 +607,10 @@ impl<F> Desk<F> {
     fn wanted(&self) -> impl Iterator<Item = Key> {
         let urgent = self.now.iter().chain(&self.shown);
         urgent.chain(&self.ahead).copied()
+    }
+
+    fn has(&self, key: Key) -> bool {
+        self.cache.kept.contains_key(&key) || self.large.kept.iter().any(|(kept, _)| *kept == key)
     }
 
     /// Drop what was found of what nobody wants any more, so that it is asked again when somebody
@@ -548,29 +642,51 @@ impl<F> Desk<F> {
     fn take_found(&mut self) -> Option<(Key, F)> {
         let is_found = |key: &Key| matches!(self.stages.get(key), Some(Stage::Found(_)));
         let key = self.wanted().find(is_found)?;
-        self.begin(key, false)
+        self.begin(key)
     }
 
     fn take_lacking(&mut self) -> Option<(Key, F)> {
-        let is_lacking = |key: &Key| matches!(self.stages.get(key), Some(Stage::Lacking(_)));
+        // Each large one takes a gigabyte or more while it is read, so the others wait for it.
+        let mut stages = self.stages.values();
+        let is_one_read =
+            stages.any(|stage| matches!(stage, Stage::Reading(Origin::LargeOriginal)));
+        let is_lacking = |key: &Key| {
+            matches!(self.stages.get(key), Some(Stage::Lacking(_, pixels))
+                if !is_one_read || !self.large.is_large(pixels.saturating_mul(4)))
+        };
         let mut urgent = self.now.iter().chain(&self.shown).copied();
         let key = urgent.find(is_lacking).or_else(|| {
             // One reader stays free of what nobody looks at yet, for the next key press.
             let stages = self.stages.values();
-            let busy = stages.filter(|stage| matches!(stage, Stage::Reading(true)));
+            let busy = stages.filter(|stage| {
+                matches!(
+                    stage,
+                    Stage::Reading(Origin::Original | Origin::LargeOriginal)
+                )
+            });
             let is_free = busy.count() + 1 < READERS;
             let mut ahead = self.ahead.iter().copied();
             is_free.then(|| ahead.find(is_lacking)).flatten()
         })?;
-        self.begin(key, true)
+        self.begin(key)
     }
 
-    /// Take what was found of `key`, and note that a thread is at it.
-    fn begin(&mut self, key: Key, with_original: bool) -> Option<(Key, F)> {
-        match self.stages.insert(key, Stage::Reading(with_original))? {
-            Stage::Found(found) | Stage::Lacking(found) => Some((key, found)),
-            Stage::Asked | Stage::Reading(_) => None,
-        }
+    /// Take what was found of `key`, and note that a thread is at it. Room is made for a large original.
+    fn begin(&mut self, key: Key) -> Option<(Key, F)> {
+        let (found, origin) = match self.stages.remove(&key)? {
+            Stage::Found(found) => (found, Origin::Stored),
+            Stage::Lacking(found, pixels) if self.large.is_large(pixels.saturating_mul(4)) => {
+                self.large.make_room(pixels);
+                (found, Origin::LargeOriginal)
+            }
+            Stage::Lacking(found, _) => (found, Origin::Original),
+            stage @ (Stage::Asked | Stage::Reading(_)) => {
+                self.stages.insert(key, stage);
+                return None;
+            }
+        };
+        self.stages.insert(key, Stage::Reading(origin));
+        Some((key, found))
     }
 }
 
@@ -623,6 +739,80 @@ impl Cache {
         if let Some((outcome, _)) = self.kept.remove(&key) {
             self.bytes -= cost(&outcome);
         }
+    }
+}
+
+/// The large originals that were used last, while one photo is shown alone.
+struct Large {
+    /// From how many bytes of pixels on an original is one.
+    from: u64,
+    spare: Box<dyn Fn() -> Option<u64> + Send + Sync>,
+    /// One photo is shown alone. Otherwise nothing is kept.
+    is_alone: bool,
+    /// The one that was used last is at the end.
+    kept: VecDeque<(Key, PreviewImage)>,
+    /// Those let go. A thread of the reading gives their memory back, which for the largest takes
+    /// longer than a frame, so the one that draws does not.
+    gone: Vec<PreviewImage>,
+}
+
+impl Large {
+    const fn is_large(&self, bytes: u64) -> bool {
+        bytes >= self.from
+    }
+
+    fn get(&mut self, key: Key) -> Option<PreviewImage> {
+        let at = self.kept.iter().position(|(kept, _)| *kept == key)?;
+        let used = self.kept.remove(at)?;
+        let picture = used.1.clone();
+        self.kept.push_back(used);
+        Some(picture)
+    }
+
+    /// The memory to spare. A computer that does not say counts as one with none.
+    fn spare(&self) -> u64 {
+        (self.spare)().unwrap_or_default()
+    }
+
+    fn held(&self) -> u64 {
+        let sizes = self.kept.iter().map(|(_, picture)| picture.rgba.len());
+        sizes.sum::<usize>() as u64
+    }
+
+    /// Keep `picture`, and as many of the others as there is memory for.
+    fn keep(&mut self, key: Key, picture: PreviewImage) {
+        if !self.is_alone {
+            return;
+        }
+        self.kept.retain(|(kept, _)| *kept != key);
+        self.kept.push_back((key, picture));
+        // What is held here is not in what the computer has to spare.
+        let most = (self.spare() + self.held()) / LARGE_SHARE;
+        while self.kept.len() > LARGE_KEPT || self.held() > most {
+            self.let_go(self.kept.len() - 1);
+        }
+        tracing::debug!(
+            most,
+            held = self.held(),
+            kept = self.kept.len(),
+            "the large originals that are kept"
+        );
+    }
+
+    /// Keep no more than the `stay` that were used last.
+    fn let_go(&mut self, stay: usize) {
+        let gone = self.kept.len().saturating_sub(stay);
+        let gone = self.kept.drain(..gone).map(|(_, picture)| picture);
+        self.gone.extend(gone);
+    }
+
+    /// Before an original of `pixels` is read: one stays, or none where the reading would have too
+    /// little memory beside it.
+    fn make_room(&mut self, pixels: u64) {
+        let spare = self.spare();
+        let stay = usize::from(spare >= pixels.saturating_mul(READING_BYTES));
+        self.let_go(stay);
+        tracing::debug!(spare, pixels, stay, "room is made for a large original");
     }
 }
 

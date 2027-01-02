@@ -199,7 +199,7 @@ impl Gallery {
     ) -> std::io::Result<Rc<Self>> {
         let strings = window.strings().clone();
         let reader = Arc::new(Reader::new(Arc::clone(session), SystemDecoder));
-        let pictures = Pictures::start(pictures::KEPT, Arc::clone(&reader), {
+        let pictures = Pictures::start(pictures::Budget::default(), Arc::clone(&reader), {
             let window = glib::SendWeakRef::from(window.downgrade());
             move |key, outcome| {
                 let window = window.clone();
