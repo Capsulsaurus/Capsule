@@ -794,6 +794,19 @@ fn plan_of(ws: &Workspace, options: ExportOptions, to: &Path) -> crate::export::
     ws.plan_export(options, to.to_path_buf(), places).unwrap()
 }
 
+/// The files below `root`, by their names, and what each holds.
+fn files_in(root: &Path) -> BTreeMap<String, String> {
+    walkdir::WalkDir::new(root)
+        .into_iter()
+        .map(|entry| entry.unwrap().into_path())
+        .filter(|path| path.is_file())
+        .map(|path| {
+            let name = path.file_name().unwrap().to_str().unwrap().to_owned();
+            (name, fs::read_to_string(path).unwrap())
+        })
+        .collect()
+}
+
 /// Issue #2160: a file that another program wrote leaves under its own name with its own bytes,
 /// because that program looks for it there. The XMP that Capsule writes takes a name that is left,
 /// and an import of the export has the same files on the same photos, and no more.
@@ -838,15 +851,7 @@ fn the_users_files_keep_their_names_beside_capsules_xmp() {
         assert_eq!(planned.xmp_aside(), aside, "{names:?}");
 
         let to = archive(&lib, &out);
-        let files: BTreeMap<String, String> = walkdir::WalkDir::new(&to)
-            .into_iter()
-            .map(|entry| entry.unwrap().into_path())
-            .filter(|path| path.is_file())
-            .map(|path| {
-                let name = path.file_name().unwrap().to_str().unwrap().to_owned();
-                (name, fs::read_to_string(path).unwrap())
-            })
-            .collect();
+        let files = files_in(&to);
         for name in names {
             assert_eq!(files[*name], *name, "{names:?}");
         }
@@ -867,6 +872,99 @@ fn the_users_files_keep_their_names_beside_capsules_xmp() {
             }
         }
     }
+}
+
+/// Issue #2162: an attached `NAME.EXT.json` of another program keeps its name and its bytes, and the
+/// JSON of Capsule gives way to it. An import finds the photo of that one under either name.
+#[test]
+fn the_users_json_keeps_its_name_and_capsules_is_still_read() {
+    // The files, and the names of Capsule's own JSON.
+    let cases: [(&[&str], &[&str]); 7] = [
+        (&["a.jpg", "a.jpg.json"], &["a.jpg.capsule.json"]),
+        (&["a.jpg", "a.jpg.JSON"], &["a.jpg.capsule.json"]),
+        (&["a.jpg", "a.json"], &["a.jpg.json"]),
+        (
+            &["a.arw", "a.jpg", "a.arw.json"],
+            &["a.arw.capsule.json", "a.jpg.json"],
+        ),
+        (
+            &["a.arw", "a.jpg", "a.arw.json", "a.jpg.json", "a.jpg.xmp"],
+            &["a.arw.capsule.json", "a.jpg.capsule.json"],
+        ),
+        // The JSON would be the usual one of the last file, if that kept its name.
+        (
+            &["a.jpg", "a.jpg.json", "a.jpg.capsule"],
+            &["a.jpg.capsule.json"],
+        ),
+        (&["a.jpg", "a.jpg.capsule"], &["a.jpg.json"]),
+    ];
+    for (names, own) in cases {
+        let gives_way = |name: &str| name == "a.jpg.capsule" && names.contains(&"a.jpg.json");
+        let leaves_as = |name: &str| {
+            if gives_way(name) {
+                "a.capsule".to_owned()
+            } else {
+                name.to_owned()
+            }
+        };
+        let mut lib = Fixture::with(names);
+        let photo = lib.holding("a.jpg");
+        lib.ws.set_rating(&photo, 4).unwrap();
+        let out = TempDir::new().unwrap();
+        let options = ExportOptions::archive(Selection::Library);
+        let planned = plan_of(&lib.ws, options, &out.path().join("planned"));
+        let renamed = planned.renamed.iter().map(|of| {
+            let name = Path::new(&of.path).file_name().unwrap();
+            (&*of.imported, name.to_str().unwrap())
+        });
+        let renamed: Vec<_> = renamed.collect();
+        let moved = names.iter().filter(|name| gives_way(name));
+        let moved: Vec<_> = moved.map(|name| (*name, "a.capsule")).collect();
+        assert_eq!(renamed, moved, "{names:?}");
+
+        let to = archive(&lib, &out);
+        let files = files_in(&to);
+        for name in names {
+            assert_eq!(files[&leaves_as(name)], *name, "{names:?}");
+        }
+        let written = files
+            .iter()
+            .filter(|(_, text)| text.contains(crate::export::document::SIDECAR_FORMAT));
+        let written: Vec<&str> = written.map(|(name, _)| name.as_str()).collect();
+        assert_eq!(written, own, "{names:?}");
+
+        let mut back = Fixture::new();
+        import(&mut back.ws, &to);
+        assert_eq!(back.shown(), lib.shown(), "{names:?}");
+        assert_eq!(back.ws.asset_ids().len(), names.len(), "{names:?}");
+        let attached: BTreeSet<_> = back.files_of("a.jpg").into_iter().collect();
+        let before = lib.files_of("a.jpg").into_iter();
+        let before = before.map(|(name, current)| (leaves_as(&name), current));
+        assert_eq!(attached, before.collect(), "{names:?}");
+        let none = Exclusions::new::<&str>(&[]).unwrap();
+        let (found, said) = scan_with_records(&[to], &none, ForeignExports::Refuse).unwrap();
+        let mut paths = found.candidates.iter().flat_map(|c| &c.source_paths);
+        let exported = paths.find(|path| path.ends_with("a.jpg")).unwrap();
+        assert_eq!(said.get(exported).unwrap().rating, Some(4), "{names:?}");
+    }
+}
+
+/// A file of the user can have the very name that Capsule's JSON gives way to. No file is written
+/// twice, and an import has each of them again.
+#[test]
+fn a_file_with_the_other_name_of_capsules_json_is_not_lost() {
+    let names = ["a.jpg", "a.jpg.json", "a.jpg.capsule.json"];
+    let lib = Fixture::with(&names);
+    let out = TempDir::new().unwrap();
+    let to = archive(&lib, &out);
+    let mut back = Fixture::new();
+    import(&mut back.ws, &to);
+    assert_eq!(back.ws.asset_ids().len(), names.len());
+    for name in names {
+        back.holding(name);
+    }
+    let photo = back.ws.photo_of(&back.holding("a.jpg.json"));
+    assert_eq!(photo, Some(back.holding("a.jpg")));
 }
 
 /// Where the photos leave under other names, an editor looks for its file after the photo's.

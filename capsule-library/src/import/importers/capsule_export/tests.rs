@@ -411,6 +411,73 @@ fn capsules_xmp_is_known_by_its_own_name_and_a_numbered_one_is_the_users() {
     assert_eq!(read.kept, ["a.arw", "a.arw.capsule.xmp"]);
 }
 
+/// Issue #2162: the JSON of a photo has either of two names. Beside the one that only Capsule gives,
+/// a file with the other is the user's, whatever it holds.
+#[test]
+fn a_json_sidecar_is_known_under_both_of_its_names() {
+    type Files<'a> = &'a [(&'a str, &'a [u8])];
+
+    let of = |caption: &str| sidecar(json!({ "caption": caption }));
+    let (own, old) = (of("own"), of("old"));
+    // Of an earlier version, of this one, and of this one with a JSON that an export once wrote.
+    let cases: [(Files<'_>, &[&str]); 4] = [
+        (
+            &[("a.jpg.json", &own), ("a.jpg.2.json", b"{}")],
+            &["a.jpg", "a.jpg.2.json"],
+        ),
+        (
+            &[("a.jpg.capsule.json", &own), ("a.jpg.json", b"{}")],
+            &["a.jpg", "a.jpg.json"],
+        ),
+        (
+            &[("a.jpg.capsule.json", &own), ("a.jpg.json", &old)],
+            &["a.jpg", "a.jpg.json"],
+        ),
+        (
+            &[("a.jpg.capsule.json", &own), ("a.jpg.JSON", &old)],
+            &["a.jpg", "a.jpg.JSON"],
+        ),
+    ];
+    for (sidecars, kept) in cases {
+        let (photo, twin) = (&b"photo"[..], xmp());
+        let files = [&[("a.jpg", photo), ("a.xmp", &twin)], sidecars].concat();
+        let read = read(&folder(&files), &[]);
+        assert_eq!(read.kept, kept);
+        assert_eq!(read.notes, []);
+        assert_eq!(read.records["a.jpg"].description.as_deref(), Some("own"));
+    }
+}
+
+/// A file that is itself called `a.jpg.capsule` has its usual sidecar under the other name of that
+/// of `a.jpg`, also when it is left out. Without one, the sidecar is of `a.jpg`, there or not.
+#[test]
+fn the_other_name_of_a_json_sidecar_can_be_the_usual_one_of_a_file() {
+    let json = sidecar(json!({ "caption": "whose" }));
+    let files: [(&str, &[u8]); 3] = [
+        ("a.jpg", b"photo"),
+        ("a.jpg.capsule", b"a file"),
+        ("a.jpg.capsule.json", &json),
+    ];
+    let both = read(&folder(&files), &[]);
+    assert_eq!(both.kept, ["a.jpg", "a.jpg.capsule"]);
+    assert!(both.records.contains_key("a.jpg.capsule") && !both.records.contains_key("a.jpg"));
+
+    let left_out = read(&folder(&files), &["*.capsule"]);
+    assert_eq!(left_out.kept, ["a.jpg"]);
+    assert!(left_out.records.is_empty());
+    let note = ("a.jpg.capsule.json".to_owned(), ScanNote::Excluded);
+    assert!(left_out.notes.contains(&note), "{:?}", left_out.notes);
+
+    let photo_left_out = read(&folder(&[files[0], files[2]]), &["*.jpg"]);
+    assert!(photo_left_out.notes.contains(&note));
+    let alone = read(&folder(&files[2..]), &[]);
+    let note = (
+        "a.jpg.capsule.json".to_owned(),
+        ScanNote::SidecarWithoutPair,
+    );
+    assert_eq!((alone.kept, alone.notes), (vec![], vec![note]));
+}
+
 /// A manifest of a later format is reported as one, whatever its entries hold, and one of this format
 /// with an entry that cannot be read is reported as that.
 #[test]

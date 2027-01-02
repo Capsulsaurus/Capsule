@@ -21,6 +21,9 @@
 //! for the others: of two such files both stay, unless one has the name that only Capsule gives
 //! (`twins_among`).
 //!
+//! The JSON sidecar of `IMG.jpg` is `IMG.jpg.json`, or `IMG.jpg.capsule.json` where a file of the user
+//! has the first name.
+//!
 //! Anything else stays a file to import. So does a file of these kinds that has a sidecar of its
 //! own, because it was an original in the library that wrote the export.
 
@@ -38,7 +41,7 @@ use uuid::Uuid;
 
 use crate::exif::ResolvedCapture;
 use crate::export::document::{
-    JsonSidecar, MANIFEST_FORMAT, SIDECAR_FORMAT, Stack, XMP_ASIDE, XMP_HEAD,
+    JSON_ASIDE, JsonSidecar, MANIFEST_FORMAT, SIDECAR_FORMAT, Stack, XMP_ASIDE, XMP_HEAD,
 };
 use crate::export::names::{MANIFEST, SUMS};
 use crate::export::{Role, edit};
@@ -122,7 +125,14 @@ pub(crate) fn take(
     if own.is_empty() {
         return Ok(Export::default());
     }
-    let originals = originals_among(&own);
+    let present: HashSet<&Path> = files.iter().map(PathBuf::as_path).collect();
+    // One that the user left out is known by its note.
+    let photo_of = |json: &Path| {
+        photo_of(json, |file| {
+            present.contains(file) || notes.contains_key(file)
+        })
+    };
+    let originals = originals_among(&own, photo_of);
     own.retain(|path, _| !originals.contains(path));
 
     // What is left out in silence, and what is left out and said.
@@ -134,7 +144,6 @@ pub(crate) fn take(
     });
     let roles = roles_in(manifests, roots, &mut said)?;
     let unread: HashSet<PathBuf> = said.iter().map(|(path, _)| path.clone()).collect();
-    let present: HashSet<&Path> = files.iter().map(PathBuf::as_path).collect();
     let mut export = Export::default();
     // The XMP files whose JSON sidecar no manifest lists, but for those that one calls an original.
     let (mut by_name, mut in_doubt) = (0_usize, 0_usize);
@@ -149,8 +158,7 @@ pub(crate) fn take(
             Own::Sidecar(document) => Ok(document),
             Own::Unread(reason) => Err(reason),
         };
-        // `IMG.jpg.json` describes `IMG.jpg`.
-        let photo = path.with_extension("");
+        let photo = photo_of(&path);
         let document = match document {
             Ok(document) => document,
             Err(reason) => {
@@ -261,9 +269,31 @@ pub(crate) fn take(
     Ok(export)
 }
 
-/// The files of `own` that have a sidecar themselves. `a.json.json` makes `a.json` one, and is then
-/// itself a sidecar only when there is no `a.json.json.json`, so the longest name is judged first.
-fn originals_among(own: &BTreeMap<PathBuf, Own>) -> HashSet<PathBuf> {
+/// The photo that the JSON sidecar at `json` describes: `IMG.jpg` for `IMG.jpg.json` and for
+/// `IMG.jpg.capsule.json`. Where a file is called `IMG.jpg.capsule`, the second is the usual sidecar
+/// of that one.
+fn photo_of(json: &Path, is_known: impl Fn(&Path) -> bool) -> PathBuf {
+    let whole = json.with_extension("");
+    let is_aside = json
+        .file_name()
+        .and_then(OsStr::to_str)
+        .and_then(|name| name.strip_suffix(JSON_ASIDE))
+        .is_some_and(|photo| !photo.is_empty());
+    if is_aside && !is_known(&whole) {
+        whole.with_extension("")
+    } else {
+        whole
+    }
+}
+
+/// The files of `own` that are the user's. One is so if it has a sidecar itself. `a.json.json` makes
+/// `a.json` one, and is then itself a sidecar only when there is no `a.json.json.json`, so the longest
+/// name is judged first. So is `a.jpg.json` beside `a.jpg.capsule.json`, a name that only Capsule
+/// gives, and only where the user's file has the first.
+fn originals_among(
+    own: &BTreeMap<PathBuf, Own>,
+    photo_of: impl Fn(&Path) -> PathBuf,
+) -> HashSet<PathBuf> {
     let mut sidecars: Vec<&PathBuf> = own
         .iter()
         .filter(|(_, own)| matches!(own, Own::Sidecar(_) | Own::Unread(_)))
@@ -271,11 +301,19 @@ fn originals_among(own: &BTreeMap<PathBuf, Own>) -> HashSet<PathBuf> {
         .collect();
     sidecars.sort_by_key(|path| std::cmp::Reverse(path.as_os_str().len()));
     let mut originals = HashSet::new();
-    for path in sidecars {
-        if !originals.contains(path) {
-            originals.insert(path.with_extension(""));
+    let mut gave_way: HashSet<PathBuf> = HashSet::new();
+    for path in &sidecars {
+        if !originals.contains(*path) {
+            let photo = photo_of(path);
+            if **path == with_end(&photo, JSON_ASIDE) {
+                gave_way.insert(photo.clone());
+            }
+            originals.insert(photo);
         }
     }
+    // The user's can end in `.JSON`.
+    let has_first_name = |path: &&PathBuf| gave_way.contains(&path.with_extension(""));
+    originals.extend(sidecars.into_iter().filter(has_first_name).cloned());
     originals
 }
 

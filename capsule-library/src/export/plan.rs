@@ -272,12 +272,13 @@ impl Item<'_> {
         self.asset.sidecar.original_filename.as_deref()
     }
 
-    /// Whether one of its attached files is an XMP, which may have the name of Capsule's.
-    fn has_xmp(&self) -> bool {
+    /// Whether one of its attached files ends in `ending`, as a sidecar of Capsule's does, and may
+    /// have the name of that one.
+    fn has_attached(&self, ending: &str) -> bool {
         let suffix = |file: &&AssetState| attached_name(file, self.asset).1;
         self.attached
             .iter()
-            .any(|file| suffix(file).eq_ignore_ascii_case("xmp"))
+            .any(|file| suffix(file).eq_ignore_ascii_case(ending))
     }
 
     /// Whether both files, and their sidecars, have different names under one stem.
@@ -618,7 +619,7 @@ impl Workspace {
     ///
     /// The photos are named first, with the sidecar names that follow from theirs. The other names
     /// depend on which photos share a stem, so they are given once every photo has its own. The files
-    /// of the user come before the XMP that Capsule writes, which takes a name they leave.
+    /// of the user come before the sidecars that Capsule writes, which take names they leave.
     fn lay_out(
         &self,
         items: Vec<Item<'_>>,
@@ -679,9 +680,12 @@ impl Workspace {
         for (group, photos) in groups.iter().zip(&named) {
             let (mut attached, mut attached_renamed) = (Vec::new(), Vec::new());
             for (item, photo) in group.iter().zip(photos) {
+                // These were kept for the photo, and its own files may want them.
                 if options.sidecars.xmp {
-                    // It was kept for the photo, and one of its own files may want it.
                     taken.release(&format!("{}.xmp", photo.display()));
+                }
+                if options.sidecars.json {
+                    taken.release(&format!("{}.json", photo.display()));
                 }
                 let beside = &beside[&stem_key(photo)];
                 for file in &item.attached {
@@ -749,7 +753,7 @@ impl Workspace {
             vec![by_stem, by_file]
         };
         names.retain(|name| !can_be_of || is_of(name) == Some(photo));
-        // The JSON that Capsule writes, or another file of the user, may have either name.
+        // Another file, of the user or of another photo, may have either name.
         let numbered = (2..).map(|n| format!("{whole}.{n}.{suffix}"));
         let path = own
             .into_iter()
@@ -827,7 +831,16 @@ impl Workspace {
         if options.sidecars.json {
             let albums = self.exported_albums(&id, options);
             let bytes = document::json(&item.copy, albums, options.location).len() as u64;
-            entries.push(entry(format!("{media}.json"), Role::Json, bytes, false));
+            let usual = format!("{media}.json");
+            let path = if taken.file(&usual) {
+                usual
+            } else {
+                // Kept with the name of the photo, because it has a JSON of the user's.
+                let aside = format!("{media}{}", document::JSON_ASIDE);
+                tracing::debug!(asset = %id, "export: a file of the user has the name of the JSON sidecar, which gets another");
+                aside
+            };
+            entries.push(entry(path, Role::Json, bytes, false));
         }
         entries
     }
@@ -866,13 +879,26 @@ fn name_media(
             continue;
         }
         let mut kept = photos.clone();
-        if sidecars.xmp {
-            kept.extend(photos.iter().map(|photo| format!("{photo}.xmp")));
-            let of_users = group.iter().zip(&photos).filter(|(item, _)| item.has_xmp());
-            kept.extend(of_users.map(|(_, photo)| format!("{photo}{}", document::XMP_ASIDE)));
-        }
-        if sidecars.json {
-            kept.extend(photos.iter().map(|photo| format!("{photo}.json")));
+        for (is_written, ending, aside) in [
+            (sidecars.xmp, "xmp", &[document::XMP_ASIDE][..]),
+            // An import would take a file with the second for the photo of the first.
+            (
+                sidecars.json,
+                "json",
+                &[document::JSON_ASIDE, document::JSON_ASIDE_PHOTO],
+            ),
+        ] {
+            if !is_written {
+                continue;
+            }
+            kept.extend(photos.iter().map(|photo| format!("{photo}.{ending}")));
+            let with_users = group
+                .iter()
+                .zip(&photos)
+                .filter(|(item, _)| item.has_attached(ending));
+            let asides = with_users
+                .flat_map(|(_, photo)| aside.iter().map(move |end| format!("{photo}{end}")));
+            kept.extend(asides);
         }
         if taken.files(kept.iter().map(String::as_str)) {
             let photos: Vec<PathBuf> = photos.into_iter().map(PathBuf::from).collect();
