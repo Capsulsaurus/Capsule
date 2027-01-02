@@ -128,6 +128,14 @@ impl App {
             })
         });
     }
+
+    /// Wait until the closed window has let the library at `path` go. A window that is still making
+    /// previews hides first, and lets go once the photo in hand is done.
+    fn wait_for_release(&self, path: &Path) {
+        self.wait_until("the library is free", || {
+            library::enter(path, Step::Unlock, PASSPHRASE).is_ok()
+        });
+    }
 }
 
 /// Nobody has to ask for them, and nobody waits for them either.
@@ -158,6 +166,7 @@ fn missing_previews_are_made_while_photos_are_culled_and_can_be_stopped() {
         !app.texts().contains(&stop) && !app.texts().contains(&make)
     });
     app.window.close();
+    app.wait_for_release(&path);
     assert_eq!(stored(&path), 40);
 }
 
@@ -202,6 +211,7 @@ fn nothing_is_made_for_a_photo_that_was_sent_and_lost_its_record() {
     let stop = app.pictures_say("stop");
     app.wait_until("the end of it", || !app.texts().contains(&stop));
     app.window.close();
+    app.wait_for_release(&path);
     let opened = library::enter(&path, Step::Unlock, PASSPHRASE).expect("nobody holds it");
     let has = change(&opened, move |ws| {
         ws.stored_derivative(&sent, DerivativeRole::Thumbnail)
@@ -219,9 +229,7 @@ fn a_window_that_is_closed_meanwhile_lets_the_library_go() {
     app.wait_for_done(1);
     app.window.close();
     assert!(!app.window.is_visible());
-    app.wait_until("the library is free", || {
-        library::enter(&path, Step::Unlock, PASSPHRASE).is_ok()
-    });
+    app.wait_for_release(&path);
     let thumbnails = stored(&path);
     assert!((1..40).contains(&thumbnails), "{thumbnails}");
 }
