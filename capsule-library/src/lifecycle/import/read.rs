@@ -25,14 +25,14 @@ use super::super::{DerivativeStatus, LifecycleError, Previews};
 use super::content_type::{content_type_for, is_video, is_video_file, video_derivatives_deferred};
 use crate::decoder::SystemDecoder;
 use crate::exif::{
-    ExifExtract, ResolvedCapture, extract_exif, extract_exif_from_bytes, is_held_for_exif,
-    resolve_timezone,
+    ExifExtract, ResolvedCapture, extract_exif, extract_exif_from_bytes, extract_exif_without_text,
+    is_held_for_exif, resolve_timezone,
 };
 use crate::import::StageObserver;
 use crate::import::archive::{FileTimes, SourceFile};
 use crate::import::inspect::{Recognised, recognise};
 use crate::import::staging::{Kept, ReadError, StagedSource};
-use crate::import::steady::unless_unread;
+use crate::import::steady::{is_unread, unless_unread};
 use crate::library::media_name::original_ending;
 
 /// How much of a source's head is read to identify it: [`StillFormat::detect`] looks at the
@@ -149,31 +149,92 @@ pub(crate) struct FileOutlook {
     pub(crate) recognised: Recognised,
 }
 
+/// The largest file of any kind that [`is_held_for_outlook`].
+const SMALL: u64 = 64 * 1024;
+
+/// Whether the outlook of a file of `size` bytes, which starts with `head`, is told from all of its
+/// bytes: of a still, whose EXIF can be anywhere in it, and of a small file. Of a video it is told
+/// from its index, and of anything else from its start.
+pub(crate) fn is_held_for_outlook(head: &[u8], ext: &str, size: u64) -> bool {
+    let head = &head[..head.len().min(SNIFF_LEN as usize)];
+    let is_still = StillFormat::detect(head, ext).is_some() || is_held_for_exif(head);
+    size <= MAX_HELD_STILL_BYTES && (is_still || size <= SMALL) && !is_video_file(head, ext)
+}
+
+/// The [`outlook`] of the file at `src`, which has `size` bytes and the dates `times`, from its bytes
+/// `held` ([`is_held_for_outlook`]).
+pub(crate) fn outlook_of(src: &Path, size: u64, times: FileTimes, held: Vec<u8>) -> FileOutlook {
+    let head = held[..held.len().min(SNIFF_LEN as usize)].to_vec();
+    let exif = extract_exif_without_text(held);
+    outlook_from(src, size, times, &head, &exif, false)
+}
+
 /// Look at `src` as [`commit_signed_create`](crate::lifecycle::Workspace::commit_signed_create) will, without
 /// decoding a pixel. A file of a format this build decodes can still turn out to be damaged, or of
 /// a variant it does not decode; only the import finds that.
-pub(crate) fn outlook(src: &Path) -> io::Result<FileOutlook> {
+///
+/// A still is read whole, once. Of any other file its start is read, and the index of a video. What
+/// that holds in memory is taken from `allowance` and given back. `None` if the run is over.
+pub(crate) fn outlook(src: &Path, allowance: &dyn Allowance) -> Option<io::Result<FileOutlook>> {
+    let look = || -> io::Result<Option<FileOutlook>> {
+        let ext = original_ending(src);
+        let mut source = SourceFile::open(src)?;
+        let size = source.len()?;
+        let times = source.times();
+        let head = read_head(&mut source)?;
+        let is_held = is_held_for_outlook(&head, &ext, size);
+        let is_video = is_video_file(&head, &ext);
+        let needed = if is_held {
+            size
+        } else {
+            facts_bytes(size, is_video)
+        };
+        if !allowance.take(needed) {
+            return Ok(None);
+        }
+        let outlook = if is_held {
+            let mut held = Vec::with_capacity(usize::try_from(size).unwrap_or(0));
+            match source.take(size).read_to_end(&mut held) {
+                Err(error) if is_unread(&error) => return Err(error),
+                // Of a damaged entry of an archive, what there is.
+                Ok(_) | Err(_) => outlook_of(src, size, times, held),
+            }
+        } else {
+            let (exif, video) = scan_facts(src, size, source, is_video)?;
+            let container_dated = video.container_time.is_some();
+            outlook_from(src, size, times, &head, &exif, container_dated)
+        };
+        allowance.give_back(needed);
+        Ok(Some(outlook))
+    };
+    look().transpose()
+}
+
+/// The outlook of the file at `src`, which starts with `head` and says `exif` of itself.
+fn outlook_from(
+    src: &Path,
+    bytes: u64,
+    times: FileTimes,
+    head: &[u8],
+    exif: &ExifExtract,
+    container_dated: bool,
+) -> FileOutlook {
     let ext = original_ending(src);
-    let mut source = SourceFile::open(src)?;
-    let bytes = source.len()?;
-    let times = source.times();
-    let head = read_head(&mut source)?;
-    let status = match StillFormat::detect(&head, &ext) {
+    let status = match StillFormat::detect(head, &ext) {
         Some(format) if SystemDecoder::reads(format) => DerivativeStatus::Decoded,
         Some(_) => DerivativeStatus::DeferredNoCodec,
         None => {
             video_derivatives_deferred(DerivativeStatus::NotAKnownStill, &content_type_for(&ext))
         }
     };
-    let (exif, video) = scan_facts(src, bytes, source, is_video_file(&head, &ext))?;
-    Ok(FileOutlook {
+    FileOutlook {
         bytes,
-        dated: resolve_timezone(&exif).is_some(),
-        container_dated: video.container_time.is_some(),
+        dated: resolve_timezone(exif).is_some(),
+        container_dated,
         times,
         previews_deferred: status == DerivativeStatus::DeferredNoCodec,
-        recognised: recognise(&head, &ext),
-    })
+        recognised: recognise(head, &ext),
+    }
 }
 
 /// Why `src` is not imported when it was not read.

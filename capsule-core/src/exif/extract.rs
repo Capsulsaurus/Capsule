@@ -1,6 +1,6 @@
 use std::io::{BufRead, Cursor, Read, Seek, SeekFrom};
 
-use exif::{DateTime as ExifDateTime, Tag, Value};
+use exif::{DateTime as ExifDateTime, Reader, Tag, Value};
 use jiff::civil;
 
 use super::camera::{camera_id, capture_settings, is_screenshot, number, text};
@@ -49,6 +49,18 @@ pub fn extract_exif_from_bytes(bytes: &[u8]) -> ExifExtract {
 #[must_use]
 pub fn is_held_for_exif(head: &[u8]) -> bool {
     head.starts_with(b"II*\0") || head.starts_with(b"MM\0*")
+}
+
+/// [`extract_exif_from_bytes`] without the text a program embedded, for whoever wants the dates alone.
+/// It takes the bytes, so that those of a file that [`is_held_for_exif`] are not copied.
+pub fn extract_exif_without_text(bytes: Vec<u8>) -> ExifExtract {
+    let exif = if is_held_for_exif(&bytes) {
+        let whole = Reader::new().read_raw(bytes);
+        whole.ok().map(Record::Whole)
+    } else {
+        Record::read(&mut Cursor::new(bytes))
+    };
+    fields_of(exif, EmbeddedText::default())
 }
 
 /// Extract the EXIF fields Capsule indexes from a seekable reader over a file's contents.

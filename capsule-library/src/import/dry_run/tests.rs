@@ -154,8 +154,9 @@ fn a_forecast_ends_when_its_source_is_gone() {
     use crate::import::steady::faults::{Op, fail, lose};
 
     let (lib, src) = (TempDir::new().unwrap(), TempDir::new().unwrap());
-    let photo = src.path().join("photo.jpg");
-    fs::write(&photo, b"photo").unwrap();
+    // A video, because the plan learns all there is of a photo.
+    let photo = src.path().join("clip.mp4");
+    fs::write(&photo, b"video").unwrap();
     let ws = library(lib.path());
     let scan = scan_paths(&[src.path().to_path_buf()]).unwrap();
     let source = SourceMetadataIndex::empty();
@@ -173,6 +174,82 @@ fn a_forecast_ends_when_its_source_is_gone() {
     lose(src.path(), &photo, Op::Open, 0);
     let gone = foresee(&plan, &source, &Progress::default()).unwrap_err();
     assert_eq!(gone, SourceGone(src.path().to_path_buf(), Some(photo)));
+}
+
+/// Pipeline P7: a dry run reads each file whole once. On top of that come the index of a video, which is
+/// read to pair it and to date it, and the first MiB of a still where there are clips to pair it with.
+#[test]
+fn a_dry_run_reads_each_photo_whole_once() {
+    use capsule_core::exif::live_photo::fixtures::{iphone_heic, iphone_mov};
+    use capsule_core::media::video::fixtures::mov_recorded;
+
+    use crate::import::enrichment::archive_tests::contested_jpeg;
+    use crate::import::steady::faults::bytes_read;
+
+    const LONG: usize = 3 << 20;
+    let boxed = |kind: &[u8; 4]| {
+        let size = u32::try_from(LONG).unwrap();
+        let mut bytes = [&size.to_be_bytes()[..], kind].concat();
+        bytes.resize(LONG, 1);
+        bytes
+    };
+    // A scan as long as that, and the end.
+    let scan = [&[0xFF, 0xDA, 0, 2][..], &vec![1; LONG], &[0xFF, 0xD9]].concat();
+    let dated = contested_jpeg();
+    let (start, _) = dated.split_at(dated.len() - 2);
+    // One directory with an `Orientation`.
+    let mut tiff = b"II\x2A\0\x08\0\0\0\x01\0\x12\x01\x03\0\x01\0\0\0\x01\0\0\0\0\0\0\0".to_vec();
+    tiff.resize(LONG, 1);
+    let id = "2B9A1C4E-6F0D-4C52-9E1B-0A7D3C5E8F11";
+    let stills = [
+        ("exif.jpg", [start, &scan].concat()),
+        ("plain.jpg", [&[0xFF, 0xD8][..], &scan].concat()),
+        ("photo.heic", [iphone_heic(id), boxed(b"mdat")].concat()),
+        ("raw.dng", tiff),
+    ];
+    let clip = [mov_recorded(3_729_215_167, None), boxed(b"mdat")].concat();
+    let live = [iphone_mov(id), boxed(b"free")].concat();
+
+    for with_live_photo in [false, true] {
+        let (lib, src) = (TempDir::new().unwrap(), TempDir::new().unwrap());
+        let write = |name: &str, bytes: &[u8]| fs::write(src.path().join(name), bytes).unwrap();
+        for (name, bytes) in &stills {
+            write(name, bytes);
+        }
+        write("clip.mov", &clip);
+        if with_live_photo {
+            write("live.mov", &live);
+        }
+        let ws = library(lib.path());
+        let scan = scan_paths(&[src.path().to_path_buf()]).unwrap();
+        let source = SourceMetadataIndex::empty();
+        let plan = plan_by_reading(&scan, ws.db(), &ImportConfig::default(), &source).unwrap();
+        let forecast = foresee(&plan, &source, &Progress::default()).unwrap();
+
+        let more = |name: &str, bytes: &[u8]| {
+            bytes_read(&src.path().join(name)).checked_sub(bytes.len() as u64)
+        };
+        for (name, bytes) in &stills {
+            let most = u64::from(with_live_photo) << 20;
+            let is_most = more(name, bytes).is_some_and(|more| more <= most);
+            assert!(is_most, "{name}: {:?}", more(name, bytes));
+        }
+        let index = more("clip.mov", &clip).unwrap();
+        assert!((1..64 << 10).contains(&index), "{index}");
+        let dated_by = |name: &str| {
+            let (_, file) = forecast
+                .iter()
+                .find(|(path, _)| path.ends_with(name))
+                .unwrap();
+            match file {
+                FileForecast::Import { capture_source, .. } => *capture_source,
+                FileForecast::Skip(outcome) => panic!("{name}: {outcome:?}"),
+            }
+        };
+        assert_eq!(dated_by("exif.jpg"), Some(CaptureSource::Embedded));
+        assert_eq!(dated_by("plain.jpg"), Some(CaptureSource::Filesystem));
+        assert_eq!(dated_by("clip.mov"), Some(CaptureSource::Container));
+    }
 }
 
 /// Each file of the export `src` that would be imported, by name, and what would date it.

@@ -2,6 +2,7 @@ use std::cmp::Reverse;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::io;
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use capsule_core::crypto::hash::{Hash32, hash_bytes};
 use capsule_core::domain::{ImportMode, MemberRole};
@@ -24,13 +25,14 @@ use crate::import::folders::FolderAlbums;
 use crate::import::progress::ImportOutcome;
 use crate::import::record::{KnownSources, SeenSource};
 use crate::import::rejoin::Rejoined;
-use crate::import::relocate::{Volume, volume_for};
+use crate::import::relocate::{LeftInPlace, Volume, volume_for};
 use crate::import::roots::{SourceGone, gone, unless_gone};
 use crate::import::scanner::passed_over_files;
 use crate::import::sources::shares_copies;
 use crate::import::suspects::{Looked, Looks, Suspect, look_at};
 use crate::library::{LibraryError, available_bytes};
 use crate::lifecycle::Previews;
+use crate::lifecycle::ahead::{Allowance, Limits, ahead};
 use crate::progress::{Amount, Phase, Progress};
 
 /// A Move import of a file inside an archive. A Move deletes each source once the server holds it,
@@ -419,7 +421,8 @@ pub fn plan(
 }
 
 /// [`plan`], with every decision made now: it reads and hashes every file, which for a large source
-/// takes as long as copying it. This is for a dry run. An import decides again, from the bytes it
+/// takes as long as reading it from its disk. It reads them on all cores and decides in the order of the
+/// plan, so the plan is the same for any number of them. This is for a dry run. An import decides again, from the bytes it
 /// copies. `source` is what the adapter that read the source says of its files.
 pub fn plan_by_reading(
     scan: &ScanResult,
@@ -445,7 +448,8 @@ pub fn plan_relocation(
 ) -> Result<ImportActionPlan, Box<dyn std::error::Error + Send + Sync>> {
     let plan = in_order(scan, config)?;
     let volume = volume_for(&plan, source, root)?;
-    read_plan(plan, db, config, source, Some(&volume), |_| true)
+    let limits = Limits::default();
+    read_plan(plan, db, config, source, Some(&volume), limits, |_| true)
 }
 
 /// The caller of [`plan_by_reading_while`] ended it.
@@ -467,7 +471,8 @@ pub struct ReadSoFar {
 }
 
 /// [`plan_by_reading`] for someone who waits for it. `go_on` is told how far it is before each
-/// candidate and at the end, and ends it by answering false: the error is [`ReadingStopped`] then.
+/// candidate, again and again while it waits for a file, and at the end. It ends it by answering false:
+/// the error is [`ReadingStopped`] then.
 pub fn plan_by_reading_while(
     scan: &ScanResult,
     db: &DatabaseDriver,
@@ -475,17 +480,72 @@ pub fn plan_by_reading_while(
     source: &SourceMetadataIndex,
     go_on: impl FnMut(ReadSoFar) -> bool,
 ) -> Result<ImportActionPlan, Box<dyn std::error::Error + Send + Sync>> {
-    read_plan(in_order(scan, config)?, db, config, source, None, go_on)
+    let plan = in_order(scan, config)?;
+    read_plan(plan, db, config, source, None, Limits::default(), go_on)
+}
+
+/// How long the plan waits for a file before it asks again whether to go on.
+const PATIENCE: Duration = Duration::from_millis(100);
+
+/// A file of the plan, to be looked at.
+struct Job<'p> {
+    path: &'p Path,
+    /// Whether it is read although an earlier run recorded its hash, because the library does not hold
+    /// its bytes.
+    is_wanted: bool,
+}
+
+/// What looking at a [`Job`] gave.
+struct Look {
+    /// From before its bytes were read, so that a change after it shows.
+    stat: Option<SourceStat>,
+    /// What was told of it, or why it stays where it is.
+    found: Result<io::Result<Looked>, LeftInPlace>,
+}
+
+/// Looks at the files of a plan, on any thread.
+struct Looking<'a> {
+    config: &'a ImportConfig,
+    volume: Option<&'a Volume>,
+    /// The files that the scan could not read what would be signed of, with the reason.
+    unread: BTreeMap<PathBuf, String>,
+}
+
+impl Looking<'_> {
+    /// Look at `job`, and read it whole unless what is known of it is enough. `None` if the run is over.
+    fn at(&self, job: &Job<'_>, allowance: &dyn Allowance) -> Option<Look> {
+        let path = job.path;
+        let stat = SourceStat::of(path).ok();
+        // As in the import, one that stays is not read, so that no other is a copy of it.
+        if let Some(reason) = self.volume.and_then(|volume| volume.leaves(path)) {
+            let found = Err(reason);
+            return Some(Look { stat, found });
+        }
+        let known = self.config.known.looked_at(path, stat);
+        let found = if let Some(known) = known.filter(|known| !(known.is_recorded && job.is_wanted))
+        {
+            tracing::debug!(path = %path.display(), "import plan: unchanged since an earlier run; not read");
+            Ok(known.clone())
+        } else if let Some(reason) = self.unread.get(path) {
+            Err(io::Error::other(reason.clone()))
+        } else {
+            look_at(path, allowance, &self.config.progress)?
+        };
+        let found = Ok(found);
+        Some(Look { stat, found })
+    }
 }
 
 /// Make every decision of `plan`, which has none yet, for an import that relocates on `volume` if
-/// that is given.
+/// that is given. The files are read ahead within `limits`, and this thread decides in the order of the
+/// plan.
 fn read_plan(
     mut plan: ImportActionPlan,
     db: &DatabaseDriver,
     config: &ImportConfig,
     source: &SourceMetadataIndex,
     volume: Option<&Volume>,
+    limits: Limits,
     mut go_on: impl FnMut(ReadSoFar) -> bool,
 ) -> Result<ImportActionPlan, Box<dyn std::error::Error + Send + Sync>> {
     let size = |stat: Option<SourceStat>| stat.map_or(0, |stat| stat.len);
@@ -504,112 +564,136 @@ fn read_plan(
     );
     let mut decider = Decider::new(config, source);
     let mut looks = Looks::default();
-    let mut actions = Vec::with_capacity(plan.actions.len());
+    let mut decided = Vec::with_capacity(plan.actions.len());
     let waiting = if shares_copies(config) {
         waiting_bytes(&plan, volume)?
     } else {
         HashMap::new()
     };
-    for (candidate, _) in &plan.actions {
-        if !go_on(far) {
-            return Err(Box::new(ReadingStopped));
-        }
-        let mut files = Vec::new();
-        let mut before = far;
-        for (path, role) in &candidate.members {
-            // Here and not at the end of a file, which more than one line below leaves.
-            config
-                .progress
-                .done(far.files - before.files, far.bytes - before.bytes);
-            before = far;
-            config.progress.at(path);
-            far.files += 1;
-            far.bytes += size(plan.seen.get(path).and_then(|seen| seen.stat));
-            // Before the bytes are read, so that a change after it shows.
-            let stat = SourceStat::of(path).ok();
-            // As in the import, one that stays is not read, so that no other is a copy of it.
-            if let Some(reason) = volume.and_then(|volume| volume.leaves(path)) {
-                plan.seen.insert(
-                    path.clone(),
-                    SeenSource {
-                        stat,
-                        ..SeenSource::default()
-                    },
-                );
-                files.push((plan.seen(path), Err(reason.to_string())));
-                continue;
-            }
-            // As in the import, only one whose bytes the library holds. Any other would be imported, and
-            // the record does not say whether it is damaged or was checked.
-            let known = match config.known.looked_at(path, stat) {
-                Some(known) if known.is_recorded && !decider.is_held(known.hash, db)? => None,
-                known => known,
-            };
-            let hash = match known {
-                Some(known) => {
-                    tracing::debug!(path = %path.display(), "import plan: unchanged since an earlier run; not read");
-                    Ok(known.clone())
+    let actions = std::mem::take(&mut plan.actions);
+    let mut jobs = Vec::new();
+    for (path, _) in actions.iter().flat_map(|(c, _)| &c.members) {
+        // As in the import, only one whose bytes the library holds is not read. Any other would be
+        // imported, and the record does not say whether it is damaged or was checked.
+        let known = config.known.looked_at(path, plan.seen(path).stat);
+        let is_wanted = match known.filter(|known| known.is_recorded) {
+            Some(known) => {
+                if !go_on(far) {
+                    return Err(Box::new(ReadingStopped));
                 }
-                None => match plan.unread.get(path) {
-                    Some(reason) => Err(io::Error::other(reason.clone())),
-                    None => look_at(path, &config.progress),
-                },
-            };
-            if let Err(error) = &hash {
-                gone(&plan.roots, path, error).map_or(Ok(()), Err)?;
+                !decider.is_held(known.hash, db)?
             }
-            // As in the import, a copy of a file that waits does too.
-            let of = hash
-                .as_ref()
-                .ok()
-                .and_then(|found| waiting.get(&found.hash));
-            let of = of.filter(|_| *role != MemberRole::Sidecar);
-            let hash = if let (Some(of), Ok(found)) = (of, &hash)
-                && db.find_by_hash(&found.hash.to_hex())?.is_none()
-            {
-                plan.unread.insert(path.clone(), of.clone());
-                Err(io::Error::other(of.clone()))
-            } else {
-                hash
-            };
-            let read = SeenSource {
-                stat,
-                hash: hash.as_ref().ok().map(|found| found.hash),
-                only_zeros: hash.as_ref().is_ok_and(|found| found.only_zeros),
-                damage: match hash.as_ref().ok().and_then(Looked::damage) {
-                    Some(damage) if !config.include_damaged => {
-                        let read = hash.as_ref().ok().map(|found| found.hash);
-                        let held = read.map(|hash| decider.is_held(hash, db)).transpose()?;
-                        (held != Some(true)).then_some(damage)
-                    }
-                    _ => None,
-                },
-            };
-            if let Ok(found) = &hash {
-                looks.add(path, stat, found);
-                plan.looked.insert(path.clone(), found.clone());
-            }
-            plan.seen.insert(path.clone(), read);
-            files.push((
-                read,
-                hash.map(|found| found.hash).map_err(|e| e.to_string()),
-            ));
-        }
-        config
-            .progress
-            .done(far.files - before.files, far.bytes - before.bytes);
-        let filled = without_unfit(candidate, files, |(seen, _)| Some(*seen), |_| false);
-        plan.unfit.extend(filled.unfit);
-        let Some(candidate) = filled.candidate else {
-            continue;
+            // Should it be as it was recorded after all.
+            None => true,
         };
-        let hashes: Vec<_> = filled.files.into_iter().map(|(_, hash)| hash).collect();
-        let decision = decider.decide(&candidate, &hashes, db)?;
-        let size = import_size(&candidate, &decision, &plan.seen);
-        plan.counts.add(&decision, size);
-        actions.push((candidate.into_owned(), decision));
+        jobs.push(Job { path, is_wanted });
     }
-    plan.actions = actions;
+    let looking = Looking {
+        config,
+        volume,
+        unread: plan.unread.clone(),
+    };
+    let look = |job: &Job<'_>, allowance: &dyn Allowance| looking.at(job, allowance);
+    ahead(
+        &jobs,
+        limits,
+        look,
+        |mut results| -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+            let mut next = 0;
+            for (candidate, _) in &actions {
+                if !go_on(far) {
+                    return Err(Box::new(ReadingStopped));
+                }
+                let mut files = Vec::new();
+                for (path, role) in &candidate.members {
+                    config.progress.at(path);
+                    let job = next;
+                    next += 1;
+                    while !results.is_ready(job, PATIENCE) {
+                        if !go_on(far) {
+                            return Err(Box::new(ReadingStopped));
+                        }
+                    }
+                    // A job that panicked is done again, with nothing beside it.
+                    let Look { stat, found } = results.take(job).flatten().unwrap_or_else(|| {
+                        looking
+                            .at(&jobs[job], &())
+                            .expect("a file that need not wait is not given up")
+                    });
+                    let bytes = size(plan.seen(path).stat);
+                    far.files += 1;
+                    far.bytes += bytes;
+                    config.progress.finished([path], 1, bytes);
+                    let hash = match found {
+                        Ok(hash) => hash,
+                        Err(reason) => {
+                            plan.seen.insert(
+                                path.clone(),
+                                SeenSource {
+                                    stat,
+                                    ..SeenSource::default()
+                                },
+                            );
+                            files.push((plan.seen(path), Err(reason.to_string())));
+                            continue;
+                        }
+                    };
+                    if let Err(error) = &hash {
+                        gone(&plan.roots, path, error).map_or(Ok(()), Err)?;
+                    }
+                    // As in the import, a copy of a file that waits does too.
+                    let of = hash
+                        .as_ref()
+                        .ok()
+                        .and_then(|found| waiting.get(&found.hash));
+                    let of = of.filter(|_| *role != MemberRole::Sidecar);
+                    let hash = if let (Some(of), Ok(found)) = (of, &hash)
+                        && db.find_by_hash(&found.hash.to_hex())?.is_none()
+                    {
+                        plan.unread.insert(path.clone(), of.clone());
+                        Err(io::Error::other(of.clone()))
+                    } else {
+                        hash
+                    };
+                    let read = SeenSource {
+                        stat,
+                        hash: hash.as_ref().ok().map(|found| found.hash),
+                        only_zeros: hash.as_ref().is_ok_and(|found| found.only_zeros),
+                        damage: match hash.as_ref().ok().and_then(Looked::damage) {
+                            Some(damage) if !config.include_damaged => {
+                                let read = hash.as_ref().ok().map(|found| found.hash);
+                                let held =
+                                    read.map(|hash| decider.is_held(hash, db)).transpose()?;
+                                (held != Some(true)).then_some(damage)
+                            }
+                            _ => None,
+                        },
+                    };
+                    if let Ok(found) = &hash {
+                        looks.add(path, stat, found);
+                        plan.looked.insert(path.clone(), found.clone());
+                    }
+                    plan.seen.insert(path.clone(), read);
+                    files.push((
+                        read,
+                        hash.map(|found| found.hash).map_err(|e| e.to_string()),
+                    ));
+                }
+                let filled = without_unfit(candidate, files, |(seen, _)| Some(*seen), |_| false);
+                plan.unfit.extend(filled.unfit);
+                let Some(candidate) = filled.candidate else {
+                    continue;
+                };
+                let hashes: Vec<_> = filled.files.into_iter().map(|(_, hash)| hash).collect();
+                let decision = decider.decide(&candidate, &hashes, db)?;
+                let size = import_size(&candidate, &decision, &plan.seen);
+                plan.counts.add(&decision, size);
+                decided.push((candidate.into_owned(), decision));
+            }
+            Ok(())
+        },
+    )?;
+    plan.actions = decided;
     plan.suspects = looks.of_plan(&plan, db)?;
     if !go_on(far) {
         return Err(Box::new(ReadingStopped));

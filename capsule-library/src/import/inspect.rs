@@ -2,7 +2,7 @@
 //! import/pipeline § What Is Understood).
 
 use std::collections::HashSet;
-use std::io::{self, Cursor, ErrorKind, Read as _};
+use std::io::{self, ErrorKind, Read as _};
 use std::path::{Path, PathBuf};
 
 use capsule_core::import::group::is_media;
@@ -450,8 +450,8 @@ fn try_one(
             return Ok(Some(Read::Zeros(passed)));
         }
         if let Some(decoded) = undecoded {
-            let judgement = judge(path, &seen, passed, &mut source)?;
-            return Ok(Some(Read::Tried(Tried { decoded, judgement })));
+            let judgement = judge(path, &seen, passed, None, &mut source, allowance)?;
+            return Ok(judgement.map(|judgement| Read::Tried(Tried { decoded, judgement })));
         }
         if allow_decode(&held, &ext, allowance).is_none() {
             return Ok(None);
@@ -467,7 +467,8 @@ fn try_one(
                 Decoded::Failed(error.in_plain_words())
             }
         };
-        let mut judgement = judge(path, &seen, passed, &mut Cursor::new(&held))?;
+        let judged = judge(path, &seen, passed, Some(&held), &mut source, &())?;
+        let mut judgement = judged.expect("a file that need not wait is not given up");
         let is_decoded = matches!(decoded, Decoded::Picture(..));
         if is_decoded && judgement == Judgement::NotChecked && decoding_proves(format, &held) {
             judgement = Judgement::Sound;

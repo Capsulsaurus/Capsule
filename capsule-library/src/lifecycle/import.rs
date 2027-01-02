@@ -37,8 +37,8 @@ pub(super) use self::index::OriginalOwner;
 pub(crate) use self::metadata::folded_source;
 use self::metadata::{Recorded, resolve, stack_membership_register};
 pub(crate) use self::read::{
-    MAX_HELD_STILL_BYTES, ReadSource, Watched, allow_decode, outlook, read_failed, read_head,
-    scan_embedded, watched_from_now,
+    FileOutlook, MAX_HELD_STILL_BYTES, ReadSource, Watched, allow_decode, is_held_for_outlook,
+    outlook, outlook_of, read_failed, read_head, scan_embedded, watched_from_now,
 };
 pub use self::release::ReadBackSource;
 pub(super) use self::seal::Tee;

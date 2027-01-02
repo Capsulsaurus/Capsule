@@ -288,6 +288,31 @@ runs of each, taking turns, with the release builds on the same machine at a loa
 | Again for each file             | 113 s  | 110 to 129 s       |
 | Once                            | 2.7 s  | 2.4 to 2.7 s       |
 
+### A dry run
+
+A dry run that reads its files on all cores and each photo whole once (:rule[design/import/pipeline#P7]), against the
+build before it, which read one file after the other, and each photo again for its date. Generated JPEGs of 20 MB, half
+of them with EXIF and half without, whose picture is noise. The command line's release builds, taking turns, with 24
+threads of the same processor in a virtual machine with 16 GB of memory. Its disk is virtual, on an NVMe SSD, with XFS.
+The times are of the whole command, with the opening of the library.
+
+| Photos, and builds                 | Median | Fastest to slowest | Cores in use | Read from the disk | Peak memory |
+| ---------------------------------- | ------ | ------------------ | ------------ | ------------------ | ----------- |
+| 200, not in memory, before         | 9.1 s  | 7.6 to 22.0 s      | 0.9          | 4.0 to 8.5 GB      | 59 MiB      |
+| 200, not in memory, now            | 1.3 s  | 1.3 to 2.1 s       | 4.9          | 4.0 to 4.4 GB      | 721 MiB     |
+| 50 with EXIF, in memory, before    | 1.24 s | 1.21 to 1.25 s     | 1.0          | 0                  | 59 MiB      |
+| 50 with EXIF, in memory, now       | 0.12 s | 0.12 to 0.13 s     | 9.6          | 0                  | 492 MiB     |
+| 50 without EXIF, in memory, before | 2.70 s | 2.18 to 2.92 s     | 0.9          | 0                  | 59 MiB      |
+| 50 without EXIF, in memory, now    | 0.37 s | 0.21 to 7.34 s     | 4.4          | 0                  | 530 MiB     |
+
+Six runs each of the 200 and seven of the others. Other work kept the load at 24 to 39 for the 200, and it rose to 26
+during the last two rows, so the slowest times are those of a busy machine. The 200 photos have 4.0 GB. The build before
+asked for more than that and found part of it still in memory. The new peak is the photos that are held while they are
+read, within the allowance of an import.
+
+**A hard disk was not measured.** Reads side by side can be slower there than one after the other. HEIC, RAW and video
+were not timed either. A test counts what is read of each.
+
 ### A rehearsed import
 
 The short rehearsal of `mise run rehearse-import`, once for each mode: 3,011 generated files of 19 MB, then 24 noisy

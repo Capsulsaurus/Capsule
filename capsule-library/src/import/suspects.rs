@@ -5,8 +5,9 @@
 //! file begins with the same bytes proves nothing, since a photo that was taken out of a motion photo
 //! does too. It only names the whole copy of a file that is damaged.
 
+use std::borrow::Cow;
 use std::collections::{BTreeMap, HashMap, HashSet};
-use std::io::{self, ErrorKind, Read, Seek, SeekFrom};
+use std::io::{self, Cursor, ErrorKind, Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 
 use capsule_core::crypto::hash::Hash32;
@@ -18,7 +19,9 @@ use uuid::Uuid;
 use crate::db::DatabaseDriver;
 use crate::import::archive::{SourceFile, SourceStat};
 use crate::import::planner::{HeldMember, Holder, ImportActionPlan, ImportDecision};
-use crate::lifecycle::Workspace;
+use crate::library::media_name::original_ending;
+use crate::lifecycle::ahead::Allowance;
+use crate::lifecycle::{FileOutlook, Workspace, allow_decode, is_held_for_outlook, outlook_of};
 use crate::progress::Progress;
 
 /// The most files that one damaged file is compared with.
@@ -26,6 +29,9 @@ const MAX_COMPARED: usize = 32;
 
 /// The largest JPEG that is decoded to tell whether its picture is all there.
 const MAX_DECODED: u64 = 256 * 1024 * 1024;
+
+/// How much is read at a time.
+const BUFFER: usize = 256 * 1024;
 
 /// A file that is not plainly sound, or that was not checked.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -53,6 +59,8 @@ pub struct Looked {
     head: Option<Hash32>,
     twice: Option<Hash32>,
     judgement: Judgement,
+    /// What an import can say of it, for a file whose one read told that ([`is_held_for_outlook`]).
+    pub(crate) outlook: Option<FileOutlook>,
     /// Whether only its hash is known, by the record of an earlier run.
     pub(crate) is_recorded: bool,
 }
@@ -66,7 +74,21 @@ impl Looked {
             head: None,
             twice: None,
             judgement: Judgement::Sound,
+            outlook: None,
             is_recorded: true,
+        }
+    }
+
+    /// Of a file whose bytes `passed`.
+    fn of(passed: &Passed, judgement: Judgement, outlook: Option<FileOutlook>) -> Self {
+        Self {
+            hash: passed.hash,
+            only_zeros: passed.only_zeros,
+            head: passed.head,
+            twice: passed.twice,
+            judgement,
+            outlook,
+            is_recorded: false,
         }
     }
 
@@ -84,24 +106,75 @@ impl Looked {
     }
 }
 
-/// Read the file at `path` whole, and judge it if it is a photo or video by its name. What is read of
-/// it is told to `progress`.
-pub(crate) fn look_at(path: &Path, progress: &Progress) -> io::Result<Looked> {
-    let mut file = SourceFile::open(path)?;
-    let mut passing = Passing::new(file.len()?);
-    let mut buffer = vec![0; 64 * 1024];
-    let mut counted = progress.reading(&mut file);
-    loop {
-        match counted.read(&mut buffer) {
+/// Read the file at `path` whole, once, and judge it if it is a photo or video by its name. What is
+/// read of it is told to `progress`. `None` if the run is over.
+///
+/// A file that [`is_held_for_outlook`] is held meanwhile, so that nothing else has to read it again.
+/// The memory for that is taken from `allowance` and given back, because what is told is small.
+pub(crate) fn look_at(
+    path: &Path,
+    allowance: &dyn Allowance,
+    progress: &Progress,
+) -> Option<io::Result<Looked>> {
+    let look = || -> io::Result<Option<Looked>> {
+        let mut file = SourceFile::open(path)?;
+        let size = file.len()?;
+        let times = file.times();
+        let mut passing = Passing::new(size);
+        let mut buffer = vec![0; BUFFER];
+        let mut read = fill(&mut file, &mut buffer)?;
+        let is_held = is_held_for_outlook(&buffer[..read], &original_ending(path), size);
+        if is_held && !allowance.take(size) {
+            return Ok(None);
+        }
+        let room = usize::try_from(size).unwrap_or(usize::MAX);
+        let mut held = is_held.then(|| Vec::with_capacity(room));
+        let mut passed = 0;
+        while read > 0 {
+            if allowance.is_over() {
+                tracing::debug!(path = %path.display(), read = passed, bytes = size, "import: a read was given up, the run is over");
+                return Ok(None);
+            }
+            passing.see(&buffer[..read]);
+            // One that grows has more than was asked for.
+            held = held.filter(|held| read <= room - held.len());
+            if let Some(held) = &mut held {
+                held.extend_from_slice(&buffer[..read]);
+            }
+            passed += read as u64;
+            progress.read(path, passed);
+            read = fill(&mut file, &mut buffer)?;
+        }
+        let seen = passing.end();
+        let judgement = if is_media(path) {
+            judge(path, &seen, size, held.as_deref(), &mut file, allowance)?
+        } else {
+            Some(Judgement::Sound)
+        };
+        let Some(judgement) = judgement else {
+            return Ok(None);
+        };
+        let outlook = held.map(|held| outlook_of(path, size, times, held));
+        if is_held {
+            allowance.give_back(size);
+        }
+        Ok(Some(Looked::of(&seen, judgement, outlook)))
+    };
+    look().transpose()
+}
+
+/// Read from `file` until `buffer` is full or the file ends, and return how much there was.
+fn fill(file: &mut impl Read, buffer: &mut [u8]) -> io::Result<usize> {
+    let mut filled = 0;
+    while filled < buffer.len() {
+        match file.read(&mut buffer[filled..]) {
             Ok(0) => break,
-            Ok(read) => passing.see(&buffer[..read]),
+            Ok(read) => filled += read,
             Err(error) if error.kind() == ErrorKind::Interrupted => {}
             Err(error) => return Err(error),
         }
     }
-    drop(counted);
-    let len = file.len()?;
-    judged(path, &passing.end(), len, &mut file)
+    Ok(filled)
 }
 
 /// What is told of the file at `path`, whose bytes `passed`, and which is a photo or video by its name.
@@ -113,39 +186,57 @@ pub(crate) fn judged(
     file: &mut (impl Read + Seek),
 ) -> io::Result<Looked> {
     let judgement = if is_media(path) {
-        judge(path, passed, len, file)?
+        judge(path, passed, len, None, file, &())?
+            .expect("a file that need not wait is not given up")
     } else {
         Judgement::Sound
     };
-    Ok(Looked {
-        hash: passed.hash,
-        only_zeros: passed.only_zeros,
-        head: passed.head,
-        twice: passed.twice,
-        judgement,
-        is_recorded: false,
-    })
+    Ok(Looked::of(passed, judgement, None))
 }
 
-/// Whether the file at `path`, whatever its name, is whole. The rest is as for [`judged`].
+/// Whether the file at `path`, whatever its name, is whole. The rest is as for [`judged`], but what
+/// did not show in passing is taken from `held`, all the bytes of the file, where they are at hand.
+///
+/// The memory for a JPEG that has to be decoded is taken from `allowance` and given back. `None` if the
+/// run is over.
 pub(crate) fn judge(
     path: &Path,
     passed: &Passed,
     len: u64,
+    held: Option<&[u8]>,
     file: &mut (impl Read + Seek),
-) -> io::Result<Judgement> {
+    allowance: &dyn Allowance,
+) -> io::Result<Option<Judgement>> {
     let ext = path.extension().unwrap_or_default().to_string_lossy();
-    let mut judgement = passed.judge(&ext.to_lowercase(), file)?;
+    let ext = ext.to_lowercase();
+    let mut judgement = match held {
+        Some(held) => passed.judge(&ext, &mut Cursor::new(held))?,
+        None => passed.judge(&ext, file)?,
+    };
     if judgement.needs_a_decoder() && len <= MAX_DECODED {
-        let mut bytes = Vec::new();
-        file.seek(SeekFrom::Start(0))?;
-        file.read_to_end(&mut bytes)?;
+        let mut taken = 0;
+        let bytes = if let Some(held) = held {
+            Cow::Borrowed(held)
+        } else {
+            if !allowance.take(len) {
+                return Ok(None);
+            }
+            taken = len;
+            let mut bytes = Vec::new();
+            file.seek(SeekFrom::Start(0))?;
+            file.read_to_end(&mut bytes)?;
+            Cow::Owned(bytes)
+        };
+        let Some(decoding) = allow_decode(&bytes, "jpg", allowance) else {
+            return Ok(None);
+        };
         judgement = judgement.settle(&bytes, &RawshiftDecoder);
+        allowance.give_back(taken + decoding);
     }
     if judgement != Judgement::Sound {
         tracing::debug!(path = %path.display(), ?judgement, "import: a file is not plainly sound");
     }
-    Ok(judgement)
+    Ok(Some(judgement))
 }
 
 /// What became of a file of a run, for the search of whole copies.
@@ -392,7 +483,8 @@ impl Suspect {
 /// Whether the file at `path` is damaged too, or does not read. It is read whole for that, which only
 /// happens to one that holds all the bytes of a damaged file.
 fn is_damaged(path: &Path) -> bool {
-    let looked = look_at(path, &Progress::default());
+    let looked = look_at(path, &(), &Progress::default())
+        .expect("a file that need not wait is not given up");
     looked.map_or(true, |looked| looked.damage().is_some())
 }
 

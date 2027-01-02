@@ -11,7 +11,8 @@ use capsule_core::media::{Decoder as _, video};
 use tempfile::TempDir;
 
 use super::read::{
-    FRAME_BYTES_PER_PIXEL, HELD_AFTER_PICTURE, SNIFF_LEN, derive_bytes, facts_bytes, scan_exif,
+    FRAME_BYTES_PER_PIXEL, HELD_AFTER_PICTURE, SNIFF_LEN, derive_bytes, facts_bytes, outlook,
+    scan_exif,
 };
 use super::write::{Over, Staged};
 use super::*;
@@ -410,6 +411,33 @@ fn a_file_that_is_not_decoded_takes_memory_while_its_facts_are_read() {
 
         let none = Recorded::granting(0);
         assert!(read(&none).is_none(), "{name}: the run is over");
+        assert_eq!(none.asked(), [Asked::Take(size)], "{name}");
+    }
+}
+
+/// What an import can say of a file before it runs takes memory for what is read of the file, whether
+/// that is held or not, and gives all of it back. Where there is none the file is given up.
+#[test]
+fn an_outlook_takes_memory_for_what_it_reads_and_gives_it_back() {
+    let dir = TempDir::new().unwrap();
+    let files = [
+        ("held.jpg", jpeg(640, 480, None)),
+        ("index.mov", mov(*b"hvc1", 30_000, 1001, 3_004)),
+        ("start.bin", vec![7; 100_000]),
+    ];
+    for (name, bytes) in files {
+        let src = dir.path().join(name);
+        fs::write(&src, &bytes).unwrap();
+        let size = bytes.len() as u64;
+
+        let plenty = Recorded::default();
+        let told = outlook(&src, &plenty).expect("it is read").unwrap();
+        assert_eq!(told.bytes, size, "{name}");
+        let asked = [Asked::Take(size), Asked::GiveBack(size)];
+        assert_eq!(plenty.asked(), asked, "{name}");
+
+        let none = Recorded::granting(0);
+        assert!(outlook(&src, &none).is_none(), "{name}: the run is over");
         assert_eq!(none.asked(), [Asked::Take(size)], "{name}");
     }
 }
