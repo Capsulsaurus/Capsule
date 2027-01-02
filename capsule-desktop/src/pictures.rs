@@ -751,8 +751,9 @@ struct Large {
     is_alone: bool,
     /// The one that was used last is at the end.
     kept: VecDeque<(Key, PreviewImage)>,
-    /// Those let go. A thread of the reading gives their memory back, which for the largest takes
-    /// longer than a frame, so the one that draws does not.
+    /// Those let go. A thread of the reading drops them, because to give the memory of the largest
+    /// back can take longer than a frame. One that is still on the screen is held there too, and its
+    /// memory is given back by the thread that draws when that lets go of it last.
     gone: Vec<PreviewImage>,
 }
 
