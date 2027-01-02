@@ -1576,17 +1576,20 @@ fn share_hidden_json_without_a_session_prints_nothing_on_stdout() {
     let scratch = Scratch::new();
     library(&scratch, 0);
     let library = scratch.library();
-    insta::assert_snapshot!(run(
+    let args = ["share", "hidden", "--library", path(&library)];
+    let out = spawn(
         &scratch,
-        &[
-            "share",
-            "hidden",
-            "--library",
-            path(&library),
-            "--passphrase-stdin",
-            "--json"
-        ],
-    ));
+        &[&args[..], &["--passphrase-stdin", "--json"]].concat(),
+        "off",
+    );
+    assert!(!out.status.success());
+    assert!(out.stdout.is_empty(), "{out:?}");
+    let stderr = without_log(&String::from_utf8_lossy(&out.stderr));
+    assert!(
+        stderr.contains("\"kind\":\"not_authenticated\""),
+        "{stderr}"
+    );
+    assert!(stderr.contains("capsule auth login"), "{stderr}");
 }
 
 #[test]

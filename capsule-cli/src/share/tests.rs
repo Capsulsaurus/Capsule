@@ -368,16 +368,14 @@ async fn a_server_that_never_answers_leaves_the_links_unchecked() {
         .save(&capsule_sdk::auth::PersistedSession {
             access_token: "access".to_owned().into(),
             refresh_token: "refresh".to_owned().into(),
-            access_expires_at_unix: i64::MAX / 2,
+            access_expires_at_unix: 4_102_444_800,
         })
         .expect("a session");
     let remote = RemoteConfig::for_server(&endpoint);
     let told = after_hiding(&remote, &fixture.store, &HiddenFiles::new()).await;
     assert!(!told.checked);
-    assert!(
-        told.reason
-            .is_some_and(|reason| reason.contains("could not be reached"))
-    );
+    let reason = told.reason.expect("a reason");
+    assert!(reason.contains("could not be reached"), "{reason}");
 }
 
 #[test]

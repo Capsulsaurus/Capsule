@@ -543,7 +543,7 @@ async fn the_list_is_read_page_by_page() {
     let (one, two) = (Hash32([1; 32]), Hash32([2; 32]));
     let ids = (first.clone(), second.clone());
     let (_server, client, seen) = recording(move |request| {
-        if request.path.contains("after=") {
+        if request.query.contains("after=") {
             listing(&[(&ids.1, &[], Some(60))], None)
         } else {
             listing(&[(&ids.0, &[one, two], None)], Some(&ids.0))
@@ -573,8 +573,12 @@ async fn the_list_is_read_page_by_page() {
             .iter()
             .all(|request| request.header("authorization") == Some("Bearer test-access"))
     );
-    let paths: Vec<&str> = requests.iter().map(|r| r.path.as_str()).collect();
-    assert_eq!(paths, ["/v1/shares", &format!("/v1/shares?after={first}")]);
+    let asked: Vec<(&str, &str)> = requests
+        .iter()
+        .map(|request| (request.path.as_str(), request.query.as_str()))
+        .collect();
+    let next = format!("after={first}");
+    assert_eq!(asked, [("/v1/shares", ""), ("/v1/shares", &next)]);
 }
 
 /// A list that would be cut short says nothing of the links it lacks, so it is no list.
@@ -596,7 +600,7 @@ async fn a_list_that_cannot_be_read_whole_is_refused() {
 
     // The second page fails.
     let (_server, client, _) = recording(|request| {
-        if request.path.contains("after=") {
+        if request.query.contains("after=") {
             problem(503, "Service Unavailable", error_codes::SHARE_UNAVAILABLE)
         } else {
             listing(&[], Some(&"1".repeat(32)))
