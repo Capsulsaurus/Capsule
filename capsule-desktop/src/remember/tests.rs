@@ -35,8 +35,8 @@ impl Computer {
 
     fn asks(&self, path: &Path) -> Question {
         match self.keys.find(path) {
-            Found::Key(_) => panic!("a key was found"),
             Found::Nothing(question) => question,
+            found => panic!("{found:?}"),
         }
     }
 }
@@ -114,6 +114,19 @@ fn a_locked_key_store_asks_the_person() {
     computer.store.state().person_unlocks = true;
     assert!(matches!(computer.keys.find(&path), Found::Key(_)));
     assert_eq!(computer.store.state().asked, 2);
+}
+
+#[test]
+fn a_library_that_cannot_be_read_says_so_and_asks_for_no_passphrase() {
+    let computer = Computer::new();
+    let (path, _) = computer.library();
+    std::fs::write(path.join(".library/account.cbor"), b"no account").unwrap();
+    let found = computer.keys.find(&path);
+    assert!(
+        matches!(found, Found::Unreadable(Refusal::Other(_))),
+        "{found:?}"
+    );
+    assert_eq!(computer.store.state().calls, 0);
 }
 
 #[test]

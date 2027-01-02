@@ -6,6 +6,7 @@ use std::time::Duration;
 
 use capsule_app::edit_folder::{Refused, Report, Taken, Tally, Which, Why};
 use capsule_app::pass::{Give, StepFlag, Verb};
+use capsule_app::recent::Place;
 use capsule_app::remember::{KeyStoreError, NotOpened, NotRemembered};
 use capsule_app::session::{ImportFailure, ImportRefused};
 use capsule_cli::foreign_export;
@@ -83,6 +84,14 @@ impl Strings {
             ),
             Refusal::NotEmpty => plain("app.open_library.refused.not_empty"),
             Refusal::NoLibrary => plain("app.open_library.refused.no_library"),
+            Refusal::Away { name } => self.with(
+                "app.open_library.refused.away",
+                &[("name", Value::Str(name))],
+            ),
+            Refusal::Another { name } => self.with(
+                "app.open_library.refused.another",
+                &[("name", Value::Str(name))],
+            ),
             Refusal::Newer => plain("app.open_library.refused.newer"),
             Refusal::KeysMissing { file } => self.with(
                 "app.open_library.refused.keys_missing",
@@ -142,6 +151,20 @@ impl Strings {
             ),
         };
         format!("{said} {why}")
+    }
+}
+
+impl Strings {
+    /// Where a library was opened before, and what is there now where that is not the library.
+    #[must_use]
+    pub fn opened_before(&self, path: &Path, place: Place) -> String {
+        let path = path.display();
+        let now = match place {
+            Place::Here => return path.to_string(),
+            Place::Another => self.get("app.recent.another"),
+            Place::NotHere => self.get("app.recent.not_here"),
+        };
+        format!("{path}\n{now}")
     }
 }
 

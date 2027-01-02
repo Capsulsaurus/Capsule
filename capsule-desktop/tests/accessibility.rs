@@ -10,8 +10,9 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use capsule_app::pass::{StepFlag, Verb};
-use capsule_app::remember::Notes;
+use capsule_app::recent::{Place, Recent};
 use capsule_app::remember::testing::MockKeyStore;
+use capsule_app::remember::{KeyStore, Notes};
 use capsule_core::culling::GroupCullState;
 use capsule_core::sidecar::CullFlag;
 use capsule_desktop::browse::Kind;
@@ -26,6 +27,7 @@ use gtk4::{AccessibleProperty, AccessibleRelation, AccessibleRole, AccessibleSta
 use libadwaita as adw;
 use libadwaita::prelude::*;
 use tempfile::TempDir;
+use uuid::Uuid;
 
 use self::common::{App, CONTROL, filled, with_a_stack, with_many, write_photo};
 
@@ -822,6 +824,72 @@ fn what_is_offered_beside_the_passphrase_is_told_with_its_cost() {
     let passphrase = app.get("app.open_library.passphrase.field");
     let text = plain(AccessibleRole::TextBox, &passphrase);
     assert!(told.contains(&text), "{told:#?}");
+}
+
+/// What waits for the key store, and for the library once that has answered with a key.
+#[gtk4::test]
+fn every_control_of_the_page_that_waits_has_a_role_and_a_name() {
+    let scratch = TempDir::new().unwrap();
+    let path = filled(scratch.path(), &["one.png"], write_photo);
+    let app = App::start("en");
+    let notes = Notes::new(scratch.path().join("notes"));
+    let store = Arc::new(MockKeyStore::new());
+    let keys = Keys::new(Arc::clone(&store) as Arc<dyn KeyStore>, notes);
+    app.window.link_with(None);
+    app.window.remember_with(Some(keys));
+    let held = store.state();
+    app.window.choose(path.clone(), Intent::Open);
+    app.wait_for(&app.get("app.remember.asking"));
+    let name = path.file_name().unwrap().to_str().unwrap();
+    let title = [("name", Value::Str(name))];
+    let title = app.strings.with("app.open_library.wait.title", &title);
+    assert_eq!(app.page().title(), title);
+    let expected = [
+        button(&app.get("app.remember.instead")),
+        button(&app.back()),
+    ];
+    let told = controls(app.page().upcast_ref());
+    let told: Vec<_> = told
+        .into_iter()
+        .filter(|one| !one.starts_with("ProgressBar"))
+        .collect();
+    assert_eq!(told, expected);
+    drop(held);
+}
+
+#[gtk4::test]
+fn every_control_of_the_first_page_has_a_role_and_a_name() {
+    let scratch = TempDir::new().unwrap();
+    let app = App::start("en");
+    let recent = Recent::new(scratch.path().join("recent.json"));
+    let path = scratch.path().canonicalize().unwrap().join("Photos");
+    recent.note(Uuid::now_v7(), &path);
+    app.window.list_libraries_in(Some(recent));
+    app.wait_for(&app.get("app.recent.title"));
+    let say = |key: &str| app.get(&format!("app.recent.{key}"));
+    let switch = |key: &str, state: &str| {
+        let title = say(&format!("{key}.title"));
+        let more = say(&format!("{key}.description"));
+        [
+            line(AccessibleRole::Switch, &title, &more, state),
+            line(AccessibleRole::Switch, &title, "", state),
+        ]
+    };
+    let gone = app.strings.opened_before(&path, Place::NotHere);
+    let remove = [("name", Value::Str("Photos"))];
+    let mut expected = vec![
+        button(&app.get("app.open_library.open")),
+        button(&app.get("app.open_library.create")),
+        plain(AccessibleRole::Heading, &say("title")),
+        plain(AccessibleRole::List, &say("title")),
+        line(AccessibleRole::ListItem, "Photos", &gone, ""),
+        button(&app.strings.with("app.recent.remove", &remove)),
+        button(&say("clear")),
+        plain(AccessibleRole::List, &say("choices")),
+    ];
+    expected.extend(switch("keep", "checked"));
+    expected.extend(switch("open_last", ""));
+    app.wait_for_controls(&app.page(), &expected);
 }
 
 /// The import's page, with the folder it was given and one pattern, before and after a check.
