@@ -906,6 +906,7 @@ async fn preview_opens_through_the_preview_manifest() {
             manifest(DerivativeRole::Preview, "image/avif", &preview),
         ],
         dimensions: None,
+        content_type: None,
     };
     let source = serving(&preview);
     let held = BTreeSet::from([Representation::Lqip]);
