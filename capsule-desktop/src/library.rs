@@ -167,11 +167,12 @@ pub fn next_step(path: &Path, intent: Intent) -> Result<Step, Refusal> {
 /// [`Refusal`], as [`next_step`].
 pub fn step_again(entry: &Entry) -> Result<Step, Refusal> {
     let name = || entry.name();
-    match (entry.look(), look(&entry.path, Intent::Open)) {
-        (Place::Another, _) => Err(Refusal::Another { name: name() }),
-        (_, Err(Refusal::NoLibrary)) => Err(Refusal::Away { name: name() }),
+    // Whose library it is comes last, because a disk can be connected between the two.
+    match (look(&entry.path, Intent::Open), entry.look()) {
+        (_, Place::Another) => Err(Refusal::Another { name: name() }),
+        (Err(Refusal::NoLibrary), _) => Err(Refusal::Away { name: name() }),
         // What is wrong with one that cannot be read, opening it says.
-        (_, step) => step,
+        (step, _) => step,
     }
 }
 
