@@ -1,13 +1,13 @@
 //! Share links. [`open`] is the recipient's side; the rest of this module is the owner's: the
-//! two share-link operations over the generated client (#622): register a link
-//! the issuing client published (`POST /v1/shares`), and revoke one (`DELETE
-//! /v1/shares/{opaque_id}`).
+//! three share-link operations over the generated client (#622): register a link
+//! the issuing client published (`POST /v1/shares`), list the live ones with the files each names
+//! (`GET /v1/shares`, #2164), and revoke one (`DELETE /v1/shares/{opaque_id}`).
 //!
 //! Orchestration only. The link and everything it serves are built in `capsule-core`:
 //! [`ShareLinkIssuer::create_link`](capsule_core::sharing::ShareLinkIssuer::create_link) mints
 //! the opaque id, the link's keys and the scope encapsulation, and
 //! `Workspace::publish_link` seals the signed metadata record into a
-//! [`SharePublication`]. This module maps the two onto the generated `issue_share` request,
+//! [`SharePublication`]. This module maps them onto the generated `issue_share` request,
 //! calls the generated operations through [`AuthenticatedClient`] (so the bearer, the
 //! pre-flight refresh and the one `401` replay are the SDK's), and maps the generated typed
 //! refusals onto [`ShareError`]. Nothing here parses or serializes by hand.
@@ -24,6 +24,7 @@ pub mod open;
 
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as BASE64;
+use capsule_core::crypto::hash::Hash32;
 use capsule_core::sharing::{ShareLink, SharePublication};
 use jiff::Timestamp;
 use tracing::instrument;
@@ -32,7 +33,7 @@ use crate::auth::Session;
 use crate::client::{
     AuthenticatedClient, ClientError, absent_unless, describe_error, is_token_failure,
 };
-use crate::deadline::seconds_until;
+use crate::deadline::{seconds_until, shown_after};
 use crate::rest;
 
 /// Why a share-link operation did not complete.
@@ -169,7 +170,38 @@ pub fn share_url(origin: &str, link: &ShareLink) -> String {
     )
 }
 
-/// Registers and revokes the caller's share links.
+/// One live link of the account's, as the server lists it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ListedShare {
+    /// The link's opaque id, lowercase hex: what [`ShareClient::revoke`] takes.
+    pub opaque_id: String,
+    /// The address of every file it names. The server does not know which photo each one is.
+    pub files: Vec<Hash32>,
+    /// Whether a viewer also needs a passphrase.
+    pub is_passphrase_protected: bool,
+    /// When it stops opening, RFC 3339 on this device's clock.
+    pub expires_at: Option<String>,
+}
+
+impl ListedShare {
+    /// Read `wire`, with its expiry placed on this device's clock at `now`.
+    fn read(wire: rest::types::LiveShareResponse, now: Timestamp) -> Result<Self, ShareError> {
+        let files = wire.files.iter().map(|hex| {
+            Hash32::from_hex(hex).map_err(|_| unreadable_list("a file's address is malformed"))
+        });
+        Ok(Self {
+            files: files.collect::<Result<_, _>>()?,
+            opaque_id: wire.opaque_id,
+            is_passphrase_protected: wire.passphrase_protected,
+            expires_at: wire
+                .expires_in
+                .into_option()
+                .map(|seconds| shown_after(now, seconds)),
+        })
+    }
+}
+
+/// Registers, lists and revokes the caller's share links.
 pub struct ShareClient {
     client: AuthenticatedClient,
 }
@@ -237,6 +269,52 @@ impl ShareClient {
             "share link registered"
         );
         Ok(())
+    }
+
+    /// Every live link of the account's, whichever app or device issued it, in the order of their
+    /// opaque ids. Revoked and expired links are not listed.
+    ///
+    /// A server from before the list existed answers [`ShareError::Unexpected`].
+    ///
+    /// # Errors
+    ///
+    /// The refusals [`ShareError`] names, and [`ShareError::Transport`] for an answer that cannot be
+    /// read or whose pages do not advance. A list that was read in part is never returned.
+    #[instrument(skip_all)]
+    pub async fn list(&self) -> Result<Vec<ListedShare>, ShareError> {
+        let mut links = Vec::new();
+        let mut after: Option<String> = None;
+        loop {
+            let page = self
+                .client
+                .list_shares(rest::ListSharesParams {
+                    after: after.clone(),
+                    ..rest::ListSharesParams::from(rest::ListSharesParamsRequired {
+                        x_capsule_protocol: capsule_core::crypto::primitives::PROTOCOL_VERSION
+                            .into(),
+                    })
+                })
+                .await
+                .map_err(|error| refusal(error, list_refusal))?
+                .into_inner();
+            let now = Timestamp::now();
+            for link in page.links {
+                links.push(ListedShare::read(link, now)?);
+            }
+            let next = page.next.into_option();
+            tracing::debug!(
+                links = links.len(),
+                is_last = next.is_none(),
+                "share links listed"
+            );
+            if next.is_none() {
+                return Ok(links);
+            }
+            if next <= after {
+                return Err(unreadable_list("its pages do not advance"));
+            }
+            after = next;
+        }
     }
 
     /// Revoke the caller's link `opaque_id` (lowercase hex).
@@ -318,6 +396,31 @@ fn issue_refusal(status: u16, error: rest::IssueShareError) -> ShareError {
         }
         // `426` is unreachable: `refusal` takes every one as `UpgradeRequired` first.
         Refusal::Status426(problem) | Refusal::Status413(problem) => ShareError::Unexpected {
+            status,
+            code: Some(problem.code.clone()),
+        },
+    }
+}
+
+/// A `200` that is no list of links: what was asked for did not arrive.
+fn unreadable_list(reason: &str) -> ShareError {
+    ShareError::Transport(format!("the list of links cannot be read, {reason}"))
+}
+
+fn list_refusal(status: u16, error: rest::ListSharesError) -> ShareError {
+    use rest::ListSharesError as Refusal;
+    match error {
+        Refusal::Status400(problem) => {
+            let (code, detail) = coded(&problem);
+            ShareError::Malformed { code, detail }
+        }
+        Refusal::Status401(problem) | Refusal::Status403(problem) => ShareError::Unauthorized {
+            code: Some(problem.code.clone()),
+        },
+        Refusal::Status503(problem) => ShareError::Unavailable {
+            code: Some(problem.code.clone()),
+        },
+        Refusal::Status413(problem) => ShareError::Unexpected {
             status,
             code: Some(problem.code.clone()),
         },
