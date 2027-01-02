@@ -11,6 +11,7 @@ use std::sync::Arc;
 
 use capsule_core::crypto::provenance::DerivativeRole;
 use capsule_core::media::{self, Decoder, MediaError};
+use capsule_core::sidecar::Dimensions;
 use capsule_library::decoder::SystemDecoder;
 use capsule_library::lifecycle::{LifecycleError, StoredDerivative, Workspace};
 use capsule_sdk::fetch::{
@@ -25,8 +26,9 @@ pub struct PreviewImage {
     pub width: u32,
     /// Height in pixels.
     pub height: u32,
-    /// `width * height * 4` bytes, shared so the state clones cheaply.
-    pub rgba: Arc<[u8]>,
+    /// `width * height * 4` bytes, shared so the state clones cheaply. The decoder's own buffer: to
+    /// make an `Arc<[u8]>` of it would copy it.
+    pub rgba: Arc<Vec<u8>>,
 }
 
 impl std::fmt::Debug for PreviewImage {
@@ -179,7 +181,7 @@ pub fn decode_preview_from(
     );
     if let (PreviewSource::Embedded, Some(preview)) = (source, embedded) {
         match media::decode_embedded_preview(preview) {
-            Ok(decoded) => return downscaled(&decoded, max_edge),
+            Ok(decoded) => return downscaled(decoded, max_edge),
             Err(error) => tracing::warn!(
                 %error,
                 "preview: the embedded preview did not decode; decoding the original"
@@ -187,14 +189,16 @@ pub fn decode_preview_from(
         }
     }
     let decoded = original.decode(decoder)?;
-    downscaled(&decoded, max_edge)
+    downscaled(decoded, max_edge)
 }
 
 /// A decoded frame within `max_edge` and in sRGB, behind the unwind guard.
-fn downscaled(decoded: &media::DecodedImage, max_edge: u32) -> Result<PreviewImage, String> {
-    let image = media::guarded("preview downscale", || Ok(decoded.srgb_within(max_edge)))
-        // The guard logs the panic.
-        .map_err(|_| MediaError::NOT_MADE_SMALLER.to_owned())?;
+fn downscaled(decoded: media::DecodedImage, max_edge: u32) -> Result<PreviewImage, String> {
+    let image = media::guarded("preview downscale", || {
+        Ok(decoded.into_srgb_within(max_edge))
+    })
+    // The guard logs the panic.
+    .map_err(|_| MediaError::NOT_MADE_SMALLER.to_owned())?;
     Ok(PreviewImage {
         width: image.width,
         height: image.height,
@@ -220,6 +224,8 @@ pub struct Sources {
     pub ext: String,
     /// Whether the original came through an upload link ([`Original::from_guest`]).
     pub from_guest: bool,
+    /// How many pixels the original has, where its record says so.
+    pub pixels: Option<u64>,
     /// The stored derivatives that can stand for it, the smaller first.
     pub stored: Vec<StoredDerivative>,
 }
@@ -246,6 +252,7 @@ impl Sources {
             original: ws.original_path(asset_id).filter(|path| path.is_file()),
             ext: asset.ext.clone(),
             from_guest: asset.is_from_guest(),
+            pixels: asset.sidecar.dimensions.as_ref().map(pixels),
             stored,
         })
     }
@@ -323,6 +330,10 @@ impl Sources {
     }
 }
 
+fn pixels(size: &Dimensions) -> u64 {
+    u64::from(size.width) * u64::from(size.height)
+}
+
 /// The rung of the ladder a stored derivative fills.
 const fn rung(role: DerivativeRole) -> Representation {
     match role {
@@ -339,7 +350,7 @@ fn decode_stored(
 ) -> Result<PreviewImage, String> {
     let ext = stored.format.extension().unwrap_or_default();
     let decoded = media::decode_guarded(decoder, &stored.bytes, ext).map_err(|e| e.to_string())?;
-    downscaled(&decoded, max_edge)
+    downscaled(decoded, max_edge)
 }
 
 /// What the ladder shows first for a surface of `max_edge` pixels.

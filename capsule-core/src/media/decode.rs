@@ -118,7 +118,7 @@ use rawshift_image::transforms::orientation::apply_orientation;
 use super::canon::{cr3_ifd0, crw_orientation};
 use super::detect::{MAX_DECODE_PIXELS, MAX_RAW_PIXELS, StillFormat};
 use super::error::{FormatOp, MediaError};
-use super::resize::downscale_rgba8;
+use super::resize::{capped_dimensions, downscale_rgba8};
 use super::srgb::ToSrgb;
 use super::tiff_bounds::{IfdRefusal, IfdWalk, MAX_IFD_DEPTH, check_ifd_bounds};
 use crate::lqip::{Gamut, RgbaImage};
@@ -203,13 +203,30 @@ impl DecodedImage {
     /// made from. [`Self::image`] has the numbers of the file.
     #[must_use]
     pub fn srgb_within(&self, max_long_edge: u32) -> RgbaImage {
-        let mut image = downscale_rgba8(&self.image, max_long_edge);
-        // After the reduction, which leaves far fewer pixels to convert.
-        if let Some(to_srgb) = &self.to_srgb {
-            to_srgb.apply(&mut image);
-        }
-        image
+        let image = downscale_rgba8(&self.image, max_long_edge);
+        shown_in_srgb(image, self.to_srgb.as_deref())
     }
+
+    /// [`Self::srgb_within`] of a frame that nobody needs after it. One that fits is not copied:
+    /// 200 megapixels are 800 MB.
+    #[must_use]
+    pub fn into_srgb_within(self, max_long_edge: u32) -> RgbaImage {
+        let (width, height) = (self.image.width, self.image.height);
+        let image = if capped_dimensions(width, height, max_long_edge) == (width, height) {
+            self.image
+        } else {
+            downscale_rgba8(&self.image, max_long_edge)
+        };
+        shown_in_srgb(image, self.to_srgb.as_deref())
+    }
+}
+
+/// `image` with its colours converted, after the reduction, which leaves far fewer pixels for it.
+fn shown_in_srgb(mut image: RgbaImage, to_srgb: Option<&ToSrgb>) -> RgbaImage {
+    if let Some(to_srgb) = to_srgb {
+        to_srgb.apply(&mut image);
+    }
+    image
 }
 
 /// A decoded still at the depth it is decoded to: upright, opaque, interleaved RGB of 16 bits.

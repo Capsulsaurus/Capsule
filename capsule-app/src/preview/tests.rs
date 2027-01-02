@@ -179,6 +179,7 @@ fn the_original_is_shown_where_no_preview_is_stored() {
     let scratch = Scratch::new();
     let (ws, id) = library(&scratch, 600, 300);
     let mut sources = Sources::of(&ws, &id, Surface::Single).expect("a photo");
+    assert_eq!(sources.pixels, Some(600 * 300));
     assert_eq!(roles(&sources), [DerivativeRole::Thumbnail]);
     let show = |sources: &Sources| sources.show(&RawshiftDecoder, Surface::Single, 1000);
     assert_eq!(show(&sources).expect("shown").width, 600);
@@ -208,6 +209,7 @@ fn a_photo_no_decoder_reads_says_why() {
         original: Some("picture.heic".into()),
         ext: "heic".to_owned(),
         from_guest: false,
+        pixels: None,
         stored: Vec::new(),
     };
     assert_eq!(
