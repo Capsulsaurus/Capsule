@@ -19,6 +19,7 @@ governs:
   - capsule-library/src/import/staging.rs
   - capsule-library/src/import/sources.rs
   - capsule-library/src/import/executor.rs
+  - capsule-library/src/import/executor
   - capsule-library/src/import/streaming.rs
   - capsule-library/src/import/enrichment.rs
   - capsule-library/src/import/attributes.rs
@@ -27,6 +28,7 @@ governs:
   - capsule-library/src/import/rejoin.rs
   - capsule-library/src/import/importers
   - capsule-library/src/lifecycle/import.rs
+  - capsule-library/src/lifecycle/import
   - capsule-library/src/lifecycle/relocate.rs
   - capsule-library/src/library/space.rs
   - capsule-core/src/import
