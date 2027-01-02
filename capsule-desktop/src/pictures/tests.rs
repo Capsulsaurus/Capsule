@@ -49,6 +49,9 @@ fn a_small_photo_is_whole_and_a_thumbnail_that_stands_for_a_large_one_is_not() {
 /// Photos from this one on have a stored picture.
 const STORED: u128 = 1000;
 
+/// Photos from this one on have a large original whose record states no size.
+const UNSTATED: u128 = 400;
+
 /// Photos from this one on have a large original, of 25 pixels.
 const LARGE: u128 = 500;
 
@@ -80,11 +83,11 @@ impl Read for Fake {
         }
     }
 
-    fn original(&self, key: Key, found: &()) -> Outcome {
+    fn original(&self, key: Key, (): &()) -> Outcome {
         self.starts.send(key).unwrap();
         let _ = lock(&self.gate).recv();
-        let bytes = self.pixels(key, found) * 4;
-        Ok(picture(if bytes > 0 { bytes as usize } else { 10 }))
+        let is_large = (UNSTATED..STORED).contains(&key.photo.as_u128());
+        Ok(picture(if is_large { 100 } else { 10 }))
     }
 }
 
@@ -351,6 +354,26 @@ fn one_large_original_is_read_at_a_time_and_holds_up_no_other_picture() {
 }
 
 #[test]
+fn an_original_of_no_stated_size_is_read_like_a_small_one_and_kept_like_a_large_one() {
+    let bench = Bench::new(20);
+    for at in [1, 2] {
+        bench.pictures.want(key(at));
+        bench.next();
+        bench.end(1);
+    }
+    bench.pictures.look_at(Some(key(LARGE)), []);
+    assert_eq!(bench.next(), LARGE);
+    bench.pictures.want(key(UNSTATED));
+    assert_eq!(bench.next(), UNSTATED, "it does not wait for the large one");
+    bench.end(2);
+    // Both are larger than all that the other budget takes.
+    assert_eq!(
+        bench.large([1, 2, UNSTATED, LARGE]),
+        [1, 2, UNSTATED, LARGE]
+    );
+}
+
+#[test]
 fn a_picture_that_was_read_is_there_without_another_reading() {
     let bench = Bench::new(1000);
     assert!(bench.pictures.get(key(1)).is_none());
@@ -459,6 +482,13 @@ fn a_photo_is_read_at_each_size_and_one_that_cannot_be_says_why() {
     ] {
         let picture = read(ids[0], size).unwrap();
         assert_eq!((picture.width, picture.height), (width, width / 2));
+        // How large the original is, is known before it is read.
+        let key = Key {
+            photo: ids[0],
+            size,
+        };
+        let found = reader.find(&[key]).pop().unwrap().unwrap();
+        assert_eq!(reader.pixels(key, &found), 2000 * 1000);
     }
     for size in [Size::Tile, Size::Screen(1536), Size::Actual] {
         assert_eq!(read(ids[1], size), Err(Unreadable::Video));
