@@ -15,6 +15,8 @@ governs:
   - capsule-library/src/library/scrub.rs
   - capsule-library/src/library/rebuild.rs
   - capsule-library/src/lifecycle/import.rs
+  - capsule-library/src/lifecycle/import/write.rs
+  - capsule-library/src/lifecycle/import/index.rs
   - capsule-library/src/lifecycle/relocate.rs
   - capsule-library/src/lifecycle/unanchored.rs
   - capsule-library/src/sidecar_io.rs

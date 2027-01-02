@@ -890,6 +890,8 @@
     <string name="app_open_library_open">Abrir biblioteca…</string>
     <string name="app_open_library_passphrase_field">Frase secreta</string>
     <string name="app_open_library_passphrase_repeat">Repetir a frase secreta</string>
+    <string name="app_open_library_refused_another">Há outra biblioteca onde estava “%s”. Para abri-la, escolha a pasta dela.</string>
+    <string name="app_open_library_refused_away">Não é possível ler “%s” agora. O disco dela pode não estar conectado.</string>
     <string name="app_open_library_refused_in_use">Outro programa está com esta biblioteca aberta (processo %1$s em %2$s). Feche-a lá e tente de novo.</string>
     <string name="app_open_library_refused_in_use_here">Esta biblioteca já está aberta em outra janela do Capsule. Use essa janela ou feche-a e tente de novo.</string>
     <string name="app_open_library_refused_keys_missing">O arquivo que guarda as chaves desta biblioteca (%s) não foi encontrado. Restaure-o de um backup da biblioteca e tente de novo.</string>
@@ -902,6 +904,7 @@
     <string name="app_open_library_unlock_action">Desbloquear</string>
     <string name="app_open_library_unlock_description">Digite a frase secreta de “%s”.</string>
     <string name="app_open_library_unlock_title">Desbloquear biblioteca</string>
+    <string name="app_open_library_wait_title">Abrindo “%s”</string>
     <string name="app_open_library_welcome_description">Abra a biblioteca neste computador ou crie uma nova.</string>
     <string name="app_open_library_working">Abrindo a biblioteca…</string>
     <string name="app_passkey_done_authenticator">Guardada Em</string>
@@ -1057,6 +1060,17 @@
     <string name="app_quota_usage_soft_limit">Nível de Aviso</string>
     <string name="app_quota_usage_title">Uso</string>
     <string name="app_quota_usage_used">Usado</string>
+    <string name="app_recent_another">Agora há outra biblioteca nesta pasta.</string>
+    <string name="app_recent_choices">Bibliotecas abertas</string>
+    <string name="app_recent_clear">Limpar lista</string>
+    <string name="app_recent_failed">Não foi possível ler ou alterar a lista de bibliotecas abertas: %s</string>
+    <string name="app_recent_keep_description">Quem puder ler seus arquivos pode ver os nomes e as pastas delas. Desative para limpar a lista e não manter nenhuma.</string>
+    <string name="app_recent_keep_title">Listar as bibliotecas abertas</string>
+    <string name="app_recent_not_here">Não é possível ler agora. O disco dela pode não estar conectado.</string>
+    <string name="app_recent_open_last_description">A frase secreta dela ainda é necessária, a menos que este computador se lembre da biblioteca.</string>
+    <string name="app_recent_open_last_title">Abrir a última biblioteca ao iniciar</string>
+    <string name="app_recent_remove">Remover “%s” da lista</string>
+    <string name="app_recent_title">Abertas antes</string>
     <string name="app_recently_deleted_auth_reason">Ver suas fotos apagadas recentemente.</string>
     <string name="app_recently_deleted_empty_description">As fotos do Capsule apagadas aparecem aqui para recuperação.</string>
     <string name="app_recently_deleted_empty_title">Nada Apagado Recentemente</string>
@@ -1127,6 +1141,7 @@
     <string name="app_remember_forget_message">Depois disso, você precisará da frase secreta para abri-la. Nada muda na biblioteca.</string>
     <string name="app_remember_forget_title">Esquecer “%s” neste computador?</string>
     <string name="app_remember_forgotten">Este computador esqueceu “%s”.</string>
+    <string name="app_remember_instead">Digitar a frase secreta</string>
     <string name="app_remember_not_forgotten">Este computador talvez ainda lembre “%s”.</string>
     <string name="app_remember_not_now">Este computador lembra esta biblioteca, mas não consegue abri-la agora.</string>
     <string name="app_remember_offer">Lembrar neste computador</string>

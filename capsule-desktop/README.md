@@ -41,8 +41,8 @@ the next login. To remove the app, delete the three files.
 
 ## Run it
 
-`capsule-desktop` asks for a folder. `capsule-desktop FOLDER` opens the library in it, and each
-further folder gets a window of its own. Each start writes a log file under
+`capsule-desktop` shows the libraries that were opened before, and asks for a folder for another one.
+`capsule-desktop FOLDER` opens the library in it, and each further folder gets a window of its own. Each start writes a log file under
 `~/.local/state/capsule/logs/desktop`, and what `RUST_LOG` asks for goes to stderr too when it is set.
 
 The list beside the grid has all photos, the albums and the months. Photos and videos that do not say when
@@ -107,6 +107,22 @@ store of the desktop, such as GNOME Keyring. The library then opens without the 
 for the command line. Any program you run on this computer, and anyone who can sign in as you, could
 then open it too. `Forget on This Computer`, in the menu, ends that. Where no key store answers, the app
 does not offer it.
+
+The passphrase is asked for only when the key store has answered and nothing in it opens the library. When
+that takes longer than half a second, the app says what it waits for. `Enter Passphrase Instead` and `Back`
+end the wait. A library that does not open for another reason, such as another program that has it open, says so
+on the first page.
+
+## Open a library again
+
+The first page lists the libraries that were opened before, the last one first. A click opens one. One that is
+not in its folder now stays in the list and says so, and another library in its place is not opened. `Open the Last
+Library at Start` is off until you turn it on, and does not apply when a folder is given. Together with
+`Remember on This Computer`, the app then starts in the library without a question.
+
+The list is `recent-libraries.json` in the data folder of the command line, `~/.local/share/capsulecli` on Fedora. Only
+your user can read it. It has the folder and the id of each library. `Clear List` empties it, and turning off
+`List Opened Libraries` clears it and keeps none. `capsule library recent` shows and changes the same list.
 
 ## Import folders
 

@@ -1,12 +1,16 @@
 //! The stage events of one import, and the provisional thumbnail they announce.
 
-use std::sync::Mutex;
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use tempfile::TempDir;
 
 use super::*;
+use crate::import::{StageEvent, StageObserver};
+use crate::library::paths::provisional_dir;
+use crate::library::provisional_thumbnail_path;
 use crate::lifecycle::derivatives::tests::jpeg;
 use crate::lifecycle::fast_workspace;
 

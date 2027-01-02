@@ -3359,11 +3359,6 @@
     "origin": "machine",
     "source": "35091f3cbc324fd7"
   },
-  "app.import_folders.count.not_checked": {
-    "message": "無法檢查是否損壞：{count}（{kinds}）。{command} 能發現更多問題。",
-    "origin": "machine",
-    "source": "54bf587e3c07f9ff"
-  },
   "app.import_folders.count.damaged": {
     "message": "已匯入，但無法讀取影像：{count}",
     "origin": "machine",
@@ -3433,6 +3428,11 @@
     "message": "Capsule 尚無法顯示的格式：{count}",
     "origin": "machine",
     "source": "c7302795d589258c"
+  },
+  "app.import_folders.count.not_checked": {
+    "message": "無法檢查是否損壞：{count}（{kinds}）。{command} 能發現更多問題。",
+    "origin": "machine",
+    "source": "54bf587e3c07f9ff"
   },
   "app.import_folders.count.not_joined": {
     "message": "已匯入，但與所屬照片分開顯示：{count}",
@@ -4529,6 +4529,16 @@
     "origin": "machine",
     "source": "0cbaefa0aaa1ba57"
   },
+  "app.open_library.refused.another": {
+    "message": "「{name}」原來的位置現在是另一個圖庫。若要開啟它，請選擇其檔案夾。",
+    "origin": "machine",
+    "source": "8816d9165f550acf"
+  },
+  "app.open_library.refused.away": {
+    "message": "現在無法讀取「{name}」。其磁碟可能未連接。",
+    "origin": "machine",
+    "source": "05eb91425f67e3eb"
+  },
   "app.open_library.refused.in_use": {
     "message": "另一個程式正在使用此圖庫（{host} 上的程序 {pid}）。請在那裡關閉它，然後再試一次。",
     "origin": "machine",
@@ -4588,6 +4598,11 @@
     "message": "解鎖圖庫",
     "origin": "machine",
     "source": "529f9a5e2c71f9f4"
+  },
+  "app.open_library.wait.title": {
+    "message": "正在開啟「{name}」",
+    "origin": "machine",
+    "source": "7c21a3f5f5d189a6"
   },
   "app.open_library.welcome.description": {
     "message": "開啟這部電腦上的圖庫，或建立新的圖庫。",
@@ -5379,6 +5394,61 @@
     "origin": "machine",
     "source": "ae7d8dfac9ff5e0f"
   },
+  "app.recent.another": {
+    "message": "此檔案夾中現在是另一個圖庫。",
+    "origin": "machine",
+    "source": "672619be1e396be1"
+  },
+  "app.recent.choices": {
+    "message": "開啟過的圖庫",
+    "origin": "machine",
+    "source": "4cbd7c6501114d45"
+  },
+  "app.recent.clear": {
+    "message": "清除列表",
+    "origin": "machine",
+    "source": "a2a6ef6518bb3311"
+  },
+  "app.recent.failed": {
+    "message": "無法讀取或更改開啟過的圖庫列表：{detail}",
+    "origin": "machine",
+    "source": "0a546300a51289ae"
+  },
+  "app.recent.keep.description": {
+    "message": "能讀取你檔案的人可以看到它們的名稱和檔案夾。關閉此項會清除列表，並且不再保留。",
+    "origin": "machine",
+    "source": "a7ae94d4753ed2ef"
+  },
+  "app.recent.keep.title": {
+    "message": "列出開啟過的圖庫",
+    "origin": "machine",
+    "source": "740ec570dd9bde93"
+  },
+  "app.recent.not_here": {
+    "message": "現在無法讀取。其磁碟可能未連接。",
+    "origin": "machine",
+    "source": "d7db44a71bb93e09"
+  },
+  "app.recent.open_last.description": {
+    "message": "除非這部電腦記住了該圖庫，否則仍需要其密碼短語。",
+    "origin": "machine",
+    "source": "2a1eeb0aba67e05e"
+  },
+  "app.recent.open_last.title": {
+    "message": "啟動時開啟上次的圖庫",
+    "origin": "machine",
+    "source": "b4f1ad310c3a30c4"
+  },
+  "app.recent.remove": {
+    "message": "從列表中移除「{name}」",
+    "origin": "machine",
+    "source": "f47e53123d3b1806"
+  },
+  "app.recent.title": {
+    "message": "先前開啟過",
+    "origin": "machine",
+    "source": "c1036e632486b65e"
+  },
   "app.recently_deleted.auth.reason": {
     "message": "檢視您最近刪除的照片。",
     "origin": "machine",
@@ -5728,6 +5798,11 @@
     "message": "這部電腦已忘記「{name}」。",
     "origin": "machine",
     "source": "d41761820a776c70"
+  },
+  "app.remember.instead": {
+    "message": "改為輸入密碼短語",
+    "origin": "machine",
+    "source": "baa964f8e54838d3"
   },
   "app.remember.not_forgotten": {
     "message": "這部電腦可能仍記得「{name}」。",

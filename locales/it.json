@@ -3359,11 +3359,6 @@
     "origin": "machine",
     "source": "35091f3cbc324fd7"
   },
-  "app.import_folders.count.not_checked": {
-    "message": "Impossibile controllare se sono danneggiati: {count} ({kinds}). {command} ne trova di più.",
-    "origin": "machine",
-    "source": "54bf587e3c07f9ff"
-  },
   "app.import_folders.count.damaged": {
     "message": "Importati, ma l’immagine non è leggibile: {count}",
     "origin": "machine",
@@ -3433,6 +3428,11 @@
     "message": "In un formato che Capsule non può ancora mostrare: {count}",
     "origin": "machine",
     "source": "c7302795d589258c"
+  },
+  "app.import_folders.count.not_checked": {
+    "message": "Impossibile controllare se sono danneggiati: {count} ({kinds}). {command} ne trova di più.",
+    "origin": "machine",
+    "source": "54bf587e3c07f9ff"
   },
   "app.import_folders.count.not_joined": {
     "message": "Importati, ma mostrati separati dalla loro foto: {count}",
@@ -4529,6 +4529,16 @@
     "origin": "machine",
     "source": "0cbaefa0aaa1ba57"
   },
+  "app.open_library.refused.another": {
+    "message": "Dove si trovava “{name}” ora c’è un’altra libreria. Per aprirla, scegli la sua cartella.",
+    "origin": "machine",
+    "source": "8816d9165f550acf"
+  },
+  "app.open_library.refused.away": {
+    "message": "“{name}” non può essere letta ora. Il suo disco potrebbe non essere collegato.",
+    "origin": "machine",
+    "source": "05eb91425f67e3eb"
+  },
   "app.open_library.refused.in_use": {
     "message": "Un altro programma ha aperto questa libreria (processo {pid} su {host}). Chiudila lì, poi riprova.",
     "origin": "machine",
@@ -4588,6 +4598,11 @@
     "message": "Sblocca libreria",
     "origin": "machine",
     "source": "529f9a5e2c71f9f4"
+  },
+  "app.open_library.wait.title": {
+    "message": "Apertura di “{name}”",
+    "origin": "machine",
+    "source": "7c21a3f5f5d189a6"
   },
   "app.open_library.welcome.description": {
     "message": "Apri la libreria su questo computer o creane una nuova.",
@@ -5379,6 +5394,61 @@
     "origin": "machine",
     "source": "ae7d8dfac9ff5e0f"
   },
+  "app.recent.another": {
+    "message": "In questa cartella ora c’è un’altra libreria.",
+    "origin": "machine",
+    "source": "672619be1e396be1"
+  },
+  "app.recent.choices": {
+    "message": "Librerie aperte",
+    "origin": "machine",
+    "source": "4cbd7c6501114d45"
+  },
+  "app.recent.clear": {
+    "message": "Svuota elenco",
+    "origin": "machine",
+    "source": "a2a6ef6518bb3311"
+  },
+  "app.recent.failed": {
+    "message": "Impossibile leggere o modificare l’elenco delle librerie aperte: {detail}",
+    "origin": "machine",
+    "source": "0a546300a51289ae"
+  },
+  "app.recent.keep.description": {
+    "message": "Chi può leggere i tuoi file può vederne i nomi e le cartelle. Disattiva per svuotare l’elenco e non tenerne alcuno.",
+    "origin": "machine",
+    "source": "a7ae94d4753ed2ef"
+  },
+  "app.recent.keep.title": {
+    "message": "Elenca le librerie aperte",
+    "origin": "machine",
+    "source": "740ec570dd9bde93"
+  },
+  "app.recent.not_here": {
+    "message": "Non può essere letta ora. Il suo disco potrebbe non essere collegato.",
+    "origin": "machine",
+    "source": "d7db44a71bb93e09"
+  },
+  "app.recent.open_last.description": {
+    "message": "La sua passphrase è comunque necessaria, a meno che questo computer non ricordi la libreria.",
+    "origin": "machine",
+    "source": "2a1eeb0aba67e05e"
+  },
+  "app.recent.open_last.title": {
+    "message": "Apri l’ultima libreria all’avvio",
+    "origin": "machine",
+    "source": "b4f1ad310c3a30c4"
+  },
+  "app.recent.remove": {
+    "message": "Rimuovi “{name}” dall’elenco",
+    "origin": "machine",
+    "source": "f47e53123d3b1806"
+  },
+  "app.recent.title": {
+    "message": "Aperte in precedenza",
+    "origin": "machine",
+    "source": "c1036e632486b65e"
+  },
   "app.recently_deleted.auth.reason": {
     "message": "Visualizza le foto eliminate di recente.",
     "origin": "machine",
@@ -5728,6 +5798,11 @@
     "message": "Questo computer ha dimenticato “{name}”.",
     "origin": "machine",
     "source": "d41761820a776c70"
+  },
+  "app.remember.instead": {
+    "message": "Inserisci invece la passphrase",
+    "origin": "machine",
+    "source": "baa964f8e54838d3"
   },
   "app.remember.not_forgotten": {
     "message": "Questo computer forse ricorda ancora “{name}”.",

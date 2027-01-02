@@ -7,6 +7,19 @@ use uuid::Uuid;
 
 use super::{AlbumArgs, ProgressArg};
 
+/// A choice that is on or off.
+#[derive(ValueEnum, Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum SwitchArg {
+    On,
+    Off,
+}
+
+impl SwitchArg {
+    pub(crate) fn is_on(self) -> bool {
+        self == Self::On
+    }
+}
+
 /// The trinary culling flag as a command-line value (`--filter pick`). Maps onto
 /// `capsule_core`'s `CullFlag`; kept separate so the argument surface owns its own spelling.
 #[derive(ValueEnum, Debug, Clone, Copy, PartialEq, Eq)]
@@ -1192,6 +1205,29 @@ pub(crate) enum LibraryCommands {
     },
     /// List the libraries this computer remembers
     Remembered {
+        /// Print the list as one JSON document on stdout
+        #[arg(long)]
+        json: bool,
+    },
+    /// List the libraries that the app opened on this computer, the last one first
+    ///
+    /// The app offers them on its first page. The list has the folder and the id of each, and whoever
+    /// can read your files can read it. It opens nothing by itself: what this computer remembers is
+    /// listed by 'capsule library remembered'. With one of the flags the list is changed and then
+    /// shown. No library is touched.
+    Recent {
+        /// Take the library with this id off the list
+        #[arg(long, value_name = "ID", group = "change")]
+        remove: Option<Uuid>,
+        /// Take every library off the list
+        #[arg(long, group = "change")]
+        clear: bool,
+        /// Whether a list is kept. With 'off' the one there is goes, and none is made
+        #[arg(long, value_enum, value_name = "SWITCH", group = "change")]
+        keep: Option<SwitchArg>,
+        /// Whether the app opens the last library when it starts. It is off until you choose it
+        #[arg(long, value_enum, value_name = "SWITCH", group = "change")]
+        open_last: Option<SwitchArg>,
         /// Print the list as one JSON document on stdout
         #[arg(long)]
         json: bool,

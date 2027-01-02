@@ -1,9 +1,21 @@
+use std::io::Write as _;
 use std::path::PathBuf;
 
+use capsule_core::crypto::hash::Hash32;
+use capsule_core::crypto::provenance::{Action, ProvenanceChain};
+use capsule_core::crypto::verify_asset::VerifyOutcome;
+use capsule_core::metadata::crdt::Lww;
+use capsule_core::sidecar::sidecar_v1::{Gps, GpsSource, StackMembership};
+use capsule_core::sidecar::{CaptureSource, MAX_CAPTION_BYTES, SourceTimes};
+use jiff::Timestamp;
 use tempfile::TempDir;
 
-use super::super::{FAST_PARAMS, fast_workspace};
+use super::super::{DerivativeStatus, FAST_PARAMS, fast_workspace};
+use super::index::{asset_row_from_state, rfc3339_to_secs};
+use super::metadata::{folded_capture, folded_gps};
 use super::*;
+use crate::exif::{LeftOut, ResolvedCapture};
+use crate::library::{ReleaseDecision, RetainReason, StorageVerifier};
 
 // ── Write-site precedence ───────────────────────────────────────
 //

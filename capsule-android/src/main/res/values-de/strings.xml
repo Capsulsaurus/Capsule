@@ -890,6 +890,8 @@
     <string name="app_open_library_open">Mediathek öffnen …</string>
     <string name="app_open_library_passphrase_field">Passphrase</string>
     <string name="app_open_library_passphrase_repeat">Passphrase wiederholen</string>
+    <string name="app_open_library_refused_another">Wo „%s“ war, ist jetzt eine andere Mediathek. Um diese zu öffnen, wähle ihren Ordner.</string>
+    <string name="app_open_library_refused_away">„%s“ kann gerade nicht gelesen werden. Vielleicht ist das Laufwerk nicht verbunden.</string>
     <string name="app_open_library_refused_in_use">Ein anderes Programm hat diese Mediathek geöffnet (Prozess %1$s auf %2$s). Schließe sie dort und versuche es dann erneut.</string>
     <string name="app_open_library_refused_in_use_here">Diese Mediathek ist bereits in einem anderen Capsule-Fenster geöffnet. Verwende dieses Fenster oder schließe es und versuche es dann erneut.</string>
     <string name="app_open_library_refused_keys_missing">Die Datei mit den Schlüsseln dieser Mediathek (%s) fehlt. Stelle sie aus einer Sicherung der Mediathek wieder her und versuche es dann erneut.</string>
@@ -902,6 +904,7 @@
     <string name="app_open_library_unlock_action">Entsperren</string>
     <string name="app_open_library_unlock_description">Gib die Passphrase von „%s“ ein.</string>
     <string name="app_open_library_unlock_title">Mediathek entsperren</string>
+    <string name="app_open_library_wait_title">„%s“ wird geöffnet</string>
     <string name="app_open_library_welcome_description">Öffne die Mediathek auf diesem Computer oder lege eine neue an.</string>
     <string name="app_open_library_working">Mediathek wird geöffnet …</string>
     <string name="app_passkey_done_authenticator">Gespeichert in</string>
@@ -1057,6 +1060,17 @@
     <string name="app_quota_usage_soft_limit">Warnschwelle</string>
     <string name="app_quota_usage_title">Nutzung</string>
     <string name="app_quota_usage_used">Belegt</string>
+    <string name="app_recent_another">In diesem Ordner ist jetzt eine andere Mediathek.</string>
+    <string name="app_recent_choices">Geöffnete Mediatheken</string>
+    <string name="app_recent_clear">Liste leeren</string>
+    <string name="app_recent_failed">Die Liste der geöffneten Mediatheken konnte nicht gelesen oder geändert werden: %s</string>
+    <string name="app_recent_keep_description">Wer deine Dateien lesen kann, sieht ihre Namen und Ordner. Schalte dies aus, um die Liste zu leeren und keine mehr zu führen.</string>
+    <string name="app_recent_keep_title">Geöffnete Mediatheken auflisten</string>
+    <string name="app_recent_not_here">Kann gerade nicht gelesen werden. Vielleicht ist das Laufwerk nicht verbunden.</string>
+    <string name="app_recent_open_last_description">Ihre Passphrase wird weiterhin benötigt, außer dieser Computer merkt sich die Mediathek.</string>
+    <string name="app_recent_open_last_title">Letzte Mediathek beim Start öffnen</string>
+    <string name="app_recent_remove">„%s“ aus der Liste entfernen</string>
+    <string name="app_recent_title">Zuvor geöffnet</string>
     <string name="app_recently_deleted_auth_reason">Deine zuletzt gelöschten Fotos ansehen.</string>
     <string name="app_recently_deleted_empty_description">Gelöschte Capsule-Fotos werden hier zur Wiederherstellung angezeigt.</string>
     <string name="app_recently_deleted_empty_title">Keine zuletzt gelöschten Fotos</string>
@@ -1127,6 +1141,7 @@
     <string name="app_remember_forget_message">Danach brauchst du die Passphrase, um sie zu öffnen. In der Mediathek ändert sich nichts.</string>
     <string name="app_remember_forget_title">„%s“ auf diesem Computer vergessen?</string>
     <string name="app_remember_forgotten">Dieser Computer hat „%s“ vergessen.</string>
+    <string name="app_remember_instead">Stattdessen Passphrase eingeben</string>
     <string name="app_remember_not_forgotten">Dieser Computer erinnert sich vielleicht noch an „%s“.</string>
     <string name="app_remember_not_now">Dieser Computer hat sich diese Mediathek gemerkt, kann sie aber gerade nicht öffnen.</string>
     <string name="app_remember_offer">Auf diesem Computer merken</string>

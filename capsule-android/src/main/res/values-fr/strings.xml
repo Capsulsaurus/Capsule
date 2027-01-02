@@ -890,6 +890,8 @@
     <string name="app_open_library_open">Ouvrir une photothèque…</string>
     <string name="app_open_library_passphrase_field">Phrase secrète</string>
     <string name="app_open_library_passphrase_repeat">Répéter la phrase secrète</string>
+    <string name="app_open_library_refused_another">Une autre photothèque se trouve à la place de « %s ». Pour l’ouvrir, choisissez son dossier.</string>
+    <string name="app_open_library_refused_away">« %s » ne peut pas être lue pour le moment. Son disque n’est peut-être pas connecté.</string>
     <string name="app_open_library_refused_in_use">Un autre programme utilise cette photothèque (processus %1$s sur %2$s). Fermez-la dans ce programme, puis réessayez.</string>
     <string name="app_open_library_refused_in_use_here">Cette photothèque est déjà ouverte dans une autre fenêtre de Capsule. Utilisez cette fenêtre, ou fermez-la et réessayez.</string>
     <string name="app_open_library_refused_keys_missing">Le fichier qui contient les clés de cette photothèque (%s) est introuvable. Restaurez-le depuis une sauvegarde de la photothèque, puis réessayez.</string>
@@ -902,6 +904,7 @@
     <string name="app_open_library_unlock_action">Déverrouiller</string>
     <string name="app_open_library_unlock_description">Saisissez la phrase secrète de « %s ».</string>
     <string name="app_open_library_unlock_title">Déverrouiller la photothèque</string>
+    <string name="app_open_library_wait_title">Ouverture de « %s »</string>
     <string name="app_open_library_welcome_description">Ouvrez la photothèque de cet ordinateur ou créez-en une.</string>
     <string name="app_open_library_working">Ouverture de la photothèque…</string>
     <string name="app_passkey_done_authenticator">Stockée dans</string>
@@ -1057,6 +1060,17 @@
     <string name="app_quota_usage_soft_limit">Seuil d\'avertissement</string>
     <string name="app_quota_usage_title">Utilisation</string>
     <string name="app_quota_usage_used">Utilisé</string>
+    <string name="app_recent_another">Une autre photothèque se trouve maintenant dans ce dossier.</string>
+    <string name="app_recent_choices">Photothèques ouvertes</string>
+    <string name="app_recent_clear">Effacer la liste</string>
+    <string name="app_recent_failed">La liste des photothèques ouvertes n’a pas pu être lue ou modifiée : %s</string>
+    <string name="app_recent_keep_description">Toute personne pouvant lire vos fichiers peut voir leurs noms et leurs dossiers. Désactivez cette option pour effacer la liste et ne plus en garder.</string>
+    <string name="app_recent_keep_title">Lister les photothèques ouvertes</string>
+    <string name="app_recent_not_here">Lecture impossible pour le moment. Son disque n’est peut-être pas connecté.</string>
+    <string name="app_recent_open_last_description">Sa phrase secrète reste nécessaire, sauf si cet ordinateur se souvient de la photothèque.</string>
+    <string name="app_recent_open_last_title">Ouvrir la dernière photothèque au démarrage</string>
+    <string name="app_recent_remove">Retirer « %s » de la liste</string>
+    <string name="app_recent_title">Déjà ouvertes</string>
     <string name="app_recently_deleted_auth_reason">Afficher vos photos supprimées récemment.</string>
     <string name="app_recently_deleted_empty_description">Les photos Capsule supprimées apparaissent ici pour pouvoir être récupérées.</string>
     <string name="app_recently_deleted_empty_title">Aucun élément supprimé récemment</string>
@@ -1127,6 +1141,7 @@
     <string name="app_remember_forget_message">Sa phrase secrète sera ensuite nécessaire pour l’ouvrir. Rien ne change dans la photothèque.</string>
     <string name="app_remember_forget_title">Oublier « %s » sur cet ordinateur ?</string>
     <string name="app_remember_forgotten">Cet ordinateur a oublié « %s ».</string>
+    <string name="app_remember_instead">Saisir plutôt la phrase secrète</string>
     <string name="app_remember_not_forgotten">Cet ordinateur se souvient peut-être encore de « %s ».</string>
     <string name="app_remember_not_now">Cet ordinateur a mémorisé cette photothèque, mais ne peut pas l’ouvrir pour l’instant.</string>
     <string name="app_remember_offer">Mémoriser sur cet ordinateur</string>

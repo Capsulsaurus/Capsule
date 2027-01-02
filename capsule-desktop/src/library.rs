@@ -7,6 +7,8 @@ use std::path::{Path, PathBuf};
 use std::{fs, io};
 
 use capsule_app::open::{Credential, OpenError, Opener, sync_store_path};
+pub use capsule_app::recent::name_of;
+use capsule_app::recent::{Entry, Place};
 use capsule_app::session::{Event, Session};
 use capsule_core::crypto::CryptoError;
 use capsule_library::library::{LibraryError, init_library};
@@ -74,6 +76,18 @@ pub enum Refusal {
     /// There is no library in the folder.
     #[error("there is no library in the folder")]
     NoLibrary,
+    /// A library that was opened before is not in its folder now, or cannot be read there.
+    #[error("the library that was opened before cannot be read in its folder")]
+    Away {
+        /// What it is called.
+        name: String,
+    },
+    /// Another library is in the folder of one that was opened before.
+    #[error("another library is in the folder of the one that was opened before")]
+    Another {
+        /// What the one before is called.
+        name: String,
+    },
     /// A newer version of Capsule wrote it.
     #[error("a newer version of Capsule wrote the library")]
     Newer,
@@ -145,6 +159,23 @@ pub fn next_step(path: &Path, intent: Intent) -> Result<Step, Refusal> {
     step
 }
 
+/// What has to be asked to open a library again that was opened before, and no other in its place. Reads
+/// only.
+///
+/// # Errors
+///
+/// [`Refusal`], as [`next_step`].
+pub fn step_again(entry: &Entry) -> Result<Step, Refusal> {
+    let name = || entry.name();
+    // Whose library it is comes last, because a disk can be connected between the two.
+    match (look(&entry.path, Intent::Open), entry.look()) {
+        (_, Place::Another) => Err(Refusal::Another { name: name() }),
+        (Err(Refusal::NoLibrary), _) => Err(Refusal::Away { name: name() }),
+        // What is wrong with one that cannot be read, opening it says.
+        (step, _) => step,
+    }
+}
+
 fn look(path: &Path, intent: Intent) -> Result<Step, Refusal> {
     let state = path.join(".library");
     if exists(&state.join("version.cbor"))? {
@@ -194,13 +225,6 @@ pub struct Opened {
     pub id: Uuid,
     /// Its photos and albums.
     pub shelves: Shelves,
-}
-
-/// What a library at `path` is called: its folder's name.
-#[must_use]
-pub fn name_of(path: &Path) -> String {
-    let name = path.file_name().unwrap_or(path.as_os_str());
-    name.to_string_lossy().into_owned()
 }
 
 /// Open the library at `path` with the passphrase that `asked` asked for, making it first where that

@@ -16,7 +16,7 @@ use capsule_library::lifecycle::Workspace;
 use jiff::ZonedDateTime;
 use uuid::Uuid;
 
-use crate::library::name_of;
+use crate::library::{Refusal, name_of};
 
 /// The key store of a computer, and the notes of which libraries are in it.
 #[derive(Clone)]
@@ -56,6 +56,8 @@ pub enum Found {
     Key(UnlockKey),
     /// Nothing that does, so its passphrase is needed.
     Nothing(Question),
+    /// The library cannot be read, and no passphrase changes that.
+    Unreadable(Refusal),
 }
 
 impl Keys {
@@ -77,17 +79,19 @@ impl Keys {
         Remembered::new(&*self.store, true, &self.notes)
     }
 
-    /// What there is for the library at `path`. What is wrong with a library that cannot be read, only
-    /// opening it says.
+    /// What there is for the library at `path`.
     #[must_use]
     pub fn find(&self, path: &Path) -> Found {
-        let nothing = Found::Nothing(Question::default());
-        let Ok(Some(library)) = Workspace::library_id(path) else {
-            return nothing;
+        let library = match Workspace::library_id(path) {
+            Ok(Some(library)) => library,
+            // It went away meanwhile, which opening it says.
+            Ok(None) => return Found::Nothing(Question::default()),
+            Err(error) => return Found::Unreadable(error.into()),
         };
         let remembered = self.remembered();
-        let Ok(found) = remembered.key(library, |key| Workspace::key_fits(path, key)) else {
-            return nothing;
+        let found = match remembered.key(library, |key| Workspace::key_fits(path, key)) {
+            Ok(found) => found,
+            Err(error) => return Found::Unreadable(error.into()),
         };
         Found::Nothing(match found {
             Ok(key) => return Found::Key(key),
