@@ -1977,15 +1977,20 @@ fn a_trash_run_names_a_file_that_stays_and_takes_it_along_later() {
     }
 }
 
-/// Restoring a photo whose file was left in the trash brings the file. The photo itself was never in the
-/// trash where it is now, so it has no record to send, which is no failure.
+/// Restoring a photo whose file was left in the trash brings a copy of the file. The photo itself was
+/// never in the trash where it is now, so all it has to send is the mark that it got the copy.
 #[test]
-fn a_restore_that_only_brings_a_file_sends_nothing_of_the_photo() {
+fn a_restore_that_only_brings_a_file_sends_the_mark_of_its_copy() {
+    use capsule_core::crypto::provenance::Action;
+
     let (mut held, entry, _) = crate::left_behind::tests::moved_without_its_file();
     let restore = request(TrashAction::TrashRestore, entry);
     let now = jiff::Timestamp::UNIX_EPOCH;
     let prepared = prepare_trash_op(&mut held.ws, &entry, &restore, None, now).expect("prepared");
-    assert!(prepared.is_level);
+    assert!(!prepared.is_level);
+    let records = held.ws.asset(&entry).unwrap().chain.records();
+    let actions: Vec<_> = records.iter().map(|r| r.manifest.core.action).collect();
+    assert_eq!(actions, [Action::Create, Action::MetadataUpdate]);
     assert_eq!(held.ws.attached_files(&entry).len(), 1);
     let refused = prepare_trash_op(&mut held.ws, &entry, &restore, None, now);
     assert_eq!(
