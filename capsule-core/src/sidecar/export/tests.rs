@@ -56,6 +56,7 @@ fn sidecar_with_a_named_face() -> SidecarV1 {
         cull: Lww::new(),
         hidden: Lww::new(),
         copied_from: None,
+        copied_files: Default::default(),
         camera_id: None,
         capture_settings: None,
         media_subtype: None,

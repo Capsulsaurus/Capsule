@@ -144,3 +144,16 @@ fn unsent_edits_move_to_the_next_record_and_keep_their_values() {
     }
     assert_eq!(base().sealed_after(1), base());
 }
+
+/// Two devices that each gave the photo a copy of a file: neither mark is lost, so neither copy is
+/// made again.
+#[test]
+fn the_marks_of_copied_files_are_joined() {
+    let (mut accepted, mut mine) = (base(), base());
+    accepted.copied_files = [B].into();
+    mine.copied_files = [A].into();
+    let merged = accepted.with_unaccepted(&mine, FORK);
+    assert_eq!(merged.copied_files, [A, B].into());
+    assert!(merged.signature.is_none());
+    assert_eq!(mine.sealed_after(1).copied_files, [A].into());
+}

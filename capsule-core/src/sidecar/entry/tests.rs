@@ -18,6 +18,9 @@ fn id(counter: u64) -> AddId {
     }
 }
 
+/// The mark of a file that the photo has a copy of.
+const COPIED: Uuid = Uuid::from_u128(0xC0);
+
 /// A photo with something in every field, and a caption that displaced another.
 fn source() -> SidecarV1 {
     let mut s = minimal();
@@ -25,6 +28,7 @@ fn source() -> SidecarV1 {
     s.caption.set("Lake".into(), at(2, THERE));
     s.rating.set(4, at(2, THERE));
     s.stack_membership.set(None, at(2, THERE));
+    s.copied_files = [COPIED].into();
     s.tags_user.add("sea".into(), id(1));
     s.tags_user.add("gone".into(), id(2));
     s.tags_user.remove(id(2)).unwrap();
@@ -50,6 +54,7 @@ fn an_entry_tells_nothing_of_the_album_it_came_from() {
     assert_eq!(entry.tags_user.value(), source.tags_user.value());
     assert_eq!(entry.regions.len(), 1);
     assert!(entry.stack_membership.get().is_none());
+    assert!(entry.copied_files.is_empty());
     assert_eq!(entry.deepest_write(), 1);
     assert!(entry.is_copy_of(&source.uuid));
     assert!(!entry.is_copy_of(&ENTRY));
@@ -68,6 +73,8 @@ fn an_entry_tells_nothing_of_the_album_it_came_from() {
     assert_eq!(kept.copied_from, entry.copied_from);
     let exported = sidecar_for_export(&entry, ExportPrivacy::default());
     assert!(exported.copied_from.is_none());
+    let exported = sidecar_for_export(&source, ExportPrivacy::default());
+    assert!(exported.copied_files.is_empty());
 }
 
 /// Who has only the entry cannot try out a device it knows, a mark's id or a rating against what

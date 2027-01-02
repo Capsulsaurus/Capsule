@@ -32,6 +32,7 @@ pub(in crate::sidecar) fn minimal() -> SidecarV1 {
         cull: Lww::new(),
         hidden: Lww::new(),
         copied_from: None,
+        copied_files: Default::default(),
         camera_id: Some(CameraId {
             model: "iPhone 15 Pro".into(),
             serial: "ABC123".into(),
@@ -1411,6 +1412,7 @@ mod published {
             taken: [Hash32([0xCD; 32])].into(),
             unknown: Unknown::default(),
         });
+        s.copied_files = [Uuid::from_u128(0x44)].into();
         let live: Vec<FieldDoc> = sidecar_fields(&d)
             .into_iter()
             .filter(|f| f.status == Status::Live)

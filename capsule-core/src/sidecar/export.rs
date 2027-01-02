@@ -221,6 +221,10 @@ pub fn sidecar_for_export(sidecar: &SidecarV1, privacy: ExportPrivacy) -> Sideca
             tracing::debug!("export: the entry it was made from stripped");
             stripped = true;
         }
+        if !std::mem::take(&mut out.copied_files).is_empty() {
+            tracing::debug!("export: the marks of copied files stripped");
+            stripped = true;
+        }
         let removed = clear_every_history(&mut out);
         if removed > 0 {
             tracing::debug!(removed, "export: superseded register values stripped");

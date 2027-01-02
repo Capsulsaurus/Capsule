@@ -75,6 +75,7 @@ fn signed_sidecar_round_trips_with_a_chromahash_payload() {
         cull: Lww::new(),
         hidden: Lww::new(),
         copied_from: None,
+        copied_files: Default::default(),
         camera_id: None,
         capture_settings: None,
         media_subtype: None,
