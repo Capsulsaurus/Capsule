@@ -52,6 +52,8 @@ pub struct Catalogue {
     newer: BTreeSet<Uuid>,
     /// The assets whose original came through an upload link.
     guests: BTreeSet<Uuid>,
+    /// How many assets [`without`](Self::without) left out.
+    left_out: usize,
     /// The lookups by id, boxed so a catalogue in flight as an action stays small.
     index: Box<Index>,
 }
@@ -221,6 +223,7 @@ impl Catalogue {
             delegations: BTreeMap::new(),
             newer: BTreeSet::new(),
             guests: BTreeSet::new(),
+            left_out: 0,
             index: Box::new(index),
         }
     }
@@ -272,6 +275,47 @@ impl Catalogue {
     #[must_use]
     pub fn is_from_guest(&self, asset_id: Uuid) -> bool {
         self.guests.contains(&asset_id)
+    }
+
+    /// This catalogue without the assets in `gated`, and without a stack that then has no member:
+    /// what the browser shows of a library that was opened without its passphrase.
+    #[must_use]
+    pub fn without(self, gated: &HashSet<Uuid>) -> Self {
+        let stays = |id: &Uuid| !gated.contains(id);
+        let timeline = self.timeline().iter().copied().filter(stays).collect();
+        let Self {
+            mut assets,
+            albums,
+            mut stacks,
+            mut delegations,
+            mut newer,
+            mut guests,
+            left_out,
+            index: _,
+        } = self;
+        let listed = assets.len();
+        assets.retain(|asset| stays(&asset.asset_id));
+        let left_out = left_out + listed - assets.len();
+        for stack in &mut stacks {
+            stack.members.retain(|(id, _)| stays(id));
+        }
+        stacks.retain(|stack| !stack.members.is_empty());
+        delegations.retain(|id, _| stays(id));
+        // One that stayed here would count as an asset that cannot be read.
+        newer.retain(stays);
+        guests.retain(stays);
+        let kept = Self::new(assets, albums, stacks)
+            .with_delegations(delegations)
+            .with_newer(newer)
+            .with_guests(guests)
+            .with_timeline(timeline);
+        Self { left_out, ..kept }
+    }
+
+    /// How many assets [`without`](Self::without) left out.
+    #[must_use]
+    pub fn left_out(&self) -> usize {
+        self.left_out
     }
 
     /// The assets a newer version wrote that this one cannot read: no view has an entry for them.
@@ -614,6 +658,15 @@ pub fn render_listing(listing: &Listing) -> String {
         }
     }
     out
+}
+
+/// The assets of `ws` that only the passphrase shows: the hidden photos with the files attached to
+/// them, and the trash.
+pub(crate) fn gated(ws: &Workspace) -> HashSet<Uuid> {
+    ws.asset_ids()
+        .into_iter()
+        .filter(|id| ws.is_hidden_with_photo(id) || ws.is_trashed(id))
+        .collect()
 }
 
 /// Take the snapshot of `ws` the browser shows. Reads the in-memory sidecars and chains, and

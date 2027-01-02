@@ -15,7 +15,7 @@ use ratatui::text::Line;
 use ratatui::widgets::{Block, Borders, Paragraph, Wrap};
 use uuid::Uuid;
 
-use super::form::{Field, Form, FormKey, FormOutcome, Secret, Status};
+use super::form::{Field, Form, FormKey, FormOutcome, REMEMBERED_HINT, Secret, Status};
 use super::state::{Answer, Effect};
 use crate::share::{describe_error, validate_opaque_id};
 
@@ -24,7 +24,8 @@ use crate::share::{describe_error, validate_opaque_id};
 pub struct CreateLinkRequest {
     /// The library whose keys open the covered assets.
     pub library: PathBuf,
-    /// Its passphrase.
+    /// Its passphrase, empty to open it with what this computer remembers. A hidden photo is shared
+    /// only with it.
     pub passphrase: Secret,
     /// What the link grants.
     pub scope: ShareScope,
@@ -317,8 +318,8 @@ impl ShareScreen {
         let form = &self.create;
         let library = form.value(LIBRARY);
         let passphrase = form.secret(PASSPHRASE);
-        if library.is_empty() || passphrase.is_empty() {
-            return Err("Enter the library and its passphrase.".to_owned());
+        if library.is_empty() {
+            return Err("Enter the library.".to_owned());
         }
         let scope = match (
             parse_id(form.value(ALBUM), "album")?,
@@ -391,6 +392,9 @@ pub fn render(frame: &mut Frame, area: Rect, screen: &ShareScreen, title: &'stat
     ];
     if screen.editing || screen.mode == ShareMode::Revoke || screen.issued.is_none() {
         lines.extend(screen.form().lines(screen.editing));
+        if screen.editing && screen.mode == ShareMode::Create {
+            lines.push(Line::from(REMEMBERED_HINT.fg(Color::DarkGray)));
+        }
         lines.push(Line::default());
     }
     if let Some(status) = screen.status.line() {

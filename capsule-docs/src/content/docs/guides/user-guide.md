@@ -242,6 +242,9 @@ it down all the same: another computer needs it, and so do hidden photos, the tr
 command can't reach the key store, as over a remote login or in a container without your desktop's session, it says so for
 a library that you let the computer remember, and asks for the passphrase.
 
+In the full-screen interface that `capsule` alone opens, leave the passphrase empty for such a library. The browser
+then leaves out hidden photos and the trash until you open the library with the passphrase, and a restore always needs it.
+
 In the Linux app, turn on `Remember on This Computer` where it asks for the passphrase. The app and the commands
 remember the same libraries, so one that you let either remember opens in both. `Forget on This Computer` in the app's
 menu ends it. You can type the passphrase at any time instead of waiting for the key store.

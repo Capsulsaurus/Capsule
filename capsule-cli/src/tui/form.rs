@@ -17,6 +17,10 @@ use ratatui::text::{Line, Span};
 /// and a bound on what a stuck key or a paste can grow the state to.
 pub const MAX_FIELD_LEN: usize = 4096;
 
+/// What a form that opens a library without its passphrase says while it is typed into.
+pub const REMEMBERED_HINT: &str =
+    "Leave the passphrase empty if this computer remembers the library.";
+
 /// A value that must not reach a log line: a password, a passphrase, a one-time token, a share
 /// URL carrying its fragment secret. `Debug` prints `<redacted>`.
 #[derive(Clone, Default, PartialEq, Eq)]

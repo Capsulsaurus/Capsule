@@ -63,10 +63,7 @@ fn the_form_is_refused_before_any_request() {
             vec!["", "/tmp/out", "pw"],
             "Enter the library and the output directory.",
         ),
-        (
-            vec!["/lib", "/tmp/out", ""],
-            "Enter the library passphrase.",
-        ),
+        (vec!["/lib", "/tmp/out", ""], PASSPHRASE_NEEDED),
         (
             vec!["/lib", "/tmp/out", "pw", "nope"],
             "The album id \"nope\" is not a UUID.",

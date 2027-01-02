@@ -4066,9 +4066,14 @@ fn open_workspace_with(
     })
 }
 
-/// [`open_workspace_with`] for the TUI, whose forms ask for the passphrase once: a library that has
-/// none yet is refused, because a typing mistake would become its passphrase.
-fn open_used_workspace(library: &Path, passphrase: &str) -> Result<Workspace> {
+/// [`open_gated`] for the TUI, with the passphrase `typed` in a form, or with what `keys` has for the
+/// library where nothing was typed. A form asks for the passphrase once: a library that has none yet
+/// is refused, because a typing mistake would become its passphrase.
+fn open_used_workspace(
+    library: &Path,
+    typed: &str,
+    keys: &unlock::Keys,
+) -> Result<(Workspace, unlock::Gate)> {
     if ask::sets_the_passphrase(library) {
         return Err(usage(format!(
             "This library has no passphrase yet. Run `capsule library list --library {}` in a \
@@ -4076,8 +4081,10 @@ fn open_used_workspace(library: &Path, passphrase: &str) -> Result<Workspace> {
             library.display()
         )));
     }
+    let unlock = unlock::unlock_typed(library, typed, keys)?;
     // Nothing may be printed over its screen.
-    open_workspace_with(library, passphrase.into(), &mut |_| ())
+    let ws = open_workspace_with(library, unlock.credential(), &mut |_| ())?;
+    Ok((ws, unlock::Gate::of(&unlock)))
 }
 
 /// Open the library without adding anything to it, and with the assets the sync knows a newer

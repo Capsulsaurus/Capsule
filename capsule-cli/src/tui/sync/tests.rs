@@ -68,15 +68,21 @@ fn the_form_asks_for_one_sync_of_its_library() {
 }
 
 #[test]
-fn a_form_without_a_library_or_a_passphrase_starts_nothing() {
+fn a_form_needs_a_library_and_not_its_passphrase() {
     let mut screen = SyncScreen::default();
     screen.update(SyncAction::Edit { from_start: false });
     assert!(screen.on_form_key(FormKey::Submit, &[]).is_empty());
     assert_eq!(screen.invalid(), Some("Enter the library."));
-    screen.form.set(LIBRARY, "/lib");
-    assert!(screen.on_form_key(FormKey::Submit, &[]).is_empty());
-    assert_eq!(screen.invalid(), Some("Enter the library passphrase."));
     assert_eq!(screen.run(), None);
+    screen.form.set(LIBRARY, "/lib");
+    assert_eq!(
+        screen.on_form_key(FormKey::Submit, &[]),
+        [Effect::Sync(SyncEffect::Run(SyncRequest {
+            library: PathBuf::from("/lib"),
+            passphrase: Secret::default(),
+            from_start: false,
+        }))]
+    );
 }
 
 /// The workspace has no lock, so no two screens may write one library at a time, whichever of them
@@ -184,6 +190,7 @@ fn sync_before_the_first_run() {
 fn sync_while_running() {
     let mut state = on_sync();
     state.update(Action::Sync(SyncAction::Edit { from_start: false }));
+    assert!(draw(&state).contains(REMEMBERED_HINT));
     for key in [FormKey::Char('l'), FormKey::Next, FormKey::Char('p')] {
         state.update(Action::Form(key));
     }

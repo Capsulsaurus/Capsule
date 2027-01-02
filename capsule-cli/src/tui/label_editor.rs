@@ -55,7 +55,7 @@ const WRITING_EARLIER: &str = "Writing an edit on the earlier selection…";
 pub struct EditRequest {
     /// The library.
     pub library: PathBuf,
-    /// Its passphrase.
+    /// Its passphrase, empty to open it with what this computer remembers.
     pub passphrase: Secret,
     /// The edit.
     pub edit: Edit,

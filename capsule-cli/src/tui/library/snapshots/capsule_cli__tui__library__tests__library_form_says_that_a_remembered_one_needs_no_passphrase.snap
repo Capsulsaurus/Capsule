@@ -1,0 +1,30 @@
+---
+source: capsule-cli/src/tui/library/tests.rs
+expression: draw(&state)
+---
+Capsule · Library · Signed in
+┌Library───────────────────────────────────────────────────────────────────────────────────────────┐
+│Browse a local library: its timeline, albums and stacks, each asset's metadata, labels and        │
+│provenance history, and a preview where the terminal draws images.                                │
+│                                                                                                  │
+│› Library             ▏                                                                           │
+│  Library passphrase                                                                              │
+│Leave the passphrase empty if this computer remembers the library.                                │
+│                                                                                                  │
+│Scriptable: `capsule library list --library PATH [--view albums|stacks] --json`; `capsule show    │
+│ASSET --library PATH --json` prints one asset's record.                                           │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+└──────────────────────────────────────────────────────────────────────────────────────────────────┘
+Enter Submit  Tab Next field  Esc Stop editing

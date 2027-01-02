@@ -181,6 +181,46 @@ fn the_prompt_says_why_it_comes_and_mentions_remembering() {
     }
 }
 
+/// A form opens a library with what is typed there, else with what this computer remembers, and says
+/// why it can't.
+#[test]
+fn a_form_takes_the_passphrase_first_and_then_what_is_remembered() {
+    let setting = setting();
+    let typed = |text: &str| unlock_typed(&setting.root, text, &setting.keys);
+    let why = || typed("").map(drop).unwrap_err();
+    assert_eq!(kind_of(&why()), Kind::Usage);
+    assert!(
+        why()
+            .to_string()
+            .starts_with("Enter the library passphrase. `capsule library remember")
+    );
+
+    setting.remember();
+    let calls = setting.store.state().calls;
+    let unlock = typed("wrong").unwrap();
+    assert!(matches!(unlock, Unlock::Passphrase { .. }));
+    assert!(Gate::of(&unlock).open_typed().is_ok());
+    assert_eq!(setting.store.state().calls, calls);
+
+    let unlock = typed("").unwrap();
+    assert!(matches!(unlock, Unlock::Key(_)));
+    assert_eq!(setting.open(&unlock).device_id(), setting.id());
+    let refused = Gate::of(&unlock).open_typed().map(drop).unwrap_err();
+    assert!(refused.to_string().contains("Type it in the form"));
+
+    setting.store.state().down = Some(KeyStoreError::Locked);
+    assert!(why().to_string().contains("the key store is locked"));
+    setting.store.state().down = None;
+    forget_with(&Which::Id(setting.id()), &setting.keys).unwrap();
+    setting.store.state().down = Some(KeyStoreError::Locked);
+    assert_eq!(why().to_string(), "Enter the library passphrase.");
+    setting.store.state().down = None;
+
+    setting.store.add(setting.id(), &[7; 32]);
+    assert!(why().to_string().contains("any more"));
+    assert!(why().to_string().ends_with("replaces it."));
+}
+
 #[test]
 fn a_key_that_does_not_fit_is_replaced_only_when_the_person_wants_it() {
     let setting = setting();

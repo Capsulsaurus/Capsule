@@ -28,7 +28,7 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Borders, Paragraph, Wrap};
 use uuid::Uuid;
 
-use super::form::{Field, Form, FormKey, FormOutcome, Secret};
+use super::form::{Field, Form, FormKey, FormOutcome, REMEMBERED_HINT, Secret};
 use super::state::{Effect, Loadable, ResolvedLibrary, Writer, refused_by};
 use crate::remote::{AssetProgress, AssetPushOutcome, AssetPushStatus, PushSummary, custody_line};
 
@@ -47,7 +47,7 @@ pub struct PushRequest {
     pub run: u64,
     /// The library to push.
     pub library: PathBuf,
-    /// Its passphrase.
+    /// Its passphrase, empty to open it with what this computer remembers.
     pub passphrase: Secret,
     /// The assets to push, for a retry; `None` pushes the whole library.
     pub assets: Option<Vec<Uuid>>,
@@ -444,10 +444,6 @@ impl PushScreen {
             self.notice = Some("Enter the library.".to_owned());
             return Vec::new();
         }
-        if passphrase.is_empty() {
-            self.notice = Some("Enter the library passphrase.".to_owned());
-            return Vec::new();
-        }
         let identity = ResolvedLibrary::identity(self.resolved.as_ref(), library);
         if let Some(reason) = refused_by(writers, &identity, "push") {
             self.notice = Some(reason);
@@ -737,6 +733,9 @@ pub fn render(frame: &mut Frame, area: Rect, screen: &PushScreen, title: &'stati
         ));
     }
     lines.extend(screen.form.lines(screen.editing));
+    if screen.editing {
+        lines.push(Line::from(REMEMBERED_HINT.fg(Color::DarkGray)));
+    }
     if let Some(notice) = &screen.notice {
         lines.push(Line::from(notice.clone().fg(Color::Red)));
     }

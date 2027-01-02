@@ -187,17 +187,30 @@ fn submitting_the_form_opens_the_library_and_forgets_the_passphrase() {
 }
 
 #[test]
-fn the_form_is_refused_without_a_library_or_a_passphrase() {
-    for (library, passphrase) in [("", "pw"), ("/lib", ""), ("   ", "pw")] {
-        let (screen, effects) = submitted(library, passphrase);
+fn the_form_is_refused_without_a_library() {
+    for library in ["", "   "] {
+        let (screen, effects) = submitted(library, "pw");
         assert!(effects.is_empty());
-        assert_eq!(
-            screen.invalid(),
-            Some("Enter the library and its passphrase.")
-        );
+        assert_eq!(screen.invalid(), Some("Enter the library."));
         assert!(screen.is_editing());
         assert_eq!(screen.catalogue(), None);
     }
+}
+
+/// What the computer remembers may open it, which the port finds out. An edit then goes the same way.
+#[test]
+fn the_form_opens_a_library_without_a_passphrase() {
+    let (mut screen, effects) = submitted("/lib", "");
+    let request = OpenRequest {
+        library: PathBuf::from("/lib"),
+        passphrase: Secret::default(),
+    };
+    assert_eq!(
+        effects,
+        [Effect::Library(LibraryEffect::Open(request.clone()))]
+    );
+    screen.update(LibraryAction::Opened(Ok(catalogue())));
+    assert_eq!(screen.credentials(), Some(&request));
 }
 
 #[test]
@@ -627,6 +640,24 @@ fn library_action(state: &mut AppState, action: LibraryAction) {
 #[test]
 fn library_before_opening() {
     insta::assert_snapshot!(draw(&on_library()));
+}
+
+#[test]
+fn library_form_says_that_a_remembered_one_needs_no_passphrase() {
+    let mut state = on_library();
+    library_action(&mut state, LibraryAction::Edit);
+    insta::assert_snapshot!(draw(&state));
+}
+
+#[test]
+fn library_opened_without_its_passphrase() {
+    let mut state = browsing();
+    let gated = [asset_id(1)].into_iter().collect();
+    library_action(
+        &mut state,
+        LibraryAction::Opened(Ok(catalogue().without(&gated))),
+    );
+    insta::assert_snapshot!(draw(&state));
 }
 
 #[test]

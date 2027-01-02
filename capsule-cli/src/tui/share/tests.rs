@@ -62,14 +62,14 @@ fn issuing_over_an_album_sends_the_request_and_forgets_the_passphrases() {
 }
 
 #[test]
-fn an_asset_link_without_expiry_or_passphrase() {
-    let mut screen = creating(&["/lib", "pw", "", ASSET_ID]);
+fn an_asset_link_without_expiry_or_any_passphrase() {
+    let mut screen = creating(&["/lib", "", "", ASSET_ID]);
     let effects = screen.on_form_key(FormKey::Submit);
     assert_eq!(
         effects,
         vec![Effect::Share(ShareEffect::Create(CreateLinkRequest {
             library: PathBuf::from("/lib"),
-            passphrase: Secret::new("pw"),
+            passphrase: Secret::default(),
             scope: ShareScope::Asset(ASSET_ID.parse().expect("uuid")),
             expires_at: None,
             link_passphrase: None,
@@ -80,10 +80,7 @@ fn an_asset_link_without_expiry_or_passphrase() {
 #[test]
 fn the_issue_form_is_refused_before_any_request() {
     let cases = [
-        (
-            vec!["", "pw", ALBUM_ID],
-            "Enter the library and its passphrase.",
-        ),
+        (vec!["", "pw", ALBUM_ID], "Enter the library."),
         (
             vec!["/lib", "pw"],
             "Give an album id or an asset id: exactly one.",
@@ -283,6 +280,17 @@ fn on_share() -> AppState {
 #[test]
 fn share_links_before_any_request() {
     insta::assert_snapshot!(draw(&on_share()));
+}
+
+/// Only the form that opens a library says that it may need no passphrase.
+#[test]
+fn the_issue_form_says_that_a_remembered_library_needs_no_passphrase() {
+    let mut state = on_share();
+    state.update(Action::Share(ShareAction::BeginCreate));
+    assert!(draw(&state).contains(REMEMBERED_HINT));
+    state.update(Action::Form(FormKey::Cancel));
+    state.update(Action::Share(ShareAction::BeginRevoke));
+    assert!(!draw(&state).contains(REMEMBERED_HINT));
 }
 
 #[test]
